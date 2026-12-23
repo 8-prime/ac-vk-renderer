@@ -1,0 +1,28 @@
+# Copyrighted Assetto Corsa files: never commit
+/assets/ac/**
+!/assets/ac/.gitkeep
+
+# Build output
+/target/
+/build/
+/build-*/
+/out/
+*.o
+*.obj
+*.a
+*.lib
+*.exp
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.spv
+
+# Logs
+/logs/
+*.log
+
+# RenderDoc and other captures
+/captures/
+*.rdc
+*.cap

@@ -1,0 +1,65 @@
+# ac-vk-renderer
+
+A custom Vulkan renderer for Assetto Corsa (AC).
+
+## Goal
+
+Replace AC's 3D rendering in-process, and keep its physics, FFB, input, audio, AI,
+multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through Proton.
+
+## Design
+
+Nothing here has been tested yet. "Source-checked" means read in upstream source in
+December 2026, not run.
+
+- An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
+- AC's scene draws are dropped. Its UI draws and `Present` are kept.
+- The renderer uses its own Vulkan device. Its image reaches D3D11 through a shared texture
+  (`VK_KHR_external_memory_win32`) with a shared fence or keyed mutex, and is copied to the
+  backbuffer before AC draws its UI. Source-checked: Proton 11's Wine and DXVK both have
+  code for these paths.
+- Fallback: DXVK's own device through `IDXGIVkInteropDevice`. This limits us to the Vulkan
+  extensions and features that DXVK enabled. DXVK does not enable ray tracing.
+- Car, wheel and camera transforms come from the Custom Shaders Patch (CSP) Lua API at first.
+  A Lua script can pass them to the DLL with `ac.writeMemoryMappedFile`, if its script type
+  has I/O access.
+- CSP loads as `dwrite.dll`, so our DLL must use another name. Avoid `d3d11.dll` and
+  `dxgi.dll` too: DXVK provides those.
+- The renderer core stays independent of the AC and D3D11 integration code.
+
+### Known limits and open questions
+
+- lavapipe supports shared memory but not opaque-FD semaphores, which Wine maps shared fences
+  and keyed mutexes to. GPU sync between the two devices needs a real GPU to test. On
+  lavapipe, use CPU waits.
+- CSP changes AC's rendering itself, so scene and UI draws must be told apart with CSP active.
+- The `ac.StateCar` and `ac.StateSim` fields are not listed in the public SDK repo. Check them
+  in `extension/internal/lua-sdk` of the installed CSP version.
+
+### Third-party code
+
+- [AcTools](https://github.com/gro-ove/actools), the KN5 reference, is under the Ms-PL.
+  Source copied from it must stay under the Ms-PL, which is not GPL-compatible. Use it to
+  understand the format and write our own loader.
+- [CSP Lua SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk) is under the MIT license.
+
+## Assets
+
+Paths below `assets/ac/` mirror the AC install:
+
+    assets/ac/content/cars/abarth500/
+    assets/ac/content/tracks/magione/
+    assets/ac/system/shaders/
+
+These files are copyrighted. Never commit or upload them, and treat them as read-only. Git
+ignores everything in `assets/ac/` except `.gitkeep`. Tests that need these files must skip
+cleanly when they are absent.
+
+## Milestones
+
+1. Small D3D11 test app that draws a fake 3D scene, then a fake UI, then presents.
+2. DLL that loads into it and hooks `Present`.
+3. Vulkan triangle shown in its window through a shared texture.
+4. Scene draws dropped, UI kept.
+5. KN5 loader and offscreen Vulkan renderer with image comparison tests.
+6. The same DLL tested in real AC on a PC, starting with a box at the player car's position.
