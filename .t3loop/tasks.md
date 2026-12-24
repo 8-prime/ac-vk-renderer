@@ -49,9 +49,9 @@
 - [x] T-022 Add sun and ambient light, normal maps, alpha test and blending
   - Group AC's shader names into a few of our own; document the mapping in `docs/`.
 - [x] T-023 Add one shadow map and accept the final offscreen views
-- [ ] T-024 Render the car on the track through the DLL in the test app
-- [ ] T-025 Drive car, wheel and camera transforms from the test app over shared memory
+- [x] T-024 Render the car on the track through the DLL in the test app
+- [x] T-025 Drive car, wheel and camera transforms from the test app over shared memory
   - Use a layout that a CSP script could fill later with `ac.writeMemoryMappedFile`.
-- [ ] T-026 Add the end-to-end test and the documented demo command
-- [ ] T-027 Update the README and write the notes for the real-AC follow-up loop
+- [x] T-026 Add the end-to-end test and the documented demo command
+- [x] T-027 Update the README and write the notes for the real-AC follow-up loop
 - [!] T-040 Verify shared fence or keyed mutex sync on the HD 530 (blocked: host GPU not enabled, see D-005; does not block completion)

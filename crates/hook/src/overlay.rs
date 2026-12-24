@@ -3,10 +3,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use acvk_renderer::{Device, Result, Triangle};
+use acvk_renderer::ash::vk;
+use acvk_renderer::{Device, Image, Result, Triangle};
 use windows::Win32::Graphics::Direct3D11::*;
 
 use crate::log;
+use crate::scene::{self, Scene};
 use crate::share::{self, Format};
 use crate::slots::Slots;
 
@@ -18,28 +20,40 @@ struct Overlay {
     d3d11: ID3D11Device,
     context: ID3D11DeviceContext,
     vulkan: Arc<Device>,
+    // Dropped first, as it may still have commands that use the picture.
     target: Option<Target>,
+    picture: Option<(Format, Picture)>,
 }
 
 /// What depends on the size and format of the backbuffer.
 struct Target {
     size: (u32, u32),
     format: Format,
-    triangle: Triangle,
     slots: Slots,
 }
 
-/// Reads `$ACVK_HOOK_SHOW`: `triangle` shows the test picture. By default the DLL only watches.
+enum Picture {
+    Triangle(Triangle),
+    Scene(Box<Scene>),
+}
+
+/// Reads `$ACVK_HOOK_SHOW`: `triangle` shows the test picture, `scene` a car on a track. By
+/// default the DLL only watches.
 pub fn configure() {
     match std::env::var("ACVK_HOOK_SHOW").as_deref() {
         Ok("triangle") => ENABLED.store(true, Ordering::Relaxed),
+        Ok("scene") => match scene::configure() {
+            Ok(()) => ENABLED.store(true, Ordering::Relaxed),
+            Err(error) => log!("scene: {error}"),
+        },
         Ok("") | Err(_) => {}
         Ok(other) => log!("ACVK_HOOK_SHOW: unknown value {other:?}"),
     }
 }
 
+/// Whether there is something to show in place of the app's scene.
 pub fn enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
+    ENABLED.load(Ordering::Relaxed) && scene::ready()
 }
 
 /// Replaces the content of the backbuffer, without touching the state of the app's context.
@@ -85,6 +99,7 @@ impl Overlay {
             d3d11,
             vulkan,
             target: None,
+            picture: None,
         })
     }
 
@@ -112,18 +127,53 @@ impl Overlay {
                 let target = Target {
                     size,
                     format,
-                    triangle: Triangle::new(&self.vulkan, format.vulkan)?,
                     slots: Slots::new(&self.d3d11, &self.context, &self.vulkan, &format, size)?,
                 };
                 log!("overlay: ready at {}x{}", size.0, size.1);
                 self.target.insert(target)
             }
         };
-        let triangle = &target.triangle;
-        target
-            .slots
-            .draw(&self.context, backbuffer, |commands, image| {
-                triangle.record(commands, image, frame, true);
-            })
+        let extent = vk::Extent2D {
+            width: size.0,
+            height: size.1,
+        };
+        if self.picture.as_ref().is_some_and(|(f, _)| *f != format) {
+            self.picture = None;
+        }
+        let picture = match &mut self.picture {
+            Some((_, picture)) => picture,
+            None => {
+                let picture = Picture::new(&self.vulkan, format.vulkan, extent)?;
+                &mut self.picture.insert((format, picture)).1
+            }
+        };
+        picture.prepare(extent)?;
+        let record = |commands, image: &Image| picture.record(commands, image, frame);
+        target.slots.draw(&self.context, backbuffer, record)
+    }
+}
+
+impl Picture {
+    fn new(vulkan: &Arc<Device>, format: vk::Format, extent: vk::Extent2D) -> Result<Self> {
+        Ok(if scene::configured() {
+            Self::Scene(Box::new(Scene::new(vulkan, format, extent)?))
+        } else {
+            Self::Triangle(Triangle::new(vulkan, format)?)
+        })
+    }
+
+    /// To be called before `record` in each frame.
+    fn prepare(&mut self, extent: vk::Extent2D) -> Result<()> {
+        match self {
+            Self::Triangle(_) => Ok(()),
+            Self::Scene(scene) => scene.prepare(extent),
+        }
+    }
+
+    fn record(&mut self, commands: vk::CommandBuffer, image: &Image, frame: u32) {
+        match self {
+            Self::Triangle(triangle) => triangle.record(commands, image, frame, true),
+            Self::Scene(scene) => scene.record(commands, image),
+        }
     }
 }

@@ -28,7 +28,7 @@ Exit criteria:
 - UI pixels match a run without the DLL; tests cover the rule that separates scene from UI.
 
 ## M5: KN5 car and track in the test app
-Status: planned
+Status: done
 Exit criteria:
 - The loader parses all KN5 files in `assets/ac/`, and rejects malformed input without panics.
 - Offscreen renders of the Abarth 500 and Magione are textured and lit as `goal.md` describes,

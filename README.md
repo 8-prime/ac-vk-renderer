@@ -9,8 +9,8 @@ multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through
 
 ## Design
 
-The hooks, the shared texture and the draw filter below have been run with the test app; the rest is
-a plan. "Source-checked" means read in upstream source in December 2026, not run.
+The hooks, the shared texture, the draw filter and the renderer below have been run with the test
+app, not with AC. The rest is a plan. "Source-checked" means read in upstream source in December 2026, not run.
 
 - An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
 - AC's scene draws are dropped. Its UI draws and `Present` are kept.
@@ -26,6 +26,7 @@ a plan. "Source-checked" means read in upstream source in December 2026, not run
   has I/O access.
 - CSP loads as `dwrite.dll`, so our DLL must use another name. Avoid `d3d11.dll` and
   `dxgi.dll` too: DXVK provides those.
+  The layout is in `docs/state.md`; so far only the test app writes it.
 - The renderer core stays independent of the AC and D3D11 integration code.
 
 ### Known limits and open questions
@@ -64,22 +65,44 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # Show a triangle from the DLL's own Vulkan device in place of the app's scene, under its UI
     ACVK_HOOK_SHOW=triangle scripts/run-app.sh --hook --frames 60 --capture out/demo
 
+    # The demo: Abarth 500 on Magione in place of the app's scene, under its UI. Needs the assets.
+    # Look at out/demo/frame-*.png
+    scripts/demo.sh
+
+    # Render cars and tracks without Wine
+    cargo run --release -p acvk-content --example render -- out/car.png \
+        --car assets/ac/content/cars/abarth500 --skin 0_white_scorpion --eye -4,1.6,4.6
+
+`cargo test` and `test-wine.sh` cover the real car and track if the assets are there. Pictures of them are
+compared with `out/reference/`, which the first run fills: look at those. References of our own
+scenes are committed. `ACVK_BLESS=1` replaces references.
+
 Environment variables for the hook DLL:
 
 | Variable           | Meaning                                                         |
 | ------------------ | --------------------------------------------------------------- |
-| `ACVK_HOOK_SHOW`   | `triangle`: replace the scene. Without it, the DLL only watches. |
+| `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with a car on a track. `triangle`: with a test picture. Without it, the DLL only watches. |
+| `ACVK_TRACK`, `ACVK_CAR` | Directories of the track and car for `scene`.             |
+| `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 
 | Crate      | Purpose                                                              |
 | ---------- | -------------------------------------------------------------------- |
-| `renderer` | Platform-independent Vulkan renderer core. Draws a test triangle so far. |
+| `renderer` | Platform-independent Vulkan renderer core: textured, lit models with one shadow map. |
+| `content`  | Reads KN5, DDS and INI files, and turns cars and tracks into models for the renderer. |
+| `state`    | The shared memory with the transforms of car, wheels and camera.     |
 | `hook`     | The injected DLL. Hooks the swapchain and the immediate context, drops the app's scene draws and puts its own Vulkan image under the UI. |
 | `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
 | `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |
 | `e2e`      | Tests that run the test app under Wine and check its frames.         |
+
+More documentation:
+
+- [docs/materials.md](docs/materials.md): how AC's shaders are mapped to ours, and what is left out
+- [docs/state.md](docs/state.md): the layout of the shared memory
+- [docs/real-ac.md](docs/real-ac.md): what to do next to run this in AC
 
 ## Assets
 
@@ -99,5 +122,5 @@ cleanly when they are absent.
 2. DLL that loads into it and hooks `Present`.
 3. Vulkan triangle shown in its window through a shared texture.
 4. Scene draws dropped, UI kept.
-5. KN5 loader and offscreen Vulkan renderer with image comparison tests.
+5. KN5 loader and Vulkan renderer; the real car and track shown through the DLL in the test app.
 6. The same DLL tested in real AC on a PC, starting with a box at the player car's position.

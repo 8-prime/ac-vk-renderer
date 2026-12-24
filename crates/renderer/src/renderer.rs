@@ -27,7 +27,7 @@ pub struct Instance<'a> {
     pub transforms: &'a [Mat4],
 }
 
-/// Draws into images of one format and size. Submissions that use the same renderer must go to
+/// Draws into images of one format, and of one size at a time. Submissions that use the same renderer must go to
 /// the same queue; they may overlap.
 pub struct SceneRenderer {
     pub(crate) device: Arc<Device>,
@@ -268,18 +268,17 @@ impl SceneRenderer {
         Ok(())
     }
 
+    /// For images of another size from now on. Waits until the GPU is idle.
+    pub fn resize(&mut self, extent: vk::Extent2D) -> Result<()> {
+        let resources = self.resources.as_mut().expect("made in `new`");
+        if resources.depth.extent != extent {
+            self.device.wait_idle()?;
+            resources.depth = depth_image(&self.device, extent, vk::ImageUsageFlags::empty())?;
+        }
+        Ok(())
+    }
+
     fn create_resources(&mut self, extent: vk::Extent2D) -> Result<()> {
-        let image = |extent, usage| {
-            let desc = ImageDesc {
-                format: DEPTH_FORMAT,
-                extent,
-                levels: 1,
-                usage: vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | usage,
-                view_formats: &[],
-                memory: Memory::Private,
-            };
-            Image::new(&self.device, &desc)
-        };
         let shadow_extent = vk::Extent2D {
             width: SHADOW_SIZE,
             height: SHADOW_SIZE,
@@ -290,8 +289,8 @@ impl SceneRenderer {
                 size_of::<FrameData>() as u64,
                 vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
             )?,
-            depth: image(extent, vk::ImageUsageFlags::empty())?,
-            shadow: image(shadow_extent, vk::ImageUsageFlags::SAMPLED)?,
+            depth: depth_image(&self.device, extent, vk::ImageUsageFlags::empty())?,
+            shadow: depth_image(&self.device, shadow_extent, vk::ImageUsageFlags::SAMPLED)?,
         };
 
         let raw = &self.device.raw;
@@ -608,6 +607,22 @@ impl Drop for SceneRenderer {
             raw.destroy_sampler(self.sampler, None);
         }
     }
+}
+
+fn depth_image(
+    device: &Arc<Device>,
+    extent: vk::Extent2D,
+    usage: vk::ImageUsageFlags,
+) -> Result<Image> {
+    let desc = ImageDesc {
+        format: DEPTH_FORMAT,
+        extent,
+        levels: 1,
+        usage: vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | usage,
+        view_formats: &[],
+        memory: Memory::Private,
+    };
+    Image::new(device, &desc)
 }
 
 /// All meshes whose distance from the camera is within their limits.

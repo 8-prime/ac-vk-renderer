@@ -101,6 +101,16 @@ fn track_models(directory: &Path) -> Result<Vec<(PathBuf, Mat4)>> {
     Ok(models)
 }
 
+/// Nodes of tracks that only mark a place. Some contain a box.
+const MARKERS: [&str; 6] = [
+    "AC_START_",
+    "AC_PIT_",
+    "AC_HOTLAP_START_",
+    "AC_TIME_",
+    "AC_OPEN_",
+    "AC_AUDIO_",
+];
+
 #[derive(Default)]
 struct Builder<'a> {
     model: ModelData<'a>,
@@ -138,7 +148,7 @@ impl<'a> Builder<'a> {
     }
 
     fn node(&mut self, node: &Node, parent: usize, first_material: usize) {
-        if !node.active {
+        if !node.active || MARKERS.iter().any(|marker| node.name.starts_with(marker)) {
             return;
         }
         let parent = match &node.kind {

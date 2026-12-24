@@ -134,3 +134,12 @@ give plausible pictures when multiplied with the texture values as they are.
 Decision: No sRGB formats and no conversion to linear light, in textures and targets.
 Consequences: Light adds up as in older games. It matches the 8-bit backbuffer of the app, so no
 conversion is needed there. HDR or physically based light would need to change this.
+
+## D-016: Transforms through a fixed record in shared memory
+Date: 2026-12-24
+Status: accepted
+Context: The test app must supply car, wheels and camera now, and a CSP script later.
+Decision: One 392-byte record in the mapping `Local\acvk-state`, guarded by a sequence number and
+written before the frame's first draw. The layout is in `docs/state.md`. Until there is a valid
+record, the app keeps its own scene.
+Consequences: One car. If a script writes another transform convention, change the script's side.

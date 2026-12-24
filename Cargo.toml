@@ -20,5 +20,8 @@ unsafe_op_in_unsafe_fn = "warn"
 [profile.dev.package.acvk-content]
 opt-level = 2
 
+[profile.dev.package.acvk-renderer]
+opt-level = 2
+
 [profile.dev.package.glam]
 opt-level = 2

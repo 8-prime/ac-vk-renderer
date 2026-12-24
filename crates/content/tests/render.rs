@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 
 use acvk_content::kn5::{Kind, Kn5};
 use acvk_content::models::Files;
+use acvk_content::world::World;
 use acvk_renderer::scene::{Camera, Light};
 use acvk_renderer::{Instance, Model};
+use acvk_state::{Car, State};
 use glam::{Mat4, Vec3};
 use offscreen::{Offscreen, Picture};
 
@@ -252,4 +254,84 @@ fn hotlap_start(track: &Path) -> Vec3 {
         panic!("the start is not a transform");
     };
     transform.w_axis.truncate().with_y(5.)
+}
+
+/// Places the car through the state, with the wheels where the file has them. The picture must
+/// be the same as with the plain transforms of the file.
+#[test]
+fn the_state_places_car_and_camera() {
+    let Some(assets) = common::assets() else {
+        return;
+    };
+    let mut offscreen = Offscreen::new(480, 270);
+    let renderer = &offscreen.renderer;
+    let (track, car) = (track(&assets), car(&assets));
+    let (mut world, log) = World::load(renderer, &track, &car, Some(SKIN)).unwrap();
+    assert_eq!(log.len(), 2, "{log:?}");
+    let ground = load(&offscreen, &Files::track(&track).unwrap());
+    let model = load(&offscreen, &Files::car(&car, Some(SKIN)).unwrap());
+    let (ground_transforms, mut transforms) = (ground.transforms(), model.transforms());
+
+    let at = Vec3::new(-20., 5., -28.);
+    let body = Mat4::from_translation(at) * Mat4::from_rotation_y(2.5);
+    let wheel = |i: usize| {
+        let node = model.node(["WHEEL_LF", "WHEEL_RF", "WHEEL_LR", "WHEEL_RR"][i]);
+        body * transforms[node.unwrap()]
+    };
+    let mut state = State {
+        version: acvk_state::VERSION,
+        sequence: 0,
+        frame: 0,
+        reserved: 0,
+        camera: acvk_state::Camera {
+            eye: (at + Vec3::new(5., 1.5, 0.)).to_array(),
+            forward: [-5., -1., 0.],
+            up: [0., 1., 0.],
+            fov: 0.7,
+        },
+        car: Car {
+            body: body.to_cols_array(),
+            wheels: std::array::from_fn(|i| wheel(i).to_cols_array()),
+            rolled: [0.; 4],
+        },
+    };
+    let view = world.view(&state);
+    let (camera, light) = (view.camera, view.light);
+    let placed = offscreen.render(&camera, &light, &view.instances);
+    let expected = |offscreen: &mut Offscreen, transforms: &[Mat4]| {
+        let car = Instance {
+            model: &model,
+            root: body,
+            transforms,
+        };
+        offscreen.render(&camera, &light, &[still(&ground, &ground_transforms), car])
+    };
+    let plain = expected(&mut offscreen, &transforms);
+    assert!(
+        placed.difference(&plain) < 0.0005,
+        "{}",
+        placed.difference(&plain)
+    );
+
+    // A wheel that rolls forwards moves its top forwards: +y turns to +z, for the disc too.
+    state.car.rolled[1] = 0.6;
+    let view = world.view(&state);
+    let rolled = offscreen.render(&camera, &light, &view.instances);
+    let turn = Mat4::from_rotation_x(0.6);
+    assert!(turn.transform_vector3(Vec3::Y).z > 0.);
+    for name in ["WHEEL_RF", "DISC_RF"] {
+        transforms[model.node(name).unwrap()] *= turn;
+    }
+    let plain = expected(&mut offscreen, &transforms);
+    assert!(
+        rolled.difference(&plain) < 0.0005,
+        "{}",
+        rolled.difference(&plain)
+    );
+    assert!(
+        rolled.difference(&placed) > 0.0005,
+        "the wheel did not roll"
+    );
+    drop((world, ground, model));
+    offscreen.finish();
 }

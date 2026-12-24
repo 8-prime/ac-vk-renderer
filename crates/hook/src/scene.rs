@@ -1,0 +1,134 @@
+//! The car on the track, placed by the transforms that the app puts into shared memory.
+
+use std::env;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
+
+use acvk_content::world::World;
+use acvk_renderer::ash::vk;
+use acvk_renderer::{Device, Image, Result, SceneRenderer};
+use acvk_state::{Reader, State};
+
+use crate::log;
+
+struct Config {
+    track: PathBuf,
+    car: PathBuf,
+    skin: Option<String>,
+}
+
+/// Set if the scene is what we show.
+static CONFIG: OnceLock<Config> = OnceLock::new();
+/// Set as soon as the app has written a state.
+static SOURCE: OnceLock<Mutex<Source>> = OnceLock::new();
+
+struct Source {
+    reader: Reader,
+    last: State,
+}
+
+/// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, and `$ACVK_SKIN`.
+pub fn configure() -> Result<()> {
+    let directory = |name| {
+        let path = PathBuf::from(env::var_os(name).ok_or(format!("{name} is not set"))?);
+        if path.is_dir() {
+            Ok(path)
+        } else {
+            Err(format!("{name}: no directory {}", path.display()))
+        }
+    };
+    let config = Config {
+        track: directory("ACVK_TRACK")?,
+        car: directory("ACVK_CAR")?,
+        skin: env::var("ACVK_SKIN").ok().filter(|skin| !skin.is_empty()),
+    };
+    CONFIG
+        .set(config)
+        .map_err(|_| "configured twice".to_string())?;
+    log!("scene: waiting for the app's transforms");
+    Ok(())
+}
+
+pub fn configured() -> bool {
+    CONFIG.get().is_some()
+}
+
+/// False while we wait for the app's first transforms. Until then, its own scene stays.
+pub fn ready() -> bool {
+    if !configured() || SOURCE.get().is_some() {
+        return true;
+    }
+    let Ok(reader) = Reader::open() else {
+        return false;
+    };
+    let Some(last) = reader.read() else {
+        return false;
+    };
+    let source = Mutex::new(Source { reader, last });
+    if SOURCE.set(source).is_ok() {
+        log!(
+            "scene: the app's transforms start at its frame {}",
+            last.frame
+        );
+    }
+    true
+}
+
+pub struct Scene {
+    renderer: SceneRenderer,
+    world: World,
+    state: State,
+}
+
+impl Scene {
+    /// Loads the models, which takes seconds.
+    pub fn new(vulkan: &Arc<Device>, format: vk::Format, extent: vk::Extent2D) -> Result<Self> {
+        let config = CONFIG.get().ok_or("not configured")?;
+        let start = Instant::now();
+        let renderer = SceneRenderer::new(vulkan, format, extent)?;
+        let (world, lines) = World::load(
+            &renderer,
+            &config.track,
+            &config.car,
+            config.skin.as_deref(),
+        )?;
+        for line in lines {
+            log!("scene: {line}");
+        }
+        log!("scene: loaded in {} ms", start.elapsed().as_millis());
+        Ok(Self {
+            renderer,
+            world,
+            state: current()?,
+        })
+    }
+
+    /// Takes over the app's transforms of this frame.
+    pub fn prepare(&mut self, extent: vk::Extent2D) -> Result<()> {
+        self.state = current()?;
+        self.renderer.resize(extent)
+    }
+
+    pub fn record(&mut self, commands: vk::CommandBuffer, image: &Image) {
+        let view = self.world.view(&self.state);
+        self.renderer.record(
+            commands,
+            image,
+            &view.camera,
+            &view.light,
+            &view.instances,
+            true,
+        );
+    }
+}
+
+/// The app's latest valid state.
+fn current() -> Result<State> {
+    let source = SOURCE.get().ok_or("no transforms yet")?;
+    let mut source = source.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(state) = source.reader.read() {
+        source.last = state;
+    }
+    Ok(source.last)
+}

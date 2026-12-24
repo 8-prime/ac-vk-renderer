@@ -173,6 +173,13 @@ impl Device {
         Ok(())
     }
 
+    pub(crate) fn wait_idle(&self) -> Result<()> {
+        // No other thread may use the queue meanwhile.
+        let _queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        unsafe { self.raw.device_wait_idle()? };
+        Ok(())
+    }
+
     pub(crate) fn memory_type(&self, bits: u32, flags: vk::MemoryPropertyFlags) -> Result<u32> {
         let memory = unsafe {
             self.instance

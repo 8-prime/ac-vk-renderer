@@ -14,6 +14,8 @@ usage: acvk-test-app [options]
                           leave its depth buffer bound for the UI
   --late-scene            draw the scene again after the UI, over it
   --no-ui                 leave out the UI
+  --drive                 write transforms of a car on Magione and of a camera to the shared
+                          memory that the hook DLL reads
   --hold MS               keep the last frame on screen for MS before exiting";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +30,7 @@ pub struct Options {
     pub direct: bool,
     pub late_scene: bool,
     pub ui: bool,
+    pub drive: bool,
     pub hold_ms: u64,
 }
 
@@ -43,6 +46,7 @@ impl Options {
             direct: false,
             late_scene: false,
             ui: true,
+            drive: false,
             hold_ms: 0,
         };
         let mut args = args.into_iter();
@@ -64,6 +68,7 @@ impl Options {
                 "--direct" => options.direct = true,
                 "--late-scene" => options.late_scene = true,
                 "--no-ui" => options.ui = false,
+                "--drive" => options.drive = true,
                 "--hold" => options.hold_ms = number(&value()?)?.into(),
                 _ => return Err(format!("unknown option: {name}")),
             }
