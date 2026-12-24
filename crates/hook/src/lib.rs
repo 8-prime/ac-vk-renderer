@@ -1,1 +1,91 @@
-//! D3D11 integration DLL. Empty until T-006.
+//! D3D11 integration DLL. It is loaded into the app's process and hooks its swapchain.
+//!
+//! Nothing here may take the app down: on any failure the DLL logs it and leaves the app alone.
+#![cfg(windows)]
+
+mod log;
+mod swapchain;
+mod vtable;
+
+use std::ffi::c_void;
+use std::ptr;
+
+use windows::Win32::Foundation::{CloseHandle, HMODULE};
+use windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
+};
+use windows::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
+use windows::Win32::System::Threading::{
+    CreateThread, EVENT_MODIFY_STATE, OpenEventW, SetEvent, THREAD_CREATION_FLAGS,
+};
+use windows::core::{BOOL, HSTRING, PCWSTR, Result};
+
+/// Runs under the loader lock, so it only starts a thread. That thread cannot run before the
+/// lock is released.
+#[unsafe(no_mangle)]
+extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
+    match reason {
+        DLL_PROCESS_ATTACH => {
+            let thread = unsafe {
+                CreateThread(
+                    None,
+                    0,
+                    Some(start),
+                    Some(module.0),
+                    THREAD_CREATION_FLAGS(0),
+                    None,
+                )
+            };
+            match thread {
+                Ok(thread) => {
+                    let _ = unsafe { CloseHandle(thread) };
+                }
+                Err(_) => return false.into(),
+            }
+        }
+        // The DLL is pinned, so this is the end of the process. Other threads are gone by now.
+        DLL_PROCESS_DETACH => log::try_write(&format!("exit: {} presents", swapchain::presents())),
+        _ => {}
+    }
+    true.into()
+}
+
+unsafe extern "system" fn start(module: *mut c_void) -> u32 {
+    let module = HMODULE(module);
+    log::open(module);
+    log!("acvk-hook {} loaded", env!("CARGO_PKG_VERSION"));
+    match pin().and_then(|()| swapchain::install()) {
+        Ok(()) => log!("hooks: installed"),
+        Err(error) => log!("hooks: failed: {error}"),
+    }
+    // Also after a failure: the app should run, with or without hooks.
+    signal_ready();
+    0
+}
+
+/// Unloading the DLL would leave hooks that point nowhere.
+fn pin() -> Result<()> {
+    let mut module = HMODULE::default();
+    let address = PCWSTR(ptr::from_ref(&PINNED).cast());
+    static PINNED: u16 = 0;
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            address,
+            &mut module,
+        )
+    }
+}
+
+/// Tells `acvk-inject` that the app may start. The event exists only if it loaded us.
+fn signal_ready() {
+    let name = HSTRING::from(format!("acvk-hook-ready-{}", std::process::id()));
+    unsafe {
+        if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, &name) {
+            if let Err(error) = SetEvent(event) {
+                log!("ready event: {error}");
+            }
+            let _ = CloseHandle(event);
+        }
+    }
+}

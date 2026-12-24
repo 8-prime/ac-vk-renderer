@@ -12,6 +12,16 @@ dependencies = [
 [[package]]
 name = "acvk-hook"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
+name = "acvk-inject"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "acvk-renderer"
