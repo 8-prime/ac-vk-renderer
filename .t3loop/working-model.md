@@ -12,7 +12,10 @@
 ## Commits and integration
 - One commit or more per finished task, including the `.t3loop/` updates. The first iteration
   commits `.t3loop/` itself. Short imperative subject, with the task ID in the body.
-- There is no remote. No pushes, no PRs.
+- `origin` is the private GitHub repository `8-prime/ac-vk-renderer`. At the end of a milestone,
+  push its branch and open a PR into `main` (D-010). `gh` has no login of its own; run
+  `t3-vault run github-pr-token -- git -c credential.helper='!gh auth git-credential' push ...`
+  and `t3-vault run github-pr-token -- gh ...`.
 - At the end of a milestone, summarise it in chat (what to look at, how to run it, known gaps)
   and ask the user to review and merge the branch. Wait for that before the next milestone.
   Do not merge into `main` yourself unless the user tells you to in that reply.

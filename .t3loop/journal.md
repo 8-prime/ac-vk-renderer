@@ -11,4 +11,4 @@ base holds. How to run things: README, "Building and testing".
 - The app draws clockwise 2D triangles with a separate no-cull state. A black frame with a
   working clear means culled or dropped draws, not a DXVK fault.
 - `--resize FRAME:WxH` exists for T-008. The top right frame counter helps T-012.
-- The user was asked in chat to review and merge `m1-test-app`. Check that `main` has it before starting M2.
+- `m1-test-app` is a PR on GitHub (D-010), waiting for the user's review and merge. Check that `main` has it before starting M2.

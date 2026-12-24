@@ -70,3 +70,11 @@ Context: A `Present` hook changes the backbuffer after the app has finished draw
 Decision: The swapchain has one buffer and `DXGI_SWAP_EFFECT_SEQUENTIAL`, so the backbuffer keeps
 its content and is read back after `Present`. A test compares it with an X screenshot.
 Consequences: Captures include what the hook draws. Flip-model swapchains are not covered.
+
+## D-010: Milestones are reviewed as GitHub PRs
+Date: 2026-12-24
+Status: accepted
+Context: After M1 the user asked for a GitHub repository, a remote and a PR.
+Decision: Private repository `8-prime/ac-vk-renderer` as `origin`, one PR per milestone branch.
+Consequences: Changes the "no remote" part of D-003. The user still does the merge. The rule
+against uploading AC assets, or renders made from them, applies to pushes and PRs too.
