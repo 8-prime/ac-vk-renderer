@@ -1,0 +1,11 @@
+frame 1, backbuffer 1280x720
+OMSetRenderTargets(1, depth true)
+ClearRenderTargetView(backbuffer)
+ClearDepthStencilView(0x1, 1, 0)
+DrawIndexed(36, 0, 0) target=backbuffer depth=used blend=off source=none -> Scene
+DrawIndexedInstanced(36, 1, 0, 0, 0) target=backbuffer depth=used blend=off source=none -> Scene
+DrawInstanced(36, 1, 0, 0) target=backbuffer depth=used blend=off source=none -> Scene
+DrawInstancedIndirect(0) target=backbuffer depth=used blend=off source=none -> Scene
+DrawIndexedInstancedIndirect(0) target=backbuffer depth=used blend=off source=none -> Scene
+Draw(120, 0) target=backbuffer depth=bound blend=on source=none -> Ui
+Draw(18, 0) target=backbuffer depth=bound blend=on source=none -> Ui

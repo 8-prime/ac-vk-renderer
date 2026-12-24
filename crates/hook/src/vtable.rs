@@ -1,6 +1,7 @@
 //! Replaces single functions in a COM vtable. All objects of one class share their vtable, so a
 //! patch applies to every one of them, whenever it was created.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -51,4 +52,19 @@ impl<F: Copy> Original<F> {
             VirtualProtect(slot.cast(), size, protection, &mut protection)
         }
     }
+}
+
+thread_local! {
+    static INSIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `hook`, or `original` if this is a call from inside another hook. `Present` may call
+/// `Present1`, and our own drawing uses functions that are hooked.
+pub fn outermost<R>(hook: impl FnOnce() -> R, original: impl FnOnce() -> R) -> R {
+    if INSIDE.replace(true) {
+        return original();
+    }
+    let result = hook();
+    INSIDE.set(false);
+    result
 }
