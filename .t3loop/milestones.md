@@ -22,7 +22,7 @@ Exit criteria:
   without stale or torn frames, using CPU waits.
 
 ## M4: Scene dropped, UI kept
-Status: planned
+Status: done
 Exit criteria:
 - The fake scene is gone, the Vulkan image is in its place, and the UI is drawn on top.
 - UI pixels match a run without the DLL; tests cover the rule that separates scene from UI.

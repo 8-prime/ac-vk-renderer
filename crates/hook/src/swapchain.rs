@@ -1,6 +1,5 @@
-//! Hooks for `IDXGISwapChain::Present`, `Present1` and `ResizeBuffers`.
+//! Hooks for `IDXGISwapChain::Present`, `Present1`, `GetBuffer` and `ResizeBuffers`.
 
-use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -12,10 +11,10 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
 };
-use windows::core::{Error, HRESULT, Interface, Result, w};
+use windows::core::{Error, GUID, HRESULT, IUnknown, Interface, Result, w};
 
-use crate::vtable::Original;
-use crate::{log, overlay};
+use crate::vtable::{Original, outermost};
+use crate::{context, log};
 
 type Present = unsafe extern "system" fn(*mut c_void, u32, DXGI_PRESENT) -> HRESULT;
 type Present1 = unsafe extern "system" fn(
@@ -24,21 +23,19 @@ type Present1 = unsafe extern "system" fn(
     DXGI_PRESENT,
     *const DXGI_PRESENT_PARAMETERS,
 ) -> HRESULT;
+type GetBuffer =
+    unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT;
 type ResizeBuffers =
     unsafe extern "system" fn(*mut c_void, u32, u32, u32, DXGI_FORMAT, u32) -> HRESULT;
 
 static PRESENT: Original<Present> = Original::new();
 static PRESENT1: Original<Present1> = Original::new();
+static GET_BUFFER: Original<GetBuffer> = Original::new();
 static RESIZE_BUFFERS: Original<ResizeBuffers> = Original::new();
 
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 /// The swapchain whose details are in the log. Zero after a resize.
 static DESCRIBED: AtomicUsize = AtomicUsize::new(0);
-
-thread_local! {
-    /// Set while a hooked function runs, because `Present` may call `Present1`.
-    static INSIDE: Cell<bool> = const { Cell::new(false) };
-}
 
 /// Number of frames the app has presented.
 pub fn presents() -> u64 {
@@ -80,7 +77,7 @@ pub fn install() -> Result<()> {
             SwapEffect: DXGI_SWAP_EFFECT_DISCARD,
             Flags: 0,
         };
-        let mut swapchain = None;
+        let (mut swapchain, mut device_context) = (None, None);
         let result = D3D11CreateDeviceAndSwapChain(
             None,
             D3D_DRIVER_TYPE_HARDWARE,
@@ -92,9 +89,12 @@ pub fn install() -> Result<()> {
             Some(&mut swapchain),
             None,
             None,
-            None,
+            Some(&mut device_context),
         )
-        .and_then(|()| patch(&swapchain.take().ok_or_else(Error::empty)?));
+        .and_then(|()| {
+            context::patch(&device_context.take().ok_or_else(Error::empty)?)?;
+            patch(&swapchain.take().ok_or_else(Error::empty)?)
+        });
         let _ = DestroyWindow(window);
         result
     }
@@ -104,6 +104,7 @@ unsafe fn patch(swapchain: &IDXGISwapChain) -> Result<()> {
     let swapchain1: IDXGISwapChain1 = swapchain.cast()?;
     let (vtable, vtable1) = (swapchain.vtable(), swapchain1.vtable());
     unsafe {
+        GET_BUFFER.patch(&vtable.GetBuffer, get_buffer)?;
         RESIZE_BUFFERS.patch(&vtable.ResizeBuffers, resize_buffers)?;
         PRESENT1.patch(&vtable1.Present1, present1)?;
         PRESENT.patch(&vtable.Present, present)
@@ -115,9 +116,13 @@ unsafe extern "system" fn present(
     interval: u32,
     flags: DXGI_PRESENT,
 ) -> HRESULT {
+    let original = || unsafe { PRESENT.get()(this, interval, flags) };
     outermost(
-        || unsafe { on_present("Present", this, interval, flags) },
-        || unsafe { PRESENT.get()(this, interval, flags) },
+        || {
+            unsafe { on_present("Present", this, interval, flags) };
+            original()
+        },
+        original,
     )
 }
 
@@ -127,9 +132,39 @@ unsafe extern "system" fn present1(
     flags: DXGI_PRESENT,
     parameters: *const DXGI_PRESENT_PARAMETERS,
 ) -> HRESULT {
+    let original = || unsafe { PRESENT1.get()(this, interval, flags, parameters) };
     outermost(
-        || unsafe { on_present("Present1", this, interval, flags) },
-        || unsafe { PRESENT1.get()(this, interval, flags, parameters) },
+        || {
+            unsafe { on_present("Present1", this, interval, flags) };
+            original()
+        },
+        original,
+    )
+}
+
+/// The app needs the backbuffer before it can draw to it, so this is where we learn about it in
+/// time for the first frame.
+unsafe extern "system" fn get_buffer(
+    this: *mut c_void,
+    index: u32,
+    interface: *const GUID,
+    out: *mut *mut c_void,
+) -> HRESULT {
+    let original = || unsafe { GET_BUFFER.get()(this, index, interface, out) };
+    outermost(
+        || {
+            let result = original();
+            // D3D11 apps can only draw to buffer 0.
+            if result.is_ok()
+                && index == 0
+                && let Some(buffer) = unsafe { IUnknown::from_raw_borrowed(&*out) }
+                && let Ok(texture) = buffer.cast()
+            {
+                context::set_backbuffer(&texture);
+            }
+            result
+        },
+        original,
     )
 }
 
@@ -143,23 +178,13 @@ unsafe extern "system" fn resize_buffers(
 ) -> HRESULT {
     let result = unsafe { RESIZE_BUFFERS.get()(this, count, width, height, format, flags) };
     DESCRIBED.store(0, Ordering::Relaxed);
+    context::forget_backbuffer();
     log!(
         "ResizeBuffers after {} presents: {width}x{height}, {count} buffers, format {}, \
          flags {flags:#x}: {result:?}",
         presents(),
         format.0,
     );
-    result
-}
-
-/// Calls `original`, and `before` ahead of it unless this is a call from inside another hook.
-fn outermost(before: impl FnOnce(), original: impl FnOnce() -> HRESULT) -> HRESULT {
-    if INSIDE.replace(true) {
-        return original();
-    }
-    before();
-    let result = original();
-    INSIDE.set(false);
     result
 }
 
@@ -182,7 +207,11 @@ unsafe fn on_present(function: &str, this: *mut c_void, interval: u32, flags: DX
             log!("  no details: {error}");
         }
     }
-    overlay::draw(swapchain, (number - 1) as u32);
+    if let Err(error) = unsafe { swapchain.GetBuffer(0) }
+        .and_then(|backbuffer| context::end_frame(&backbuffer, (number - 1) as u32))
+    {
+        log!("{function} {number}: {error}");
+    }
 }
 
 unsafe fn describe(swapchain: &IDXGISwapChain) -> Result<()> {

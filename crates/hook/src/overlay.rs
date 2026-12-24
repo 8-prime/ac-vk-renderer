@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use acvk_renderer::{Device, Result, Triangle};
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
 
 use crate::log;
 use crate::share::{self, Format};
@@ -39,41 +38,50 @@ pub fn configure() {
     }
 }
 
-/// Replaces the content of the backbuffer. `frame` counts from zero.
-pub fn draw(swapchain: &IDXGISwapChain, frame: u32) {
-    if !ENABLED.load(Ordering::Relaxed) {
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+/// Replaces the content of the backbuffer, without touching the state of the app's context.
+/// `frame` counts from zero.
+pub fn draw(context: &ID3D11DeviceContext, backbuffer: &ID3D11Texture2D, frame: u32) {
+    if !enabled() {
         return;
     }
     let mut overlay = OVERLAY.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Err(error) = try_draw(&mut overlay, swapchain, frame) {
+    if let Err(error) = try_draw(&mut overlay, context, backbuffer, frame) {
         log!("overlay: off after an error in frame {frame}: {error}");
         ENABLED.store(false, Ordering::Relaxed);
         *overlay = None;
     }
 }
 
-fn try_draw(overlay: &mut Option<Overlay>, swapchain: &IDXGISwapChain, frame: u32) -> Result<()> {
-    let (d3d11, backbuffer): (ID3D11Device, ID3D11Texture2D) =
-        unsafe { (swapchain.GetDevice()?, swapchain.GetBuffer(0)?) };
-    if overlay.as_ref().is_some_and(|o| o.d3d11 != d3d11) {
+fn try_draw(
+    overlay: &mut Option<Overlay>,
+    context: &ID3D11DeviceContext,
+    backbuffer: &ID3D11Texture2D,
+    frame: u32,
+) -> Result<()> {
+    if overlay.as_ref().is_some_and(|o| o.context != *context) {
         log!("overlay: the app has a new device");
         *overlay = None;
     }
     let overlay = match overlay {
         Some(overlay) => overlay,
-        None => overlay.insert(Overlay::new(d3d11)?),
+        None => overlay.insert(Overlay::new(context)?),
     };
-    overlay.draw(&backbuffer, frame)
+    overlay.draw(backbuffer, frame)
 }
 
 impl Overlay {
-    fn new(d3d11: ID3D11Device) -> Result<Self> {
+    fn new(context: &ID3D11DeviceContext) -> Result<Self> {
+        let d3d11 = unsafe { context.GetDevice()? };
         let vulkan = share::vulkan_device(&d3d11)?;
         for line in vulkan.description() {
             log!("vulkan: {line}");
         }
         Ok(Self {
-            context: unsafe { d3d11.GetImmediateContext()? },
+            context: context.clone(),
             d3d11,
             vulkan,
             target: None,

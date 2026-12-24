@@ -10,6 +10,10 @@ usage: acvk-test-app [options]
   --capture DIR           save presented frames as DIR/frame-NNNN.png
   --capture-frames LIST   frames to save, e.g. 0,5,10-20 (default: the last frame)
   --present1              present with Present1 instead of Present
+  --direct                draw the scene to the backbuffer, without post-processing, and
+                          leave its depth buffer bound for the UI
+  --late-scene            draw the scene again after the UI, over it
+  --no-ui                 leave out the UI
   --hold MS               keep the last frame on screen for MS before exiting";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +25,9 @@ pub struct Options {
     /// Inclusive ranges.
     pub capture_frames: Vec<(u32, u32)>,
     pub present1: bool,
+    pub direct: bool,
+    pub late_scene: bool,
+    pub ui: bool,
     pub hold_ms: u64,
 }
 
@@ -33,6 +40,9 @@ impl Options {
             capture_dir: None,
             capture_frames: Vec::new(),
             present1: false,
+            direct: false,
+            late_scene: false,
+            ui: true,
             hold_ms: 0,
         };
         let mut args = args.into_iter();
@@ -51,6 +61,9 @@ impl Options {
                 "--capture" => options.capture_dir = Some(value()?.into()),
                 "--capture-frames" => options.capture_frames = ranges(&value()?)?,
                 "--present1" => options.present1 = true,
+                "--direct" => options.direct = true,
+                "--late-scene" => options.late_scene = true,
+                "--no-ui" => options.ui = false,
                 "--hold" => options.hold_ms = number(&value()?)?.into(),
                 _ => return Err(format!("unknown option: {name}")),
             }

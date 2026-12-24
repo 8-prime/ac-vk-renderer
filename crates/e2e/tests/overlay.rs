@@ -8,7 +8,8 @@ use std::process::Command;
 
 use acvk_e2e::{App, Image, screenshot};
 
-const TRIANGLE: &[(&str, &str)] = &[("ACVK_HOOK_SHOW", "triangle")];
+/// Without the filter, our image covers the app's whole picture.
+const TRIANGLE: &[(&str, &str)] = &[("ACVK_HOOK_SHOW", "triangle"), ("ACVK_HOOK_FILTER", "off")];
 
 #[track_caller]
 fn check_frame(image: &Image, frame: u32) {

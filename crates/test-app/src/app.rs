@@ -39,9 +39,17 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
             println!("frame {frame}: resized to {}x{}", size.0, size.1);
         }
 
-        gpu.draw_scene(&content::scene(frame, size))?;
-        gpu.draw_post();
-        gpu.draw_ui(&content::ui(frame, size))?;
+        let scene = content::scene(frame, size);
+        gpu.draw_scene(&scene, options.direct, true)?;
+        if !options.direct {
+            gpu.draw_post();
+        }
+        if options.ui {
+            gpu.draw_ui(&content::ui(frame, size))?;
+        }
+        if options.late_scene {
+            gpu.draw_scene(&scene, true, false)?;
+        }
         gpu.present(options.present1)?;
 
         if options.captures(frame)

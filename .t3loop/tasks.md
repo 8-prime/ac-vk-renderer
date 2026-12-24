@@ -30,12 +30,12 @@
     image to detect stale frames. Keep sync behind an interface so T-040 can replace it.
 
 ## M4: Scene dropped, UI kept
-- [ ] T-013 Hook the context's draw, clear and render-target calls and log a frame trace
+- [x] T-013 Hook the context's draw, clear and render-target calls and log a frame trace
   - Cover indexed, instanced and indirect draws.
-- [ ] T-014 Classify scene, post-processing and UI draws, with unit tests on recorded traces
+- [x] T-014 Classify scene, post-processing and UI draws, with unit tests on recorded traces
   - Keep the rule configurable: real AC with CSP will differ from the test app.
-- [ ] T-015 Drop scene draws and insert the Vulkan image before the first UI draw
-- [ ] T-016 Test that UI pixels match the original and no scene pixels remain
+- [x] T-015 Drop scene draws and insert the Vulkan image before the first UI draw
+- [x] T-016 Test that UI pixels match the original and no scene pixels remain
 
 ## M5: KN5 car and track in the test app
 - [ ] T-017 Write the KN5 loader: textures, materials, node tree, meshes

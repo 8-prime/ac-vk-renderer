@@ -59,6 +59,9 @@ pub struct Gpu {
     cube_vertices: ID3D11Buffer,
     cube_indices: ID3D11Buffer,
     cube_index_count: u32,
+    /// The same cube for draws without indices.
+    cube_corners: ID3D11Buffer,
+    corner_arguments: ID3D11Buffer,
     pylon_arguments: ID3D11Buffer,
     object_constants: ID3D11Buffer,
 
@@ -119,6 +122,8 @@ impl Gpu {
         }
 
         let (vertices, indices) = content::cube();
+        let corners: Vec<SceneVertex> = indices.iter().map(|&i| vertices[i as usize]).collect();
+        let corner_arguments = [corners.len() as u32, 1, 0, 0];
         let pylon_arguments = [indices.len() as u32, content::PYLON_COUNT, 0, 0, 0];
         Ok(Self {
             targets: Some(Targets::new(&device, &swapchain, size)?),
@@ -165,6 +170,13 @@ impl Gpu {
             cube_vertices: static_buffer(&device, &vertices, D3D11_BIND_VERTEX_BUFFER.0, 0)?,
             cube_indices: static_buffer(&device, &indices, D3D11_BIND_INDEX_BUFFER.0, 0)?,
             cube_index_count: indices.len() as u32,
+            cube_corners: static_buffer(&device, &corners, D3D11_BIND_VERTEX_BUFFER.0, 0)?,
+            corner_arguments: static_buffer(
+                &device,
+                &corner_arguments,
+                0,
+                D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS.0,
+            )?,
             pylon_arguments: static_buffer(
                 &device,
                 &pylon_arguments,
@@ -273,33 +285,54 @@ impl Gpu {
         Ok(())
     }
 
-    pub fn draw_scene(&self, scene: &Scene) -> Result<()> {
+    /// `direct` draws to the backbuffer. The colours are then darker, as `draw_post` is what
+    /// brings them to their displayed values. Without `clear`, the scene goes over what is there.
+    pub fn draw_scene(&self, scene: &Scene, direct: bool, clear: bool) -> Result<()> {
         let Some(targets) = &self.targets else {
             return Ok(());
         };
         let context = &self.context;
         let sky = content::SKY.map(|c| c * c);
+        let target = if direct {
+            &targets.backbuffer
+        } else {
+            &targets.scene
+        };
         unsafe {
             // The post pass of the last frame left the scene bound as a source.
             context.PSSetShaderResources(0, Some(&[None]));
-            context.OMSetRenderTargets(Some(&[Some(targets.scene.clone())]), &targets.depth);
+            context.OMSetRenderTargets(Some(&[Some(target.clone())]), &targets.depth);
             context.RSSetViewports(Some(&[viewport(targets.size)]));
-            context.ClearRenderTargetView(&targets.scene, &[sky[0], sky[1], sky[2], 1.0]);
+            if clear {
+                context.ClearRenderTargetView(target, &[sky[0], sky[1], sky[2], 1.0]);
+            }
             context.ClearDepthStencilView(&targets.depth, D3D11_CLEAR_DEPTH.0, 1.0, 0);
 
             self.bind(&self.scene_pipeline);
             context.RSSetState(&self.cull_back);
             context.OMSetDepthStencilState(&self.depth_on, 0);
             context.OMSetBlendState(None, None, u32::MAX);
-            self.bind_vertices::<SceneVertex>(&self.cube_vertices);
             context.IASetIndexBuffer(&self.cube_indices, DXGI_FORMAT_R16_UINT, 0);
             context.VSSetConstantBuffers(0, Some(&[Some(self.object_constants.clone())]));
             context.PSSetConstantBuffers(0, Some(&[Some(self.object_constants.clone())]));
 
-            for object in &scene.objects {
+            // Every kind of draw call, so that the hook DLL is tested with each.
+            let count = self.cube_index_count;
+            for (index, object) in scene.objects.iter().enumerate() {
                 self.write(&self.object_constants, &[*object])?;
-                context.DrawIndexed(self.cube_index_count, 0, 0);
+                self.bind_vertices::<SceneVertex>(if index % 4 < 2 {
+                    &self.cube_vertices
+                } else {
+                    &self.cube_corners
+                });
+                match index % 4 {
+                    0 => context.DrawIndexed(count, 0, 0),
+                    1 => context.DrawIndexedInstanced(count, 1, 0, 0, 0),
+                    2 => context.DrawInstanced(count, 1, 0, 0),
+                    _ => context.DrawInstancedIndirect(&self.corner_arguments, 0),
+                }
             }
+            self.bind_vertices::<SceneVertex>(&self.cube_vertices);
             self.write(&self.object_constants, &[scene.pylons])?;
             context.DrawIndexedInstancedIndirect(&self.pylon_arguments, 0);
         }
@@ -330,6 +363,8 @@ impl Gpu {
                 &[[width as f32, height as f32, 0.0, 0.0]],
             )?;
             self.bind(&self.ui_pipeline);
+            context.RSSetState(&self.cull_none);
+            context.OMSetDepthStencilState(&self.depth_off, 0);
             context.OMSetBlendState(&self.alpha_blend, None, u32::MAX);
             context.VSSetConstantBuffers(0, Some(&[Some(self.ui_constants.clone())]));
             context.PSSetSamplers(0, Some(&[Some(self.point_sampler.clone())]));
