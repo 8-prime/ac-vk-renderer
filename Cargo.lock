@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "acvk-content"
+version = "0.1.0"
+dependencies = [
+ "acvk-renderer",
+ "glam",
+]
+
+[[package]]
 name = "acvk-e2e"
 version = "0.1.0"
 dependencies = [

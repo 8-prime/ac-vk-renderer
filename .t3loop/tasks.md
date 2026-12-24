@@ -38,9 +38,9 @@
 - [x] T-016 Test that UI pixels match the original and no scene pixels remain
 
 ## M5: KN5 car and track in the test app
-- [ ] T-017 Write the KN5 loader: textures, materials, node tree, meshes
-  - Our files are version 6. AcTools is a format reference only; do not copy code (D-007).
-- [ ] T-018 Test the loader on all asset files and on truncated or corrupt input
+- [x] T-017 Write the KN5 loader: textures, materials, node tree, meshes
+  - Our files are version 6, `collider.kn5` is 5. AcTools is a format reference only; do not copy code (D-007).
+- [x] T-018 Test the loader on all asset files and on truncated or corrupt input
 - [ ] T-019 Build the offscreen native Vulkan renderer with image comparison tests
   - Use a synthetic scene here; its reference image can be committed.
 - [ ] T-020 Render the Abarth 500 geometry with the node hierarchy and correct handedness

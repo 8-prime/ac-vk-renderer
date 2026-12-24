@@ -1,0 +1,13 @@
+[package]
+name = "acvk-content"
+description = "Reads Assetto Corsa's files and turns them into scenes for the renderer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+acvk-renderer = { path = "../renderer" }
+glam.workspace = true
+
+[lints]
+workspace = true
