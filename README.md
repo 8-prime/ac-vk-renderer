@@ -9,8 +9,8 @@ multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through
 
 ## Design
 
-The test app, the hooks and the shared texture below have been run; the rest is a plan. "Source-checked" means read in
-upstream source in December 2026, not run.
+The hooks, the shared texture and the draw filter below have been run with the test app; the rest is
+a plan. "Source-checked" means read in upstream source in December 2026, not run.
 
 - An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
 - AC's scene draws are dropped. Its UI draws and `Present` are kept.
@@ -34,6 +34,8 @@ upstream source in December 2026, not run.
   and keyed mutexes to. GPU sync between the two devices needs a real GPU to test. On
   lavapipe, use CPU waits.
 - CSP changes AC's rendering itself, so scene and UI draws must be told apart with CSP active.
+- The draw filter was only run with the test app. Its rules are configurable, as AC's frame is
+  not known yet. Draws in command lists of deferred contexts are not filtered.
 - The `ac.StateCar` and `ac.StateSim` fields are not listed in the public SDK repo. Check them
   in `extension/internal/lua-sdk` of the installed CSP version.
 
@@ -59,13 +61,22 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # The same with the hook DLL loaded; its log is out/hook.log
     scripts/run-app.sh --hook --frames 60 --capture out/demo
 
-    # Show a triangle from the DLL's own Vulkan device in place of the app's picture
+    # Show a triangle from the DLL's own Vulkan device in place of the app's scene, under its UI
     ACVK_HOOK_SHOW=triangle scripts/run-app.sh --hook --frames 60 --capture out/demo
+
+Environment variables for the hook DLL:
+
+| Variable           | Meaning                                                         |
+| ------------------ | --------------------------------------------------------------- |
+| `ACVK_HOOK_SHOW`   | `triangle`: replace the scene. Without it, the DLL only watches. |
+| `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |
+| `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
+| `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 
 | Crate      | Purpose                                                              |
 | ---------- | -------------------------------------------------------------------- |
 | `renderer` | Platform-independent Vulkan renderer core. Draws a test triangle so far. |
-| `hook`     | The injected DLL. Hooks and logs `Present`, `Present1` and `ResizeBuffers`, and can put its own Vulkan image into the backbuffer. |
+| `hook`     | The injected DLL. Hooks the swapchain and the immediate context, drops the app's scene draws and puts its own Vulkan image under the UI. |
 | `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
 | `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |
 | `e2e`      | Tests that run the test app under Wine and check its frames.         |

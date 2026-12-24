@@ -102,3 +102,16 @@ which is the type DXVK uses. The KMT kind also works, but DXVK logs warnings for
 Consequences: Opaque memory needs equal image parameters on both sides, so `share.rs` copies how
 DXVK creates its images: usage, view formats, dedicated allocation. Check this after a DXVK
 update. lavapipe is forgiving here; only a real GPU can prove that tiling and compression match.
+
+## D-013: Classify each draw by its pipeline state alone
+Date: 2026-12-24
+Status: accepted
+Context: Scene and UI draws must be told apart, in the test app now and in AC with CSP later.
+Decision: The rules in `filter.rs` look only at the state of the current draw: the depth test,
+the target, blending, and whether the first pixel shader input is a render target of screen size.
+They do not follow the scene's data through copies, resolves or compute passes. The state is read
+back from the context at each draw, and `GetBuffer` is hooked to know the backbuffer in time for
+the first frame.
+Consequences: No history that can go wrong, and a rule can be tested with one line of a trace.
+A UI that is composed in a screen-size texture first would be taken for scene. Reading the state
+costs several calls per draw, whose price in a real AC frame is not measured.

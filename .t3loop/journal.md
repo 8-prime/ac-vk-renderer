@@ -43,3 +43,23 @@ that `main` has it before starting M4.
 - lavapipe reports no LUID, so the device is matched by vendor and device ID.
 - Validation in the app under Wine: set `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and
   `VK_LAYER_SETTINGS_PATH` to a settings file with a `log_filename`. It was clean, for DXVK too.
+
+## Iteration 4 (2026-12-24)
+Worked on: T-013, T-014, T-015, T-016
+Outcome: continue
+Notes: M4 is done on branch `m4-draw-filter` (D-013), as a PR waiting for the user's merge. Check that
+`main` has it before starting M5.
+- `ACVK_HOOK_SHOW=triangle` now replaces only the scene. `ACVK_HOOK_FILTER=off` gives M3's
+  behaviour, which the tests in `overlay.rs` use to see our image alone.
+- `overlay::draw` is the one place that draws our image; for T-024 replace `Triangle` in its
+  `Target`. It runs inside the app's first UI draw, with the filter's lock held.
+- Hooked functions that are called from inside a hook go straight to the original (`outermost`).
+- The app's `--direct`, `--no-ui` and `--late-scene` exist for the filter tests. The last one is the
+  only proof that draws are dropped and not just covered; disabling the drop makes it fail.
+- Not exercised: `DrawAuto`, MSAA resolves, command lists. The hand-written patterns in
+  `filter.rs` are guesses about games, not recordings of AC.
+- Open flake: `the_window_shows_the_triangle` failed once in a full run with "Invalid window handle
+  (0x80070578)". Window creation failed in the hook's temporary window and in the app's own code,
+  with no hook installed yet. Not reproduced in about 520 launches. Suspected, not shown: Wine's
+  desktop closing between two tests. If it returns, try keeping one Wine window open in
+  `test-wine.sh`. The full suite passed when run again.
