@@ -1,0 +1,13 @@
+[package]
+name = "acvk-hook"
+description = "DLL that is injected into the D3D11 app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "acvk_hook"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
