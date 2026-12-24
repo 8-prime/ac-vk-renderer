@@ -9,6 +9,7 @@ usage: acvk-test-app [options]
   --resize FRAME:WxH      resize the window before FRAME; may be repeated
   --capture DIR           save presented frames as DIR/frame-NNNN.png
   --capture-frames LIST   frames to save, e.g. 0,5,10-20 (default: the last frame)
+  --present1              present with Present1 instead of Present
   --hold MS               keep the last frame on screen for MS before exiting";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub struct Options {
     pub capture_dir: Option<PathBuf>,
     /// Inclusive ranges.
     pub capture_frames: Vec<(u32, u32)>,
+    pub present1: bool,
     pub hold_ms: u64,
 }
 
@@ -30,6 +32,7 @@ impl Options {
             resizes: Vec::new(),
             capture_dir: None,
             capture_frames: Vec::new(),
+            present1: false,
             hold_ms: 0,
         };
         let mut args = args.into_iter();
@@ -47,6 +50,7 @@ impl Options {
                 }
                 "--capture" => options.capture_dir = Some(value()?.into()),
                 "--capture-frames" => options.capture_frames = ranges(&value()?)?,
+                "--present1" => options.present1 = true,
                 "--hold" => options.hold_ms = number(&value()?)?.into(),
                 _ => return Err(format!("unknown option: {name}")),
             }

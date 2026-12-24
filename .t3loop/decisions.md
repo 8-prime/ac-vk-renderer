@@ -78,3 +78,15 @@ Context: After M1 the user asked for a GitHub repository, a remote and a PR.
 Decision: Private repository `8-prime/ac-vk-renderer` as `origin`, one PR per milestone branch.
 Consequences: Changes the "no remote" part of D-003. The user still does the merge. The rule
 against uploading AC assets, or renders made from them, applies to pushes and PRs too.
+
+## D-011: Load the DLL with a launcher, hook by patching vtables
+Date: 2026-12-24
+Status: accepted
+Context: The test app must stay unmodified, and hooks must be in place before its first frame.
+Decision: `acvk-inject` starts the app suspended, loads `acvk_hook.dll` with a remote
+`LoadLibraryW` thread, waits for an event that says the hooks are installed, then resumes the app.
+`DllMain` only starts a thread. That thread creates a throwaway device and swapchain, and patches
+the vtable that DXVK's swapchains share. No hooking library is used.
+Consequences: The DLL does not care how it is loaded, so a proxy DLL stays possible for real AC,
+where another launcher starts `acs.exe`. With a proxy nothing holds the app back, so early frames
+may be missed. How the hooks interact with CSP's own hooks is untested.

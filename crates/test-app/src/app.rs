@@ -42,7 +42,7 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
         gpu.draw_scene(&content::scene(frame, size))?;
         gpu.draw_post();
         gpu.draw_ui(&content::ui(frame, size))?;
-        gpu.present()?;
+        gpu.present(options.present1)?;
 
         if options.captures(frame)
             && let Some(dir) = &options.capture_dir

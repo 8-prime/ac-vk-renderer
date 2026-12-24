@@ -14,9 +14,9 @@ use windows::Win32::Graphics::Direct3D::{
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice,
-    IDXGIFactory, IDXGISwapChain,
+    DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_PRESENT_PARAMETERS, DXGI_SWAP_CHAIN_DESC,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIAdapter, IDXGIDevice, IDXGIFactory, IDXGISwapChain, IDXGISwapChain1,
 };
 use windows::core::{Error, GUID, Interface, PCSTR, Result, s};
 
@@ -344,8 +344,17 @@ impl Gpu {
         Ok(())
     }
 
-    pub fn present(&self) -> Result<()> {
-        unsafe { self.swapchain.Present(0, DXGI_PRESENT(0)).ok() }
+    pub fn present(&self, present1: bool) -> Result<()> {
+        let flags = DXGI_PRESENT(0);
+        unsafe {
+            if present1 {
+                let swapchain: IDXGISwapChain1 = self.swapchain.cast()?;
+                let parameters = DXGI_PRESENT_PARAMETERS::default();
+                swapchain.Present1(0, flags, &parameters).ok()
+            } else {
+                self.swapchain.Present(0, flags).ok()
+            }
+        }
     }
 
     /// Reads back the backbuffer as it was at the end of the last `present`.
