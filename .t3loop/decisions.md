@@ -54,3 +54,19 @@ Status: accepted
 Context: AcTools is under the Ms-PL; copied source must stay under it.
 Decision: Write our own KN5 loader. Copy no AcTools code.
 Consequences: The project's licence stays open.
+
+## D-008: Run Wine with WINEARCH=wow64
+Date: 2026-12-24
+Status: accepted
+Context: Kron4ek's `amd64` build starts its i386 loader when `WINEARCH` is unset or `win64`. That
+fails here ("/lib/ld-linux.so.2: could not open"), as the container has no 32-bit libraries.
+Decision: Set `WINEARCH=wow64` in `scripts/env.sh`.
+Consequences: No i386 packages needed. All our programs are 64-bit.
+
+## D-009: Test app captures after Present
+Date: 2026-12-24
+Status: accepted
+Context: A `Present` hook changes the backbuffer after the app has finished drawing.
+Decision: The swapchain has one buffer and `DXGI_SWAP_EFFECT_SEQUENTIAL`, so the backbuffer keeps
+its content and is read back after `Present`. A test compares it with an X screenshot.
+Consequences: Captures include what the hook draws. Flip-model swapchains are not covered.

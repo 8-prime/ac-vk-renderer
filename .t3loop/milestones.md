@@ -1,7 +1,7 @@
 # Milestones
 
 ## M1: D3D11 test app
-Status: planned
+Status: done
 Exit criteria:
 - One script sets up the user-level Wine and DXVK environment from pinned versions.
 - The test app runs headless under Wine, DXVK and lavapipe, and draws a fake 3D scene, then a

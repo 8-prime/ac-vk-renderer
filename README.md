@@ -9,8 +9,8 @@ multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through
 
 ## Design
 
-Nothing here has been tested yet. "Source-checked" means read in upstream source in
-December 2026, not run.
+Only the test app below has been run so far; the rest is a plan. "Source-checked" means read in
+upstream source in December 2026, not run.
 
 - An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
 - AC's scene draws are dropped. Its UI draws and `Present` are kept.
@@ -42,6 +42,25 @@ December 2026, not run.
   Source copied from it must stay under the Ms-PL, which is not GPL-compatible. Use it to
   understand the format and write our own loader.
 - [CSP Lua SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk) is under the MIT license.
+
+## Building and testing
+
+Needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64, Mesa's lavapipe, Xvfb and
+ImageMagick. No GPU, display or root is needed.
+
+    scripts/setup-wine.sh    # pinned Wine, DXVK and prefix in ~/.local/share/ac-vk
+    scripts/test-wine.sh     # end-to-end tests under Xvfb, Wine, DXVK and lavapipe
+    cargo test --workspace   # everything that does not need Wine
+
+    # Run the test app and save its last frame as out/demo/frame-0059.png
+    scripts/run-app.sh --frames 60 --capture out/demo
+
+| Crate      | Purpose                                                              |
+| ---------- | -------------------------------------------------------------------- |
+| `renderer` | Platform-independent Vulkan renderer core. Empty so far.             |
+| `hook`     | The injected DLL. Empty so far.                                      |
+| `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |
+| `e2e`      | Tests that run the test app under Wine and check its frames.         |
 
 ## Assets
 

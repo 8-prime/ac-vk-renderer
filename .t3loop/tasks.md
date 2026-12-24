@@ -1,17 +1,17 @@
 # Tasks
 
 ## M1: D3D11 test app
-- [ ] T-001 Verify the installed tools and create the Cargo workspace
+- [x] T-001 Verify the installed tools and create the Cargo workspace
   - The user installs the apt packages (D-004). If any are missing, ask; do not work around it.
   - Crates: platform-independent renderer core, D3D11 integration DLL, test app.
-- [ ] T-002 Write the setup script for a pinned Wine, DXVK and prefix
+- [x] T-002 Write the setup script for a pinned Wine, DXVK and prefix
   - Start with Kron4ek's `wine-proton-11.0-3-amd64` and DXVK 3.2.1. It needs no Steam runtime.
   - Smoke test: DXVK creates a D3D11 device on lavapipe under Xvfb. The whole plan rests on it.
-- [ ] T-003 Create the test app with a window, swapchain and clean exit after N frames
-- [ ] T-004 Draw the fake scene and the fake UI
+- [x] T-003 Create the test app with a window, swapchain and clean exit after N frames
+- [x] T-004 Draw the fake scene and the fake UI
   - Imitate a game: scene with depth into an offscreen target, a fullscreen pass to the
     backbuffer, then alpha-blended UI without depth. Use fixed, deterministic content.
-- [ ] T-005 Add frame capture and `scripts/test-wine.sh` with pixel checks
+- [x] T-005 Add frame capture and `scripts/test-wine.sh` with pixel checks
 
 ## M2: Injected hook DLL
 - [ ] T-006 Build the DLL and load it into the unmodified test app
