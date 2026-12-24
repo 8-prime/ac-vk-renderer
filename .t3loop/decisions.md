@@ -1,0 +1,56 @@
+# Decisions
+
+## D-001: End at the car inside the test app
+Date: 2026-12-23
+Status: accepted
+Context: The brief had six milestones, with a box in real AC as the last. The user wants
+milestones 1-5, and the real car instead of a box.
+Decision: The loop ends when the real car and track are shown through the DLL in the test app.
+Consequences: Real AC is a follow-up loop. Nothing here proves behaviour with AC or CSP.
+
+## D-002: Rust
+Date: 2026-12-23
+Status: accepted
+Context: Rust 1.99.1 with `x86_64-pc-windows-gnu` is installed; the core must also run on Linux.
+Decision: One Cargo workspace for the DLL, test app and renderer core.
+Consequences: Windows builds link with mingw-w64.
+
+## D-003: One branch per milestone, merged by the user
+Date: 2026-12-23
+Status: accepted
+Context: The repository has only `main` and no remote.
+Decision: See `working-model.md`.
+Consequences: The loop pauses for a review after every milestone.
+
+## D-004: System packages come from the user
+Date: 2026-12-23
+Status: accepted
+Context: The loop runs in a Debian 13 container as uid 1000, without root or sudo.
+Decision: The user installs Mesa's Vulkan drivers, Vulkan and shader tools, mingw-w64, Xvfb and
+Wine's libraries with apt. Wine and DXVK are unpacked in the user's home by our script.
+Consequences: Packages vanish if the container is recreated without them in its image.
+
+## D-005: Start on lavapipe, GPU not a blocker
+Date: 2026-12-23
+Status: accepted
+Context: The host booted with `nomodeset`, and `/etc/modprobe.d/blacklist-hetzner.conf` blacklists
+`i915`, so no driver is bound to the HD 530 (8086:1912). Mesa
+25.0.7's lavapipe can share opaque-FD memory, but its semaphores support only sync FDs. Wine maps
+shared fences and keyed mutexes to opaque-FD semaphores. (Read in source, not run.)
+Decision: Use CPU waits on lavapipe. GPU sync is T-040, blocked until the user enables the GPU.
+Consequences: The GPU needs a host change and `/dev/dri` passed into the container. Real AC should
+not rely on GPU sync before T-040 passes.
+
+## D-006: Textured and lit is the quality target
+Date: 2026-12-23
+Status: accepted
+Context: No AC reference screenshots are available here.
+Decision: The features listed in `goal.md`, with AC's shaders grouped into a few of our own.
+Consequences: Images are judged by eye and by regression tests, not against AC.
+
+## D-007: AcTools is a format reference only
+Date: 2026-12-23
+Status: accepted
+Context: AcTools is under the Ms-PL; copied source must stay under it.
+Decision: Write our own KN5 loader. Copy no AcTools code.
+Consequences: The project's licence stays open.
