@@ -4,6 +4,9 @@
 #![cfg(windows)]
 
 mod log;
+mod overlay;
+pub mod share;
+mod slots;
 mod swapchain;
 mod vtable;
 
@@ -54,6 +57,7 @@ unsafe extern "system" fn start(module: *mut c_void) -> u32 {
     let module = HMODULE(module);
     log::open(module);
     log!("acvk-hook {} loaded", env!("CARGO_PKG_VERSION"));
+    overlay::configure();
     match pin().and_then(|()| swapchain::install()) {
         Ok(()) => log!("hooks: installed"),
         Err(error) => log!("hooks: failed: {error}"),

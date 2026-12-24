@@ -21,11 +21,11 @@
 - [x] T-008 Test that the frame is unchanged with the DLL, including resize and exit
 
 ## M3: Vulkan image through a shared texture
-- [ ] T-009 Create the DLL's own Vulkan device on the same adapter and log its capabilities
-- [ ] T-010 Share one texture between both devices and check a solid colour arrives
+- [x] T-009 Create the DLL's own Vulkan device on the same adapter and log its capabilities
+- [x] T-010 Share one texture between both devices and check a solid colour arrives
   - Test both directions of creation (D3D11 or Vulkan allocates) and record what works.
-- [ ] T-011 Draw an animated triangle and copy it to the backbuffer in `Present`
-- [ ] T-012 Add buffered slots with CPU waits and a 100-frame test
+- [x] T-011 Draw an animated triangle and copy it to the backbuffer in `Present`
+- [x] T-012 Add buffered slots with CPU waits and a 100-frame test
   - Vulkan done: fence wait. D3D11 done reading: event query. Encode the frame number in the
     image to detect stale frames. Keep sync behind an interface so T-040 can replace it.
 

@@ -9,15 +9,16 @@ multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through
 
 ## Design
 
-Only the test app and the hooks below have been run so far; the rest is a plan. "Source-checked" means read in
+The test app, the hooks and the shared texture below have been run; the rest is a plan. "Source-checked" means read in
 upstream source in December 2026, not run.
 
 - An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
 - AC's scene draws are dropped. Its UI draws and `Present` are kept.
 - The renderer uses its own Vulkan device. Its image reaches D3D11 through a shared texture
-  (`VK_KHR_external_memory_win32`) with a shared fence or keyed mutex, and is copied to the
-  backbuffer before AC draws its UI. Source-checked: Proton 11's Wine and DXVK both have
-  code for these paths.
+  (`VK_KHR_external_memory_win32`) and is copied to the backbuffer before AC draws its UI.
+  D3D11 must allocate the texture and Vulkan import it (D-012); this runs on lavapipe with CPU
+  waits. Source-checked: Proton 11's Wine and DXVK have code to replace those waits with a
+  shared fence or keyed mutex.
 - Fallback: DXVK's own device through `IDXGIVkInteropDevice`. This limits us to the Vulkan
   extensions and features that DXVK enabled. DXVK does not enable ray tracing.
 - Car, wheel and camera transforms come from the Custom Shaders Patch (CSP) Lua API at first.
@@ -45,8 +46,8 @@ upstream source in December 2026, not run.
 
 ## Building and testing
 
-Needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64, Mesa's lavapipe, Xvfb and
-ImageMagick. No GPU, display or root is needed.
+Needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64, `glslc`, Mesa's lavapipe,
+the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is needed.
 
     scripts/setup-wine.sh    # pinned Wine, DXVK and prefix in ~/.local/share/ac-vk
     scripts/test-wine.sh     # end-to-end tests under Xvfb, Wine, DXVK and lavapipe
@@ -58,10 +59,13 @@ ImageMagick. No GPU, display or root is needed.
     # The same with the hook DLL loaded; its log is out/hook.log
     scripts/run-app.sh --hook --frames 60 --capture out/demo
 
+    # Show a triangle from the DLL's own Vulkan device in place of the app's picture
+    ACVK_HOOK_SHOW=triangle scripts/run-app.sh --hook --frames 60 --capture out/demo
+
 | Crate      | Purpose                                                              |
 | ---------- | -------------------------------------------------------------------- |
-| `renderer` | Platform-independent Vulkan renderer core. Empty so far.             |
-| `hook`     | The injected DLL. Hooks and logs `Present`, `Present1` and `ResizeBuffers`. |
+| `renderer` | Platform-independent Vulkan renderer core. Draws a test triangle so far. |
+| `hook`     | The injected DLL. Hooks and logs `Present`, `Present1` and `ResizeBuffers`, and can put its own Vulkan image into the backbuffer. |
 | `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
 | `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |
 | `e2e`      | Tests that run the test app under Wine and check its frames.         |

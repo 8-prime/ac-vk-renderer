@@ -87,10 +87,10 @@ pub struct App {
 
 impl App {
     pub fn start(name: &str, args: &str) -> Self {
-        Self::launch(name, args, false)
+        Self::launch(name, args, None)
     }
 
-    fn launch(name: &str, args: &str, hooked: bool) -> Self {
+    fn launch(name: &str, args: &str, hook: Option<&[(&str, &str)]>) -> Self {
         let variable = |name| env::var_os(name).expect("run this through scripts/test-wine.sh");
         let dir = Path::new(&variable("ACVK_OUT")).join(name);
         if dir.exists() {
@@ -100,8 +100,9 @@ impl App {
         // Wine maps drive Z: to the root directory.
         let windows_path = |path: &Path| format!("Z:{}", path.display());
         let mut command = Command::new("wine");
-        if hooked {
+        if let Some(settings) = hook {
             command
+                .envs(settings.iter().copied())
                 .arg(variable("ACVK_INJECT"))
                 .arg(windows_path(Path::new(&variable("ACVK_HOOK"))))
                 .env("ACVK_HOOK_LOG", windows_path(&dir.join("hook.log")));
@@ -128,9 +129,18 @@ impl App {
 
     /// Like `run`, with the hook DLL loaded into the app.
     pub fn run_hooked(name: &str, args: &str) -> Self {
-        let mut app = Self::launch(name, args, true);
+        Self::run_hooked_with(name, args, &[])
+    }
+
+    /// Like `run_hooked`, with environment variables for the DLL.
+    pub fn run_hooked_with(name: &str, args: &str, settings: &[(&str, &str)]) -> Self {
+        let mut app = Self::start_hooked_with(name, args, settings);
         app.finish();
         app
+    }
+
+    pub fn start_hooked_with(name: &str, args: &str, settings: &[(&str, &str)]) -> Self {
+        Self::launch(name, args, Some(settings))
     }
 
     pub fn finish(&mut self) {

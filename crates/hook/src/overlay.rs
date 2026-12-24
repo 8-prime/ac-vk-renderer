@@ -1,0 +1,121 @@
+//! Puts our own Vulkan image into the app's backbuffer.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use acvk_renderer::{Device, Result, Triangle};
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
+
+use crate::log;
+use crate::share::{self, Format};
+use crate::slots::Slots;
+
+/// Off after an error, so that the app goes on without us.
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static OVERLAY: Mutex<Option<Overlay>> = Mutex::new(None);
+
+struct Overlay {
+    d3d11: ID3D11Device,
+    context: ID3D11DeviceContext,
+    vulkan: Arc<Device>,
+    target: Option<Target>,
+}
+
+/// What depends on the size and format of the backbuffer.
+struct Target {
+    size: (u32, u32),
+    format: Format,
+    triangle: Triangle,
+    slots: Slots,
+}
+
+/// Reads `$ACVK_HOOK_SHOW`: `triangle` shows the test picture. By default the DLL only watches.
+pub fn configure() {
+    match std::env::var("ACVK_HOOK_SHOW").as_deref() {
+        Ok("triangle") => ENABLED.store(true, Ordering::Relaxed),
+        Ok("") | Err(_) => {}
+        Ok(other) => log!("ACVK_HOOK_SHOW: unknown value {other:?}"),
+    }
+}
+
+/// Replaces the content of the backbuffer. `frame` counts from zero.
+pub fn draw(swapchain: &IDXGISwapChain, frame: u32) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut overlay = OVERLAY.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Err(error) = try_draw(&mut overlay, swapchain, frame) {
+        log!("overlay: off after an error in frame {frame}: {error}");
+        ENABLED.store(false, Ordering::Relaxed);
+        *overlay = None;
+    }
+}
+
+fn try_draw(overlay: &mut Option<Overlay>, swapchain: &IDXGISwapChain, frame: u32) -> Result<()> {
+    let (d3d11, backbuffer): (ID3D11Device, ID3D11Texture2D) =
+        unsafe { (swapchain.GetDevice()?, swapchain.GetBuffer(0)?) };
+    if overlay.as_ref().is_some_and(|o| o.d3d11 != d3d11) {
+        log!("overlay: the app has a new device");
+        *overlay = None;
+    }
+    let overlay = match overlay {
+        Some(overlay) => overlay,
+        None => overlay.insert(Overlay::new(d3d11)?),
+    };
+    overlay.draw(&backbuffer, frame)
+}
+
+impl Overlay {
+    fn new(d3d11: ID3D11Device) -> Result<Self> {
+        let vulkan = share::vulkan_device(&d3d11)?;
+        for line in vulkan.description() {
+            log!("vulkan: {line}");
+        }
+        Ok(Self {
+            context: unsafe { d3d11.GetImmediateContext()? },
+            d3d11,
+            vulkan,
+            target: None,
+        })
+    }
+
+    fn draw(&mut self, backbuffer: &ID3D11Texture2D, frame: u32) -> Result<()> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { backbuffer.GetDesc(&mut desc) };
+        let size = (desc.Width, desc.Height);
+        let format = Format::copyable_to(desc.Format)
+            .filter(|_| desc.SampleDesc.Count == 1)
+            .ok_or_else(|| {
+                let samples = desc.SampleDesc.Count;
+                format!("backbuffer format {} with {samples} samples", desc.Format.0)
+            })?;
+
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|t| (t.size, t.format) != (size, format))
+        {
+            self.target = None;
+        }
+        let target = match &mut self.target {
+            Some(target) => target,
+            None => {
+                let target = Target {
+                    size,
+                    format,
+                    triangle: Triangle::new(&self.vulkan, format.vulkan)?,
+                    slots: Slots::new(&self.d3d11, &self.context, &self.vulkan, &format, size)?,
+                };
+                log!("overlay: ready at {}x{}", size.0, size.1);
+                self.target.insert(target)
+            }
+        };
+        let triangle = &target.triangle;
+        target
+            .slots
+            .draw(&self.context, backbuffer, |commands, image| {
+                triangle.record(commands, image, frame, true);
+            })
+    }
+}
