@@ -1,0 +1,161 @@
+//! M5: the real car and track in the test app, under its UI. Needs the files in `assets/ac/`.
+
+#[path = "../../renderer/tests/common/mod.rs"]
+mod offscreen;
+
+use std::path::{Path, PathBuf};
+
+use acvk_content::world::World;
+use acvk_e2e::{App, Image, ui, windows_path};
+use acvk_test_app::drive;
+use offscreen::Offscreen;
+
+const SKIN: &str = "0_white_scorpion";
+
+struct Assets {
+    track: PathBuf,
+    car: PathBuf,
+}
+
+impl Assets {
+    /// `None` after a message if they are not here.
+    fn find() -> Option<Self> {
+        let root = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/ac/content"
+        ));
+        let Ok(root) = root.canonicalize() else {
+            eprintln!("skipped: assets/ac is empty");
+            return None;
+        };
+        Some(Self {
+            track: root.join("tracks/magione"),
+            car: root.join("cars/abarth500"),
+        })
+    }
+
+    /// Variables for the DLL.
+    fn settings(&self) -> [(&'static str, String); 3] {
+        [
+            ("ACVK_TRACK", windows_path(&self.track)),
+            ("ACVK_CAR", windows_path(&self.car)),
+            ("ACVK_SKIN", SKIN.into()),
+        ]
+    }
+}
+
+fn borrowed<'a>(settings: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
+    settings
+        .iter()
+        .map(|(name, value)| (*name, &**value))
+        .collect()
+}
+
+/// The UI is the same as without the DLL, and below it there is only our image.
+#[test]
+#[ignore = "run through scripts/test-wine.sh"]
+fn the_ui_is_on_top_of_the_car_and_track() {
+    let Some(assets) = Assets::find() else {
+        return;
+    };
+    let settings = assets.settings();
+    let args = "--drive --frames 61";
+    let app = ui::check("scene-ui", args, &[0, 60], "scene", &borrowed(&settings));
+    let log = app.hook_log();
+    assert!(log.contains("transforms start at its frame 0"), "{log}");
+}
+
+/// The share of pixels that differ visibly.
+fn difference(a: &Image, b: &Image) -> f64 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let pairs = a.rgb.chunks(3).zip(b.rgb.chunks(3));
+    let different = pairs.filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 12));
+    different.count() as f64 / f64::from(a.width * a.height)
+}
+
+/// What arrives in the app must be what a native render gives for the transforms that the app
+/// has at that frame. This covers the shared memory, the textures and resizes.
+#[test]
+#[ignore = "run through scripts/test-wine.sh"]
+fn car_and_camera_follow_the_app() {
+    let Some(assets) = Assets::find() else {
+        return;
+    };
+    let settings = assets.settings();
+    let mut settings = borrowed(&settings);
+    settings.extend([("ACVK_HOOK_SHOW", "scene"), ("ACVK_HOOK_FILTER", "off")]);
+    let args = "--drive --size 640x360 --frames 48 --resize 40:801x603 \
+                --capture-frames 0,1,20,39,40,47";
+    let app = App::run_hooked_with("scene-drive", args, &settings);
+    let log = app.hook_log();
+    assert!(!log.contains("overlay: off"), "{log}");
+    // A resize must not load the models again.
+    assert_eq!(log.matches("scene: loaded").count(), 1, "{log}");
+
+    for ((width, height), frames) in [((640, 360), &[0, 1, 20, 39][..]), ((801, 603), &[40, 47])] {
+        let mut native = Offscreen::new(width, height);
+        let loaded = World::load(&native.renderer, &assets.track, &assets.car, Some(SKIN));
+        let (mut world, _) = loaded.unwrap();
+        let mut last: Option<Image> = None;
+        for &frame in frames {
+            let view = world.view(&drive::state(frame));
+            let picture = native.render(&view.camera, &view.light, &view.instances);
+            let rgb = picture.pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]);
+            let expected = Image {
+                width,
+                height,
+                rgb: rgb.collect(),
+            };
+            let actual = app.frame(frame);
+            let wrong = difference(&actual, &expected);
+            assert!(
+                wrong < 0.001,
+                "frame {frame}: {:.2}% differs",
+                wrong * 100.0
+            );
+            // Even one frame changes far more than that, so a stale state would show.
+            if let Some(last) = &last {
+                let moved = difference(&actual, last);
+                assert!(
+                    moved > 0.02,
+                    "frame {frame}: only {:.2}% moved",
+                    moved * 100.0
+                );
+            }
+            last = Some(actual);
+        }
+        drop(world);
+        native.finish();
+    }
+}
+
+/// Until there are transforms, and after a wrong setting, the app looks as it does without us.
+#[test]
+#[ignore = "run through scripts/test-wine.sh"]
+fn the_app_keeps_its_scene_without_transforms_or_files() {
+    let args = "--frames 5 --capture-frames 0,4";
+    let plain = App::run("scene-off-plain", args);
+    let missing = [
+        ("ACVK_HOOK_SHOW", "scene"),
+        ("ACVK_TRACK", "Z:\\nowhere"),
+        ("ACVK_CAR", "Z:\\nowhere"),
+    ];
+    let mut runs = vec![(
+        App::run_hooked_with("scene-off-files", &format!("{args} --drive"), &missing),
+        "scene: ACVK_TRACK: no directory",
+    )];
+    if let Some(assets) = Assets::find() {
+        let settings = assets.settings();
+        let mut settings = borrowed(&settings);
+        settings.push(("ACVK_HOOK_SHOW", "scene"));
+        let waiting = App::run_hooked_with("scene-off-waiting", args, &settings);
+        runs.push((waiting, "scene: waiting for the app's transforms"));
+    }
+    for (app, line) in runs {
+        let log = app.hook_log();
+        assert!(log.contains(line), "{log}");
+        for frame in [0, 4] {
+            assert_eq!(app.frame(frame).difference(&plain.frame(frame)), 0);
+        }
+    }
+}

@@ -1,9 +1,10 @@
-//! 2D colour images with their own memory, which may be shared with another API.
+//! 2D images with their own memory, which may be shared with another API.
 
 use std::sync::Arc;
 
 use ash::vk;
 
+use crate::buffer::Buffer;
 use crate::{Commands, Device, Result};
 
 /// Where an image's memory comes from. The win32 variants need `VK_KHR_external_memory_win32`.
@@ -24,6 +25,8 @@ pub enum Memory {
 pub struct ImageDesc<'a> {
     pub format: vk::Format,
     pub extent: vk::Extent2D,
+    /// Mip levels.
+    pub levels: u32,
     pub usage: vk::ImageUsageFlags,
     /// Formats that views may have. More than one makes the image mutable.
     pub view_formats: &'a [vk::Format],
@@ -37,15 +40,8 @@ pub struct Image {
     pub view: vk::ImageView,
     pub format: vk::Format,
     pub extent: vk::Extent2D,
+    range: vk::ImageSubresourceRange,
 }
-
-pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
-    aspect_mask: vk::ImageAspectFlags::COLOR,
-    base_mip_level: 0,
-    level_count: 1,
-    base_array_layer: 0,
-    layer_count: 1,
-};
 
 impl Image {
     pub fn new(device: &Arc<Device>, desc: &ImageDesc) -> Result<Self> {
@@ -58,13 +54,23 @@ impl Image {
             view: vk::ImageView::null(),
             format: desc.format,
             extent: desc.extent,
+            range: vk::ImageSubresourceRange {
+                aspect_mask: match desc.format {
+                    vk::Format::D32_SFLOAT => vk::ImageAspectFlags::DEPTH,
+                    _ => vk::ImageAspectFlags::COLOR,
+                },
+                base_mip_level: 0,
+                level_count: desc.levels,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
         };
 
         let mut info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(desc.format)
             .extent(desc.extent.into())
-            .mip_levels(1)
+            .mip_levels(desc.levels)
             .array_layers(1)
             .samples(vk::SampleCountFlags::TYPE_1)
             .usage(desc.usage);
@@ -113,7 +119,7 @@ impl Image {
                 .image(image.raw)
                 .view_type(vk::ImageViewType::TYPE_2D)
                 .format(desc.format)
-                .subresource_range(COLOR_RANGE);
+                .subresource_range(image.range);
             image.view = raw.create_image_view(&info, None)?;
         }
         Ok(image)
@@ -122,36 +128,50 @@ impl Image {
     /// Reads an image back as tightly packed 4-byte pixels. It must be in the `GENERAL` layout.
     /// Waits for the GPU, so this is for tests and tools.
     pub fn read(&self) -> Result<Vec<u8>> {
-        let raw = &self.device.raw;
         let size = u64::from(self.extent.width) * u64::from(self.extent.height) * 4;
+        let buffer = Buffer::host(&self.device, size, vk::BufferUsageFlags::TRANSFER_DST)?;
         let mut commands = Commands::new(&self.device)?;
-        unsafe {
-            let info = vk::BufferCreateInfo::default()
-                .size(size)
-                .usage(vk::BufferUsageFlags::TRANSFER_DST);
-            let buffer = raw.create_buffer(&info, None)?;
-            let mut memory = vk::DeviceMemory::null();
-            let result = (|| {
-                let requirements = raw.get_buffer_memory_requirements(buffer);
-                let flags =
-                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-                let info = vk::MemoryAllocateInfo::default()
-                    .allocation_size(requirements.size)
-                    .memory_type_index(
-                        self.device
-                            .memory_type(requirements.memory_type_bits, flags)?,
-                    );
-                memory = raw.allocate_memory(&info, None)?;
-                raw.bind_buffer_memory(buffer, memory, 0)?;
-                commands.submit(|commands| self.copy_to_buffer(commands, buffer))?;
-                commands.wait()?;
-                let data = raw.map_memory(memory, 0, size, vk::MemoryMapFlags::empty())?;
-                Ok(std::slice::from_raw_parts(data.cast::<u8>(), size as usize).to_vec())
-            })();
-            raw.destroy_buffer(buffer, None);
-            raw.free_memory(memory, None);
-            result
-        }
+        commands.submit(|commands| unsafe { self.copy_to_buffer(commands, buffer.raw) })?;
+        commands.wait()?;
+        buffer.read()
+    }
+
+    /// Prepares for a render pass that replaces the content, whoever used the image before.
+    pub fn begin_rendering(&self, commands: vk::CommandBuffer) {
+        let barrier = vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+            .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+            // The old content is not needed, so no transfer from another API either.
+            .old_layout(vk::ImageLayout::UNDEFINED)
+            .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+        self.barrier(commands, barrier);
+    }
+
+    /// Ends in the `GENERAL` layout and, if `shared`, releases the image to another API.
+    pub fn end_rendering(&self, commands: vk::CommandBuffer, shared: bool) {
+        let family = self.device.queue_family;
+        let barrier = vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+            .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .dst_access_mask(vk::AccessFlags2::MEMORY_READ)
+            .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_queue_family_index(family)
+            .dst_queue_family_index(if shared {
+                vk::QUEUE_FAMILY_EXTERNAL
+            } else {
+                family
+            });
+        self.barrier(commands, barrier);
+    }
+
+    /// Records a barrier for all of the image. The caller fills in the rest.
+    pub(crate) fn barrier(&self, commands: vk::CommandBuffer, barrier: vk::ImageMemoryBarrier2) {
+        let barriers = [barrier.image(self.raw).subresource_range(self.range)];
+        let info = vk::DependencyInfo::default().image_memory_barriers(&barriers);
+        unsafe { self.device.raw.cmd_pipeline_barrier2(commands, &info) };
     }
 
     unsafe fn copy_to_buffer(&self, commands: vk::CommandBuffer, buffer: vk::Buffer) {

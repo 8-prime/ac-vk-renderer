@@ -5,8 +5,9 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use acvk_test_app::content;
+use acvk_state::Writer;
 use acvk_test_app::options::Options;
+use acvk_test_app::{content, drive};
 
 use crate::gpu::{Gpu, Image};
 use crate::window::Window;
@@ -20,6 +21,7 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
     println!("adapter: {}", gpu.adapter_name()?);
     println!("dxvk: {}", if gpu.is_dxvk() { "yes" } else { "no" });
 
+    let mut state = options.drive.then(Writer::new).transpose()?;
     let mut frame = 0;
     while options.frames != Some(frame) {
         if let Some(size) = options.resize_at(frame) {
@@ -39,6 +41,9 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
             println!("frame {frame}: resized to {}x{}", size.0, size.1);
         }
 
+        if let Some(state) = &mut state {
+            state.write(&drive::state(frame));
+        }
         let scene = content::scene(frame, size);
         gpu.draw_scene(&scene, options.direct, true)?;
         if !options.direct {

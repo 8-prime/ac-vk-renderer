@@ -38,20 +38,20 @@
 - [x] T-016 Test that UI pixels match the original and no scene pixels remain
 
 ## M5: KN5 car and track in the test app
-- [ ] T-017 Write the KN5 loader: textures, materials, node tree, meshes
-  - Our files are version 6. AcTools is a format reference only; do not copy code (D-007).
-- [ ] T-018 Test the loader on all asset files and on truncated or corrupt input
-- [ ] T-019 Build the offscreen native Vulkan renderer with image comparison tests
+- [x] T-017 Write the KN5 loader: textures, materials, node tree, meshes
+  - Our files are version 6, `collider.kn5` is 5. AcTools is a format reference only; do not copy code (D-007).
+- [x] T-018 Test the loader on all asset files and on truncated or corrupt input
+- [x] T-019 Build the offscreen native Vulkan renderer with image comparison tests
   - Use a synthetic scene here; its reference image can be committed.
-- [ ] T-020 Render the Abarth 500 geometry with the node hierarchy and correct handedness
-- [ ] T-021 Load DDS textures and render diffuse materials for car and track
+- [x] T-020 Render the Abarth 500 geometry with the node hierarchy and correct handedness
+- [x] T-021 Load DDS textures and render diffuse materials for car and track
   - Check which formats the assets use. Render Magione through `models.ini`.
-- [ ] T-022 Add sun and ambient light, normal maps, alpha test and blending
+- [x] T-022 Add sun and ambient light, normal maps, alpha test and blending
   - Group AC's shader names into a few of our own; document the mapping in `docs/`.
-- [ ] T-023 Add one shadow map and accept the final offscreen views
-- [ ] T-024 Render the car on the track through the DLL in the test app
-- [ ] T-025 Drive car, wheel and camera transforms from the test app over shared memory
+- [x] T-023 Add one shadow map and accept the final offscreen views
+- [x] T-024 Render the car on the track through the DLL in the test app
+- [x] T-025 Drive car, wheel and camera transforms from the test app over shared memory
   - Use a layout that a CSP script could fill later with `ac.writeMemoryMappedFile`.
-- [ ] T-026 Add the end-to-end test and the documented demo command
-- [ ] T-027 Update the README and write the notes for the real-AC follow-up loop
+- [x] T-026 Add the end-to-end test and the documented demo command
+- [x] T-027 Update the README and write the notes for the real-AC follow-up loop
 - [!] T-040 Verify shared fence or keyed mutex sync on the HD 530 (blocked: host GPU not enabled, see D-005; does not block completion)

@@ -1,0 +1,124 @@
+//! A car on a track, placed as the game says.
+
+use std::path::Path;
+
+use acvk_renderer::scene::{Camera, Light};
+use acvk_renderer::{Instance, Model, SceneRenderer};
+use acvk_state::{State, Transform};
+use glam::Mat4;
+
+use crate::Result;
+use crate::models::Files;
+
+/// In the order of `acvk_state::Car::wheels`.
+const WHEELS: [&str; 4] = ["LF", "RF", "LR", "RR"];
+
+pub struct World {
+    track: Model,
+    track_transforms: Vec<Mat4>,
+    car: Model,
+    car_transforms: Vec<Mat4>,
+    wheels: [Wheel; 4],
+}
+
+/// Nodes of the car's model.
+struct Wheel {
+    /// Tyre, rim and brake disc.
+    rolling: Vec<usize>,
+    /// The brake caliper and other parts that only follow the steering.
+    hub: Vec<usize>,
+}
+
+/// What to draw for one state.
+pub struct View<'a> {
+    pub camera: Camera,
+    pub light: Light,
+    pub instances: [Instance<'a>; 2],
+}
+
+impl World {
+    /// Also returns lines for a log.
+    pub fn load(
+        renderer: &SceneRenderer,
+        track: &Path,
+        car: &Path,
+        skin: Option<&str>,
+    ) -> Result<(Self, Vec<String>)> {
+        let mut log = Vec::new();
+        let mut load = |what: &str, files: Files| -> Result<Model> {
+            let (data, remarks) = files.model()?;
+            log.push(format!(
+                "{what}: {} meshes, {} triangles, {} textures",
+                data.meshes.len(),
+                data.indices.len() / 3,
+                data.textures.len()
+            ));
+            log.extend(remarks.iter().map(|remark| format!("{what}: {remark}")));
+            Model::new(renderer, &data)
+        };
+        let track = load("track", Files::track(track)?)?;
+        let car = load("car", Files::car(car, skin)?)?;
+        let wheels = WHEELS.map(|wheel| {
+            let nodes = |kinds: &[&str]| {
+                let names = kinds.iter().map(|kind| format!("{kind}_{wheel}"));
+                names.filter_map(|name| car.node(&name)).collect()
+            };
+            Wheel {
+                rolling: nodes(&["WHEEL", "DISC"]),
+                hub: nodes(&["SUSP"]),
+            }
+        });
+        let world = Self {
+            track_transforms: track.transforms(),
+            car_transforms: car.transforms(),
+            track,
+            car,
+            wheels,
+        };
+        Ok((world, log))
+    }
+
+    pub fn view(&mut self, state: &State) -> View<'_> {
+        let matrix = |transform: &Transform| Mat4::from_cols_array(transform);
+        let body = matrix(&state.car.body);
+        let from_world = body.inverse();
+        for (i, wheel) in self.wheels.iter().enumerate() {
+            // These nodes are children of the root, which does not move them.
+            let hub = from_world * matrix(&state.car.wheels[i]);
+            let rolling = hub * Mat4::from_rotation_x(state.car.rolled[i]);
+            for node in &wheel.hub {
+                self.car_transforms[*node] = hub;
+            }
+            for node in &wheel.rolling {
+                self.car_transforms[*node] = rolling;
+            }
+        }
+        let camera = &state.camera;
+        View {
+            camera: Camera {
+                eye: camera.eye.into(),
+                forward: camera.forward.into(),
+                up: camera.up.into(),
+                fov: camera.fov,
+                near: 0.1,
+            },
+            light: Light {
+                shadow_center: body.w_axis.truncate(),
+                shadow_radius: 40.0,
+                ..Default::default()
+            },
+            instances: [
+                Instance {
+                    model: &self.track,
+                    root: Mat4::IDENTITY,
+                    transforms: &self.track_transforms,
+                },
+                Instance {
+                    model: &self.car,
+                    root: body,
+                    transforms: &self.car_transforms,
+                },
+            ],
+        }
+    }
+}

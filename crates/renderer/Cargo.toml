@@ -7,6 +7,10 @@ publish.workspace = true
 
 [dependencies]
 ash.workspace = true
+glam.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+png.workspace = true

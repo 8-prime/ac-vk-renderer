@@ -1,5 +1,7 @@
 //! Helpers for the end-to-end tests. `scripts/test-wine.sh` provides the environment.
 
+pub mod ui;
+
 use std::env;
 use std::fs::{self, File};
 use std::io::BufReader;
@@ -97,8 +99,6 @@ impl App {
             fs::remove_dir_all(&dir).expect("clear the output directory");
         }
         fs::create_dir_all(&dir).expect("create the output directory");
-        // Wine maps drive Z: to the root directory.
-        let windows_path = |path: &Path| format!("Z:{}", path.display());
         let mut command = Command::new("wine");
         if let Some(settings) = hook {
             command
@@ -183,6 +183,11 @@ impl Drop for App {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Wine maps drive Z: to the root directory.
+pub fn windows_path(path: &Path) -> String {
+    format!("Z:{}", path.display())
 }
 
 /// Takes a picture of the top left corner of the X screen.

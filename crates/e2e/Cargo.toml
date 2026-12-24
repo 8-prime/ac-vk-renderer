@@ -8,5 +8,10 @@ publish.workspace = true
 [dependencies]
 png.workspace = true
 
+[dev-dependencies]
+acvk-content = { path = "../content" }
+acvk-renderer = { path = "../renderer" }
+acvk-test-app = { path = "../test-app" }
+
 [lints]
 workspace = true
