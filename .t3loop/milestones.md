@@ -15,7 +15,7 @@ Exit criteria:
 - The saved frame is identical with and without the DLL, and the app exits cleanly.
 
 ## M3: Vulkan image through a shared texture
-Status: planned
+Status: done
 Exit criteria:
 - A triangle drawn on the DLL's own Vulkan device appears in the test app's window.
 - It arrives through a shared texture, not a CPU copy, and animates over 100 or more frames

@@ -90,3 +90,15 @@ the vtable that DXVK's swapchains share. No hooking library is used.
 Consequences: The DLL does not care how it is loaded, so a proxy DLL stays possible for real AC,
 where another launcher starts `acs.exe`. With a proxy nothing holds the app back, so early frames
 may be missed. How the hooks interact with CSP's own hooks is untested.
+
+## D-012: D3D11 allocates the shared textures, Vulkan imports them
+Date: 2026-12-24
+Status: accepted
+Context: `share_probe` tried both directions with both handle kinds on DXVK 3.2.1. Textures from
+D3D11 work both ways with KMT and NT handles. DXVK cannot open memory that Vulkan exports: it
+needs metadata about the texture that only DXVK's own exports have.
+Decision: Create the textures with `SHARED | SHARED_NTHANDLE` and import them as `OPAQUE_WIN32`,
+which is the type DXVK uses. The KMT kind also works, but DXVK logs warnings for it.
+Consequences: Opaque memory needs equal image parameters on both sides, so `share.rs` copies how
+DXVK creates its images: usage, view formats, dedicated allocation. Check this after a DXVK
+update. lavapipe is forgiving here; only a real GPU can prove that tiling and compression match.
