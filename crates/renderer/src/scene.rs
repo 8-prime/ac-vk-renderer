@@ -65,18 +65,52 @@ pub enum Surface {
 pub struct Material {
     pub surface: Surface,
     pub alpha_ref: f32,
-    /// White if there is none.
+    /// White if there is none. For opaque surfaces without a detail map, alpha scales `specular`.
     pub diffuse_map: Option<usize>,
     /// Tangent space, with green pointing down in the texture.
     pub normal_map: Option<usize>,
     /// Multiplies the diffuse map where that one's alpha is 0.
     pub detail_map: Option<usize>,
     pub detail_scale: f32,
+    pub layers: Option<Layers>,
     pub ambient: f32,
     pub diffuse: f32,
     pub specular: f32,
     pub shininess: f32,
     pub emissive: f32,
+}
+
+/// Four tiled textures that multiply the diffuse map, each weighted by a channel of the mask.
+#[derive(Clone, Copy, Debug)]
+pub struct Layers {
+    pub mask: usize,
+    pub maps: [Option<usize>; 4],
+    /// Repetitions per metre in `Projection::Top`, or per unit of the uv in `Projection::Uv`.
+    pub scales: [Vec2; 4],
+    pub projection: Projection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection {
+    /// From above, by the world's x and z.
+    Top,
+    Uv,
+}
+
+impl Material {
+    /// All textures in the order of the shader's bindings.
+    pub(crate) fn maps(&self) -> [Option<usize>; 8] {
+        let (mask, [r, g, b, a]) = self
+            .layers
+            .map_or((None, [None; 4]), |l| (Some(l.mask), l.maps));
+        let Self {
+            diffuse_map,
+            normal_map,
+            detail_map,
+            ..
+        } = *self;
+        [diffuse_map, normal_map, detail_map, mask, r, g, b, a]
+    }
 }
 
 impl Default for Material {
@@ -88,6 +122,7 @@ impl Default for Material {
             normal_map: None,
             detail_map: None,
             detail_scale: 1.0,
+            layers: None,
             ambient: 0.4,
             diffuse: 0.6,
             specular: 0.0,

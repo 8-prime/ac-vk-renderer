@@ -1,0 +1,117 @@
+//! Renders a car, a track or both to a PNG file.
+//!
+//!     render out/car.png --car <directory> --skin <name> --eye 3,1.5,4 --target 0,0.6,0
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use acvk_content::Result;
+use acvk_content::models::Files;
+use acvk_renderer::ash::vk;
+use acvk_renderer::glam::{Mat4, Vec3};
+use acvk_renderer::scene::{Camera, Light};
+use acvk_renderer::{
+    Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Memory, Model, SceneRenderer,
+};
+
+fn vector(text: &str) -> Result<Vec3> {
+    let numbers: std::result::Result<Vec<f32>, _> = text.split(',').map(str::parse).collect();
+    <[f32; 3]>::try_from(numbers?)
+        .map(Vec3::from)
+        .map_err(|_| format!("{text} is not x,y,z").into())
+}
+
+fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let output = PathBuf::from(args.next().ok_or("no output file")?);
+    let (mut car, mut track, mut skin) = (None, None, None);
+    let (mut eye, mut target, mut at) = (Vec3::new(3., 1.5, 4.), Vec3::Y * 0.6, Vec3::ZERO);
+    let (mut fov, mut heading, mut size) = (45.0_f32, 0.0_f32, (1280, 720));
+    let mut light = Light::default();
+    while let Some(name) = args.next() {
+        let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
+        match &*name {
+            "--car" => car = Some(value),
+            "--skin" => skin = Some(value),
+            "--track" => track = Some(value),
+            "--eye" => eye = vector(&value)?,
+            "--target" => target = vector(&value)?,
+            "--fov" => fov = value.parse()?,
+            "--size" => {
+                let (width, height) = value.split_once('x').ok_or("--size WIDTHxHEIGHT")?;
+                size = (width.parse()?, height.parse()?);
+            }
+            // Where the car is, and how far it is turned to the left, in degrees.
+            "--at" => at = vector(&value)?,
+            "--heading" => heading = value.parse()?,
+            "--sun" => light.sun_direction = vector(&value)?,
+            "--shadow-radius" => light.shadow_radius = value.parse()?,
+            _ => return Err(format!("unknown option {name}").into()),
+        }
+    }
+    light.shadow_center = at;
+
+    let device = Device::new(&DeviceOptions::default())?;
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let extent = vk::Extent2D {
+        width: size.0,
+        height: size.1,
+    };
+    let renderer = SceneRenderer::new(&device, format, extent)?;
+    let load = |name: &str, files: Files| -> Result<Model> {
+        let start = Instant::now();
+        let (data, remarks) = files.model()?;
+        for remark in remarks {
+            println!("{name}: {remark}");
+        }
+        let model = Model::new(&renderer, &data)?;
+        println!(
+            "{name}: {} meshes, {} triangles, {} textures, {:?}",
+            data.meshes.len(),
+            data.indices.len() / 3,
+            data.textures.len(),
+            start.elapsed()
+        );
+        Ok(model)
+    };
+    let track = track.map(|t| load("track", Files::track(Path::new(&t))?));
+    let car = car.map(|c| load("car", Files::car(Path::new(&c), skin.as_deref())?));
+    let (track, car) = (track.transpose()?, car.transpose()?);
+    let place = Mat4::from_translation(at) * Mat4::from_rotation_y(heading.to_radians());
+    let mut instances = Vec::new();
+    let transforms = [&track, &car].map(|m| m.as_ref().map(Model::transforms).unwrap_or_default());
+    for (model, root, transforms) in [
+        (&track, Mat4::IDENTITY, &transforms[0]),
+        (&car, place, &transforms[1]),
+    ] {
+        instances.extend(model.as_ref().map(|model| Instance {
+            model,
+            root,
+            transforms,
+        }));
+    }
+
+    let image = Image::new(
+        &device,
+        &ImageDesc {
+            format,
+            extent,
+            levels: 1,
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+            view_formats: &[],
+            memory: Memory::Private,
+        },
+    )?;
+    let camera = Camera::look_at(eye, target, fov.to_radians());
+    let mut commands = Commands::new(&device)?;
+    let start = Instant::now();
+    commands.submit(|c| renderer.record(c, &image, &camera, &light, &instances, false))?;
+    commands.wait()?;
+    println!("rendered in {:?}", start.elapsed());
+
+    let file = std::fs::File::create(&output)?;
+    let mut encoder = png::Encoder::new(file, size.0, size.1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header()?.write_image_data(&image.read()?)?;
+    Ok(())
+}

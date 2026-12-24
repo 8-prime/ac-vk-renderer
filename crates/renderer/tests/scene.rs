@@ -364,3 +364,43 @@ fn wrong_references_are_errors() {
     assert!(fails(|data| data.vertices.clear()));
     offscreen.finish();
 }
+
+/// A surface whose uv is the same everywhere has no texture gradient. lavapipe's anisotropic
+/// filter gives NaN then.
+#[test]
+fn constant_uv_shows_the_texture() {
+    let mut offscreen = Offscreen::new(20, 20);
+    let mut data = ModelData {
+        textures: textures(),
+        ..Default::default()
+    };
+    quad(&mut data, Vec3::ZERO, Vec3::X, Vec3::Y);
+    for vertex in &mut data.vertices {
+        vertex.uv = Vec2::splat(0.5);
+    }
+    data.nodes.push(Node {
+        name: "ROOT".into(),
+        parent: None,
+        transform: Mat4::IDENTITY,
+    });
+    let material = Material {
+        diffuse_map: Some(CHECKER),
+        ..Default::default()
+    };
+    mesh(&mut data, 0, material);
+    let model = Model::new(&offscreen.renderer, &data).unwrap();
+    let instance = Instance {
+        model: &model,
+        root: Mat4::IDENTITY,
+        transforms: &model.transforms(),
+    };
+    let camera = Camera::look_at(Vec3::Z * 3., Vec3::ZERO, 0.4);
+    let picture = offscreen.render(&camera, &Light::default(), &[instance]);
+    assert!(
+        picture.brightness(10, 10) > 60,
+        "{:?}",
+        picture.pixel(10, 10)
+    );
+    drop(model);
+    offscreen.finish();
+}

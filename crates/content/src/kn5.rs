@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+pub use acvk_renderer::scene::Vertex;
 use glam::{Mat4, Vec2, Vec3};
 
 const MAGIC: &[u8] = b"sc6969";
@@ -102,14 +103,6 @@ pub struct Mesh {
 pub struct Bone {
     pub node: String,
     pub inverse_bind: Mat4,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vertex {
-    pub position: Vec3,
-    pub normal: Vec3,
-    pub uv: Vec2,
-    pub tangent: Vec3,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

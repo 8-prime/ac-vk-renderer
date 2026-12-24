@@ -13,8 +13,8 @@ pub struct PipelineDesc<'a> {
     /// SPIR-V.
     pub vertex: &'a [u8],
     pub fragment: Option<&'a [u8]>,
-    /// The fragment shader's specialization constant 0.
-    pub alpha_test: bool,
+    /// The fragment shader's specialization constants, by their number.
+    pub constants: [bool; 2],
     pub bindings: &'a [vk::VertexInputBindingDescription],
     pub attributes: &'a [vk::VertexInputAttributeDescription],
     /// Back faces are those that are clockwise on the screen.
@@ -63,15 +63,19 @@ fn create(
     vertex: vk::ShaderModule,
     fragment: Option<vk::ShaderModule>,
 ) -> Result<vk::Pipeline> {
-    let alpha_test = u32::from(desc.alpha_test).to_ne_bytes();
-    let entries = [vk::SpecializationMapEntry {
-        constant_id: 0,
-        offset: 0,
-        size: alpha_test.len(),
-    }];
+    let values: Vec<u8> = desc
+        .constants
+        .iter()
+        .flat_map(|value| u32::from(*value).to_ne_bytes())
+        .collect();
+    let entries = [0, 1].map(|id| vk::SpecializationMapEntry {
+        constant_id: id,
+        offset: id * 4,
+        size: 4,
+    });
     let constants = vk::SpecializationInfo::default()
         .map_entries(&entries)
-        .data(&alpha_test);
+        .data(&values);
     let stage = |stage, module| {
         vk::PipelineShaderStageCreateInfo::default()
             .stage(stage)

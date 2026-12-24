@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use ash::vk;
 use glam::camera::rh;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::buffer::Buffer;
 use crate::model::{MATERIAL_TEXTURES, Model, Sphere};
 use crate::pipeline::{Depth, PipelineDesc, pipeline};
-use crate::scene::{Camera, Light, Material, Mesh, Surface, Vertex};
+use crate::scene::{Camera, Light, Material, Mesh, Projection, Surface, Vertex};
 use crate::{Device, Image, ImageDesc, Memory, Result};
 
 const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
@@ -76,8 +76,18 @@ struct Constants {
     emissive: f32,
     alpha_ref: f32,
     detail_scale: f32,
-    maps: u32,
+    flags: u32,
+    layer_scales: [Vec2; 4],
 }
+
+// Vulkan guarantees no more.
+const _: () = assert!(size_of::<Constants>() <= 128);
+
+// Match the constants in frame.glsl.
+const NORMAL_MAP: u32 = 1;
+const DETAIL_MAP: u32 = 2;
+const LAYERS: u32 = 4;
+const LAYERS_FROM_TOP: u32 = 8;
 
 const CONSTANT_STAGES: vk::ShaderStageFlags = vk::ShaderStageFlags::from_raw(
     vk::ShaderStageFlags::VERTEX.as_raw() | vk::ShaderStageFlags::FRAGMENT.as_raw(),
@@ -201,6 +211,8 @@ impl SceneRenderer {
             layout: self.layout,
             vertex: include_bytes!(concat!(env!("OUT_DIR"), "/scene.vert.spv")),
             fragment: Some(include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv"))),
+            // Alpha test, and gloss in the alpha channel.
+            constants: [false, true],
             bindings: &bindings,
             attributes: &attributes,
             cull_back: true,
@@ -216,11 +228,12 @@ impl SceneRenderer {
         };
         self.opaque = pipeline(&self.device, &opaque)?;
         let alpha_test = PipelineDesc {
-            alpha_test: true,
+            constants: [true, false],
             ..opaque
         };
         self.alpha_test = pipeline(&self.device, &alpha_test)?;
         let blend = PipelineDesc {
+            constants: [false, false],
             alpha_blend: true,
             depth: opaque.depth.map(|depth| Depth {
                 write: false,
@@ -525,6 +538,20 @@ impl SceneRenderer {
         for draw in draws {
             let Draw { model, mesh, .. } = draw;
             let material = draw.material();
+            let mut flags = 0;
+            for (flag, set) in [
+                (NORMAL_MAP, material.normal_map.is_some()),
+                (DETAIL_MAP, material.detail_map.is_some()),
+                (LAYERS, material.layers.is_some()),
+                (
+                    LAYERS_FROM_TOP,
+                    material
+                        .layers
+                        .is_some_and(|l| l.projection == Projection::Top),
+                ),
+            ] {
+                flags |= if set { flag } else { 0 };
+            }
             let constants = Constants {
                 model: draw.world,
                 ambient: material.ambient,
@@ -534,8 +561,8 @@ impl SceneRenderer {
                 emissive: material.emissive,
                 alpha_ref: material.alpha_ref,
                 detail_scale: material.detail_scale,
-                maps: u32::from(material.normal_map.is_some())
-                    | u32::from(material.detail_map.is_some()) << 1,
+                flags,
+                layer_scales: material.layers.map_or([Vec2::ONE; 4], |l| l.scales),
             };
             unsafe {
                 if !bound.is_some_and(|bound| std::ptr::eq(bound, *model)) {

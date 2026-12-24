@@ -22,8 +22,11 @@ layout(push_constant) uniform Constants {
     float emissive;
     float alpha_ref;
     float detail_scale;
-    uint maps;
+    uint flags;
+    vec2 layer_scales[4];
 };
 
 const uint NORMAL_MAP = 1;
 const uint DETAIL_MAP = 2;
+const uint LAYERS = 4;
+const uint LAYERS_FROM_TOP = 8;

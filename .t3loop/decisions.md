@@ -115,3 +115,22 @@ the first frame.
 Consequences: No history that can go wrong, and a rule can be tested with one line of a trace.
 A UI that is composed in a screen-size texture first would be taken for scene. Reading the state
 costs several calls per draw, whose price in a real AC frame is not measured.
+
+## D-014: Base colour includes AC's tiled ground layers and paint texture
+Date: 2026-12-24
+Status: accepted
+Context: `goal.md` lists detail materials as a non-goal. But the diffuse map of `ksMultilayer` only
+tints four tiled textures, so grass and dirt came out white, and a car's paint colour is only in
+`txDetail`. Diffuse colour is wrong without them.
+Decision: Read these textures for the base colour only. Detail normal maps, `txMaps` and reflections
+stay out.
+Consequences: Eight textures per material. The mapping is in `docs/materials.md`.
+
+## D-015: Light colours as stored
+Date: 2026-12-24
+Status: accepted
+Context: Tone mapping is a non-goal, and the KN5 constants (`ksAmbient` and `ksDiffuse` around 0.4)
+give plausible pictures when multiplied with the texture values as they are.
+Decision: No sRGB formats and no conversion to linear light, in textures and targets.
+Consequences: Light adds up as in older games. It matches the 8-bit backbuffer of the app, so no
+conversion is needed there. HDR or physically based light would need to change this.

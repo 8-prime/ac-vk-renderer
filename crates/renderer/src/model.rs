@@ -11,7 +11,7 @@ use crate::scene::{Material, Mesh, ModelData, Node, Texture};
 use crate::{Commands, Device, Image, ImageDesc, Memory, Result, SceneRenderer};
 
 /// Bindings of a material's descriptor set.
-pub(crate) const MATERIAL_TEXTURES: usize = 3;
+pub(crate) const MATERIAL_TEXTURES: usize = 8;
 
 pub struct Model {
     device: Arc<Device>,
@@ -146,11 +146,7 @@ impl Model {
         }
         let white = textures.len() - 1;
         for (material, set) in self.materials.iter().zip(&self.sets) {
-            let maps: [_; MATERIAL_TEXTURES] = [
-                material.diffuse_map,
-                material.normal_map,
-                material.detail_map,
-            ];
+            let maps: [_; MATERIAL_TEXTURES] = material.maps();
             let images = maps.map(|map| {
                 vk::DescriptorImageInfo::default()
                     .sampler(renderer.sampler)
@@ -197,12 +193,7 @@ fn check(data: &ModelData) -> Result<()> {
     }
     let textures = data.textures.len();
     for (i, material) in data.materials.iter().enumerate() {
-        let maps = [
-            material.diffuse_map,
-            material.normal_map,
-            material.detail_map,
-        ];
-        if maps.iter().flatten().any(|map| *map >= textures) {
+        if material.maps().iter().flatten().any(|map| *map >= textures) {
             return Err(format!("material {i} refers to a missing texture").into());
         }
     }
