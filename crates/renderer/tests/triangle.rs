@@ -20,6 +20,7 @@ fn triangle_turns_on_a_background_with_the_frame_number() {
         &ImageDesc {
             format,
             extent,
+            levels: 1,
             usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
             view_formats: &[],
             memory: Memory::Private,

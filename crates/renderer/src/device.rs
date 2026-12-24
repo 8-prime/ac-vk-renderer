@@ -33,6 +33,10 @@ pub struct Device {
     pub physical: vk::PhysicalDevice,
     pub raw: ash::Device,
     pub queue_family: u32,
+    /// Block-compressed textures (BC1 to BC7).
+    pub compressed_textures: bool,
+    /// 0 if the device has no anisotropic filtering.
+    pub max_anisotropy: f32,
     queue: Mutex<vk::Queue>,
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     messages: Arc<Messages>,
@@ -83,6 +87,8 @@ impl Device {
                 return Err(error);
             }
         };
+        let features = unsafe { instance.get_physical_device_features(physical) };
+        let limits = unsafe { instance.get_physical_device_properties(physical) }.limits;
         let queue = Mutex::new(unsafe { raw.get_device_queue(queue_family, 0) });
         Ok(Arc::new(Self {
             _entry: entry,
@@ -90,6 +96,12 @@ impl Device {
             physical,
             raw,
             queue_family,
+            compressed_textures: features.texture_compression_bc == vk::TRUE,
+            max_anisotropy: if features.sampler_anisotropy == vk::TRUE {
+                limits.max_sampler_anisotropy
+            } else {
+                0.0
+            },
             queue,
             messenger,
             messages,
@@ -216,7 +228,15 @@ fn create_device(
     let mut features = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
         .synchronization2(true);
+    // Optional ones that we use where they exist.
+    let available = unsafe { instance.get_physical_device_features(physical) };
+    let optional = vk::PhysicalDeviceFeatures {
+        texture_compression_bc: available.texture_compression_bc,
+        sampler_anisotropy: available.sampler_anisotropy,
+        ..Default::default()
+    };
     let info = vk::DeviceCreateInfo::default()
+        .enabled_features(&optional)
         .queue_create_infos(&queues)
         .enabled_extension_names(&extensions)
         .push_next(&mut features);
