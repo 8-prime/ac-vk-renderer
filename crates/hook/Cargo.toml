@@ -7,9 +7,11 @@ publish.workspace = true
 
 [lib]
 name = "acvk_hook"
-crate-type = ["cdylib"]
+# "rlib" is for the examples.
+crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(windows)'.dependencies]
+acvk-renderer = { path = "../renderer" }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",

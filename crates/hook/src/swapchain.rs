@@ -14,8 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, HRESULT, Interface, Result, w};
 
-use crate::log;
 use crate::vtable::Original;
+use crate::{log, overlay};
 
 type Present = unsafe extern "system" fn(*mut c_void, u32, DXGI_PRESENT) -> HRESULT;
 type Present1 = unsafe extern "system" fn(
@@ -169,19 +169,20 @@ unsafe fn on_present(function: &str, this: *mut c_void, interval: u32, flags: DX
         return;
     }
     let number = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
-    if DESCRIBED.swap(this as usize, Ordering::Relaxed) == this as usize {
-        return;
-    }
-    log!(
-        "{function} {number}: swapchain {this:p}, interval {interval}, flags {:#x}",
-        flags.0
-    );
     // Every reference taken here is released again, or the app's `ResizeBuffers` would fail.
-    let details =
-        unsafe { IDXGISwapChain::from_raw_borrowed(&this) }.map(|s| unsafe { describe(s) });
-    if let Some(Err(error)) = details {
-        log!("  no details: {error}");
+    let Some(swapchain) = (unsafe { IDXGISwapChain::from_raw_borrowed(&this) }) else {
+        return;
+    };
+    if DESCRIBED.swap(this as usize, Ordering::Relaxed) != this as usize {
+        log!(
+            "{function} {number}: swapchain {this:p}, interval {interval}, flags {:#x}",
+            flags.0
+        );
+        if let Err(error) = unsafe { describe(swapchain) } {
+            log!("  no details: {error}");
+        }
     }
+    overlay::draw(swapchain, (number - 1) as u32);
 }
 
 unsafe fn describe(swapchain: &IDXGISwapChain) -> Result<()> {
