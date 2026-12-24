@@ -9,7 +9,7 @@ multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through
 
 ## Design
 
-Only the test app below has been run so far; the rest is a plan. "Source-checked" means read in
+Only the test app and the hooks below have been run so far; the rest is a plan. "Source-checked" means read in
 upstream source in December 2026, not run.
 
 - An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
@@ -55,10 +55,14 @@ ImageMagick. No GPU, display or root is needed.
     # Run the test app and save its last frame as out/demo/frame-0059.png
     scripts/run-app.sh --frames 60 --capture out/demo
 
+    # The same with the hook DLL loaded; its log is out/hook.log
+    scripts/run-app.sh --hook --frames 60 --capture out/demo
+
 | Crate      | Purpose                                                              |
 | ---------- | -------------------------------------------------------------------- |
 | `renderer` | Platform-independent Vulkan renderer core. Empty so far.             |
-| `hook`     | The injected DLL. Empty so far.                                      |
+| `hook`     | The injected DLL. Hooks and logs `Present`, `Present1` and `ResizeBuffers`. |
+| `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
 | `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |
 | `e2e`      | Tests that run the test app under Wine and check its frames.         |
 

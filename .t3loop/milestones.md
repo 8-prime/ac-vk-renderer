@@ -9,7 +9,7 @@ Exit criteria:
 - An automated test saves a frame and checks scene and UI pixels.
 
 ## M2: Injected hook DLL
-Status: planned
+Status: done
 Exit criteria:
 - The DLL loads into the unmodified test app and logs hooked `Present` calls.
 - The saved frame is identical with and without the DLL, and the app exits cleanly.

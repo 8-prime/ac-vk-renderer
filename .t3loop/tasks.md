@@ -14,11 +14,11 @@
 - [x] T-005 Add frame capture and `scripts/test-wine.sh` with pixel checks
 
 ## M2: Injected hook DLL
-- [ ] T-006 Build the DLL and load it into the unmodified test app
+- [x] T-006 Build the DLL and load it into the unmodified test app
   - Not named `dwrite.dll`, `d3d11.dll` or `dxgi.dll`. Record the loading method in decisions.
-- [ ] T-007 Hook `Present` and log device, swapchain and backbuffer details
+- [x] T-007 Hook `Present` and log device, swapchain and backbuffer details
   - Include `Present1` and `ResizeBuffers`. Never do heavy work in `DllMain`.
-- [ ] T-008 Test that the frame is unchanged with the DLL, including resize and exit
+- [x] T-008 Test that the frame is unchanged with the DLL, including resize and exit
 
 ## M3: Vulkan image through a shared texture
 - [ ] T-009 Create the DLL's own Vulkan device on the same adapter and log its capabilities

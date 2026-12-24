@@ -87,18 +87,30 @@ pub struct App {
 
 impl App {
     pub fn start(name: &str, args: &str) -> Self {
+        Self::launch(name, args, false)
+    }
+
+    fn launch(name: &str, args: &str, hooked: bool) -> Self {
         let variable = |name| env::var_os(name).expect("run this through scripts/test-wine.sh");
         let dir = Path::new(&variable("ACVK_OUT")).join(name);
         if dir.exists() {
             fs::remove_dir_all(&dir).expect("clear the output directory");
         }
         fs::create_dir_all(&dir).expect("create the output directory");
-        let child = Command::new("wine")
+        // Wine maps drive Z: to the root directory.
+        let windows_path = |path: &Path| format!("Z:{}", path.display());
+        let mut command = Command::new("wine");
+        if hooked {
+            command
+                .arg(variable("ACVK_INJECT"))
+                .arg(windows_path(Path::new(&variable("ACVK_HOOK"))))
+                .env("ACVK_HOOK_LOG", windows_path(&dir.join("hook.log")));
+        }
+        let child = command
             .arg(variable("ACVK_APP"))
             .args(args.split_whitespace())
             .arg("--capture")
-            // Wine maps drive Z: to the root directory.
-            .arg(format!("Z:{}", dir.display()))
+            .arg(windows_path(&dir))
             .stdin(Stdio::null())
             .stdout(File::create(dir.join("stdout.txt")).expect("create stdout.txt"))
             .stderr(File::create(dir.join("stderr.txt")).expect("create stderr.txt"))
@@ -110,6 +122,13 @@ impl App {
     /// Runs the app to its end and checks that it exited cleanly on the expected driver.
     pub fn run(name: &str, args: &str) -> Self {
         let mut app = Self::start(name, args);
+        app.finish();
+        app
+    }
+
+    /// Like `run`, with the hook DLL loaded into the app.
+    pub fn run_hooked(name: &str, args: &str) -> Self {
+        let mut app = Self::launch(name, args, true);
         app.finish();
         app
     }
@@ -134,6 +153,10 @@ impl App {
 
     pub fn output(&self) -> String {
         fs::read_to_string(self.dir.join("stdout.txt")).expect("read stdout.txt")
+    }
+
+    pub fn hook_log(&self) -> String {
+        fs::read_to_string(self.dir.join("hook.log")).expect("read hook.log")
     }
 
     pub fn dir(&self) -> &Path {
