@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 ash = "0.38"
 glam = "0.34"
+meshopt = "0.7"
 png = "0.18"
 windows = "0.101"
 
@@ -22,6 +23,9 @@ opt-level = 2
 
 [profile.dev.package.acvk-renderer]
 opt-level = 2
+
+[profile.dev.package.meshopt]
+opt-level = 3
 
 [profile.dev.package.glam]
 opt-level = 2

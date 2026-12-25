@@ -30,6 +30,14 @@ pub struct ModelData<'a> {
     pub textures: Vec<Texture<'a>>,
 }
 
+impl ModelData<'_> {
+    /// Of all meshes, without their simpler versions.
+    pub fn triangles(&self) -> usize {
+        let counts = self.meshes.iter().map(|mesh| mesh.index_count as usize / 3);
+        counts.sum()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Node {
     pub name: String,

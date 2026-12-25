@@ -50,7 +50,7 @@ impl World {
             log.push(format!(
                 "{what}: {} meshes, {} triangles, {} textures",
                 data.meshes.len(),
-                data.indices.len() / 3,
+                data.triangles(),
                 data.textures.len()
             ));
             log.extend(remarks.iter().map(|remark| format!("{what}: {remark}")));

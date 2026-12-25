@@ -3,6 +3,7 @@
 pub mod dds;
 pub mod ini;
 pub mod kn5;
+pub mod lod;
 pub mod models;
 pub mod world;
 

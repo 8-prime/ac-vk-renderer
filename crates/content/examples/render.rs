@@ -79,7 +79,7 @@ fn main() -> Result<()> {
         println!(
             "{name}: {} meshes, {} triangles, {} textures, {:?}",
             data.meshes.len(),
-            data.indices.len() / 3,
+            data.triangles(),
             data.textures.len(),
             start.elapsed()
         );
