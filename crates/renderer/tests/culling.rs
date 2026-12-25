@@ -272,3 +272,85 @@ fn far_surfaces_are_in_the_sun() {
     drop(models);
     offscreen.finish();
 }
+
+/// 1,024 balls of 16,384 triangles on a ground, through all passes. What is left out must not show.
+#[test]
+fn ten_million_triangles() {
+    let ground = block(
+        Vec3::new(-200., -1., -200.),
+        Vec3::new(200., 0., 200.),
+        // Dark, so that every ball stands out.
+        Material {
+            ambient: 0.05,
+            diffuse: 0.05,
+            ..WHITE
+        },
+    );
+    let mut data = model(WHITE);
+    let fine = sphere(&mut data, Vec3::ZERO, 2., 64);
+    let mut lods = Vec::new();
+    for rings in [32, 16, 8, 4] {
+        let (first_index, index_count) = sphere(&mut data, Vec3::ZERO, 2., rings);
+        // How far the middle of a flat edge is below the round surface.
+        let error = 2. * (1. - (std::f32::consts::PI / rings as f32 / 2.).cos());
+        lods.push(Lod {
+            first_index,
+            index_count,
+            error,
+        });
+    }
+    mesh(&mut data, fine, lods);
+
+    // Along a street between the balls, and over their tops.
+    let cameras = [
+        (Vec3::new(5., 2., 90.), Vec3::new(5., 2., 0.)),
+        (Vec3::new(60., 12., 70.), Vec3::ZERO),
+    ];
+    let mut pictures = [Vec::new(), Vec::new()];
+    for (culled, pictures) in [true, false].into_iter().zip(&mut pictures) {
+        let settings = Settings {
+            occlusion_culling: culled,
+            lod_error: if culled { 0.5 } else { 0. },
+            shadow_size: 1024,
+            ..Default::default()
+        };
+        let mut offscreen = Offscreen::with_settings(480, 270, settings);
+        let ground = Model::new(&offscreen.renderer, &ground).unwrap();
+        let ball = Model::new(&offscreen.renderer, &data).unwrap();
+        let mut instances = vec![at(&ground, Vec3::ZERO)];
+        for (x, z) in (0..32).flat_map(|x| (0..32).map(move |z| (x, z))) {
+            let place = Vec3::new(x as f32 * 10. - 160., 1.9, z as f32 * 10. - 160.);
+            instances.push(at(&ball, place));
+        }
+        let all = (instances.len() - 1) as u32 * fine.1 / 3;
+        assert!(all > 10_000_000);
+        for (eye, target) in cameras {
+            let camera = Camera::look_at(eye, target, 0.8);
+            pictures.push(offscreen.render(&camera, &Light::default(), &instances));
+            let camera = offscreen.renderer.statistics().unwrap().camera;
+            assert_eq!(camera.draws + camera.outside + camera.hidden, 1025);
+            if culled {
+                assert!(camera.triangles < all / 20, "{camera:?}");
+            }
+        }
+        drop((ground, ball));
+        offscreen.finish();
+    }
+    for (i, (culled, full)) in pictures[0].iter().zip(&pictures[1]).enumerate() {
+        let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../out/render");
+        let out = std::path::Path::new(out);
+        culled.save(&out.join(format!("ten-million-{i}.png")));
+        full.save(&out.join(format!("ten-million-{i}-full.png")));
+        // Outlines and edges of shadows may move by half a pixel or half a texel. A missing ball
+        // would change a whole area.
+        let area = |x: u32, y: u32| {
+            let at = |x, y| culled.brightness(x, y) as i32 - full.brightness(x, y) as i32;
+            let pixels = (0..36).map(|i| at(x * 6 + i % 6, y * 6 + i / 6));
+            pixels.sum::<i32>().abs() / 36
+        };
+        let areas = (0..80).flat_map(|x| (0..45).map(move |y| (x, y)));
+        let worst = areas.map(|(x, y)| area(x, y)).max().unwrap();
+        println!("view {i}: {worst}");
+        assert!(worst < 40, "an area in view {i} is off by {worst} of 255");
+    }
+}
