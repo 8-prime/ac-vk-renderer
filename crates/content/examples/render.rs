@@ -47,7 +47,6 @@ fn main() -> Result<()> {
             "--at" => at = vector(&value)?,
             "--heading" => heading = value.parse()?,
             "--sun" => light.sun_direction = vector(&value)?,
-            "--shadow-radius" => light.shadow_radius = value.parse()?,
             "--samples" => settings.samples = value.parse()?,
             "--shadow-size" => settings.shadow_size = value.parse()?,
             "--lod-error" => settings.lod_error = value.parse()?,
@@ -62,7 +61,6 @@ fn main() -> Result<()> {
             _ => return Err(format!("unknown option {name}").into()),
         }
     }
-    light.shadow_center = at;
 
     let device = Device::new(&DeviceOptions::default())?;
     let format = vk::Format::R8G8B8A8_UNORM;

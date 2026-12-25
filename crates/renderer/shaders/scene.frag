@@ -35,21 +35,47 @@ vec3 mapped_normal(vec3 n, uint normal_map) {
     return dot(mapped, mapped) < 1e-8 ? n : normalize(mapped);
 }
 
-// 1 in the sun, 0 in the shadow.
-float sunlight(vec3 n, float facing) {
-    View cascade = frame.views[1];
-    // Moves the point off the surface, more so where the light grazes it.
-    vec3 offset = n * cascade.texel * (1.0 + 2.0 * (1.0 - facing));
-    vec3 at = (cascade.matrix * vec4(position + offset, 1.0)).xyz;
+// Of one shadow map, for a place in its clip space. 1 in the sun, 0 in the shadow.
+float filtered_shadow(uint cascade, vec3 at) {
     vec2 uv = at.xy * 0.5 + 0.5;
     vec2 texel = 1.0 / textureSize(shadow_map, 0).xy;
     float sum = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            sum += texture(shadow_map, vec4(uv + vec2(x, y) * texel, 0.0, at.z));
+            vec4 place = vec4(uv + vec2(x, y) * texel, cascade, at.z);
+            sum += textureGrad(shadow_map, place, vec2(0.0), vec2(0.0));
         }
     }
     return sum / 9.0;
+}
+
+// 1 in the sun, 0 in the shadow.
+float sunlight(vec3 n, float facing) {
+    // Where a map fades into the next one, as a part of its half size.
+    const float FADE = 0.1;
+    // The largest place that the filter can handle.
+    float limit = 1.0 - 4.0 / textureSize(shadow_map, 0).x;
+    float lit = 0.0;
+    float weight = 1.0;
+    // The first map that has the point is the finest one.
+    for (uint i = 0; i < frame.cascades; i++) {
+        View cascade = frame.views[1 + i];
+        // Moves the point off the surface, more so where the light grazes it.
+        vec3 offset = n * cascade.texel * (1.0 + 2.0 * (1.0 - facing));
+        vec3 at = (cascade.matrix * vec4(position + offset, 1.0)).xyz;
+        float border = max(abs(at.x), abs(at.y));
+        if (border >= limit || at.z < 0.0 || at.z > 1.0) {
+            continue;
+        }
+        float share = i + 1 < frame.cascades ? min((limit - border) / FADE, 1.0) : 1.0;
+        lit += weight * share * filtered_shadow(i, at);
+        weight *= 1.0 - share;
+        if (weight <= 0.0) {
+            break;
+        }
+    }
+    // What is in no map is in the sun.
+    return lit + weight;
 }
 
 void main() {

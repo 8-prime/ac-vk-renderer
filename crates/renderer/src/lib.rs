@@ -1,6 +1,7 @@
 //! Renderer core. Knows nothing about D3D11, Windows or Assetto Corsa's process.
 
 mod buffer;
+mod cascades;
 mod commands;
 mod culling;
 mod device;

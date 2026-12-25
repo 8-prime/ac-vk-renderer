@@ -103,8 +103,6 @@ impl World {
                 near: 0.1,
             },
             light: Light {
-                shadow_center: body.w_axis.truncate(),
-                shadow_radius: 40.0,
                 ..Default::default()
             },
             instances: [

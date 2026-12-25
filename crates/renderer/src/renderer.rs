@@ -7,6 +7,7 @@ use glam::camera::rh;
 use glam::{Mat4, Vec3};
 
 use crate::buffer::bytes;
+use crate::cascades::cascades;
 use crate::culling::VISIBLE;
 use crate::culling::{CONSTANT_STAGES, Constants, Culling, FIRST, SECOND, SHADOWS, Statistics};
 use crate::device::Owned;
@@ -49,7 +50,7 @@ pub enum Output {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            samples: 1,
+            samples: 4,
             shadow_size: 4096,
             lod_error: 0.5,
             occlusion_culling: true,
@@ -316,7 +317,7 @@ impl SceneRenderer {
 
     /// What the last frame drew. It must be done.
     pub fn statistics(&self) -> Result<Statistics> {
-        self.culling.statistics(1)
+        self.culling.statistics(MAX_CASCADES as u32)
     }
 
     /// Replaces the whole image, which must have the renderer's format and size. It ends in the
@@ -337,7 +338,6 @@ impl SceneRenderer {
         let objects = Objects::collect(instances, camera.eye);
         self.culling.prepare(&objects)?;
         let frame = self.frame_data(camera, light, &objects);
-        let cascades = frame.cascades;
         let device = self.device.clone();
         let raw = &device.raw;
 
@@ -352,11 +352,11 @@ impl SceneRenderer {
         if self.pyramid_matrix.is_some() {
             passes.keep(pyramid);
         }
-        culling.first(passes, layout, pyramid, cascades);
+        culling.first(passes, layout, pyramid, frame.cascades);
 
         let shadow = &self.shadow;
         passes.run("shadows", &[Use::DrawBuffers, Use::Depth(shadow)], || {
-            for (i, view) in shadow.parts.iter().enumerate().take(cascades as usize) {
+            for (i, view) in shadow.parts.iter().enumerate() {
                 self.begin(
                     commands,
                     None,
@@ -436,6 +436,7 @@ impl SceneRenderer {
         let projection =
             rh::proj::vulkan::perspective_infinite_reverse(camera.fov, aspect, camera.near);
         let forward = camera.forward.normalize_or(Vec3::Z);
+        let sun = light.sun_direction.normalize_or(Vec3::Y);
         let mut views = [View::default(); 1 + MAX_CASCADES];
         views[0] = View {
             matrix: projection * rh::view::look_to_mat4(camera.eye, forward, camera.up),
@@ -443,14 +444,8 @@ impl SceneRenderer {
             perspective: 1,
             ..Default::default()
         };
-        let sun = light.sun_direction.normalize_or(Vec3::Y);
-        let texel = 2.0 * light.shadow_radius / self.settings.shadow_size as f32;
-        views[1] = View {
-            matrix: shadow_projection(light, sun, self.settings.shadow_size),
-            scale: 1.0 / texel,
-            texel,
-            ..Default::default()
-        };
+        let size = self.settings.shadow_size;
+        views[1..].copy_from_slice(&cascades(camera, aspect, sun, objects.corners, size));
         let mut buffers = self.culling.addresses();
         let arrays = self.storage.arrays();
         buffers.meshes = arrays.meshes.buffer.address;
@@ -467,7 +462,7 @@ impl SceneRenderer {
             first_block: objects.first_block,
             size: [extent.width, extent.height],
             has_pyramid: self.pyramid_matrix.is_some().into(),
-            cascades: 1,
+            cascades: MAX_CASCADES as u32,
             lod_error: self.settings.lod_error,
             unused: [0; 3],
         }
@@ -836,26 +831,4 @@ impl Pipelines {
             output: pipeline(&output)?,
         })
     }
-}
-
-/// How far from the shadow box towards the sun things still cast shadows into it, in metres.
-const SHADOW_REACH: f32 = 300.0;
-
-/// World to the shadow map's clip space.
-fn shadow_projection(light: &Light, sun: Vec3, size: u32) -> Mat4 {
-    let radius = light.shadow_radius;
-    let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
-    let to_light = rh::view::look_to_mat4(Vec3::ZERO, -sun, up);
-    // Moves in steps of whole texels, so that edges do not flicker when the centre moves.
-    let texel = 2.0 * radius / size as f32;
-    let center = to_light.transform_point3(light.shadow_center);
-    let (x, y) = (
-        (center.x / texel).round() * texel,
-        (center.y / texel).round() * texel,
-    );
-    // The view looks along -z.
-    let (near, far) = (-center.z - SHADOW_REACH, -center.z + 2.0 * radius);
-    let (left, right) = (x - radius, x + radius);
-    let (bottom, top) = (y - radius, y + radius);
-    rh::proj::vulkan::orthographic(left, right, bottom, top, near, far) * to_light
 }

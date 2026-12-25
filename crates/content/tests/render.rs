@@ -84,7 +84,6 @@ fn car_is_painted_and_not_mirrored() {
     let light = Light {
         // From the side, so that the paint does not reflect it to the camera.
         sun_direction: Vec3::new(0., 0.6, -1.),
-        shadow_radius: 5.,
         ..Default::default()
     };
     let (camera, pixel) = from_above(0.9);
@@ -125,7 +124,6 @@ fn car_views() {
     let model = load(&offscreen, &Files::car(&car(&assets), Some(SKIN)).unwrap());
     let light = |x, z| Light {
         sun_direction: Vec3::new(x, 0.8, z),
-        shadow_radius: 5.,
         ..Default::default()
     };
     let mut transforms = model.transforms();
@@ -177,8 +175,6 @@ fn car_on_track() {
     let start = hotlap_start(&track(&assets));
     let root = Mat4::from_translation(start) * Mat4::from_rotation_y(211_f32.to_radians());
     let light = Light {
-        shadow_center: start,
-        shadow_radius: 30.,
         ..Default::default()
     };
     let car = Instance {
@@ -198,11 +194,7 @@ fn car_on_track() {
         near: 1.,
         ..Camera::look_at(Vec3::new(0., 120., -250.), Vec3::ZERO, 1.)
     };
-    let overview = Light {
-        shadow_radius: 200.,
-        ..light
-    };
-    compare(&offscreen.render(&camera, &overview, &[empty]), "track");
+    compare(&offscreen.render(&camera, &light, &[empty]), "track");
 
     // From above: the car's shadow falls away from the sun, on asphalt, which is grey.
     let camera = Camera {

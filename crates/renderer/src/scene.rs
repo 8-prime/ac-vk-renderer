@@ -234,9 +234,6 @@ pub struct Light {
     pub ground: Vec3,
     /// Colour where nothing is drawn.
     pub background: Vec3,
-    /// Shadows are drawn in a box of this half size around the centre.
-    pub shadow_center: Vec3,
-    pub shadow_radius: f32,
 }
 
 impl Default for Light {
@@ -247,8 +244,6 @@ impl Default for Light {
             sky: Vec3::new(0.95, 1.0, 1.1),
             ground: Vec3::new(0.6, 0.58, 0.55),
             background: Vec3::new(0.55, 0.7, 0.88),
-            shadow_center: Vec3::ZERO,
-            shadow_radius: 30.0,
         }
     }
 }

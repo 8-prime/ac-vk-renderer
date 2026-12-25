@@ -61,6 +61,9 @@ unsafe impl Plain for Counts {}
 #[derive(Clone, Debug, Default)]
 pub struct Statistics {
     pub camera: Counts,
+    /// How many meshes were left out of the first pass because of the last frame's depth. Some of
+    /// them may have been drawn in the second one.
+    pub hidden_early: u32,
     /// One per cascade.
     pub shadows: Vec<Counts>,
 }
@@ -318,6 +321,7 @@ impl Culling {
         };
         Ok(Statistics {
             camera: counts(VISIBLE),
+            hidden_early: counts(FIRST).hidden,
             shadows: (0..cascades).map(|i| counts(SHADOWS + i)).collect(),
         })
     }
