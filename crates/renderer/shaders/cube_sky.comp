@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define OWN_CONSTANTS
+#include "scene.glsl"
+#include "cube.glsl"
+#include "light.glsl"
+
+// The sky as the surroundings, without the sun, whose highlight is computed apart.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+    if (!outside()) {
+        imageStore(target, ivec2(gl_GlobalInvocationID.xy), vec4(sky_light(target_direction()), 1.0));
+    }
+}

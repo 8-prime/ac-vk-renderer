@@ -47,16 +47,23 @@ pub(crate) struct GpuMesh {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct GpuMaterial {
-    pub ambient: f32,
-    pub diffuse: f32,
-    pub specular: f32,
-    pub shininess: f32,
+    pub albedo: f32,
+    pub metallic: f32,
+    pub metal_gain: f32,
+    pub roughness: f32,
+    pub reflectance: f32,
+    pub coat: f32,
+    pub coat_roughness: f32,
+    pub translucency: f32,
+    pub leaves: f32,
     pub emissive: f32,
     pub alpha_ref: f32,
     pub detail_scale: f32,
     pub flags: u32,
+    pub unused: f32,
     pub layer_scales: [Vec2; 4],
-    pub maps: [u32; 8],
+    pub detail_normal_scale: Vec2,
+    pub maps: [u32; 10],
 }
 
 // All members are 4-byte numbers.
@@ -154,6 +161,7 @@ impl Storage {
         };
         let white = Texture {
             format: vk::Format::R8G8B8A8_UNORM,
+            color: false,
             width: 1,
             height: 1,
             levels: vec![Cow::Borrowed(&[255; 4])],

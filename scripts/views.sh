@@ -19,4 +19,9 @@ view car --eye -26.2,6.5,-32.8 --target -20,5.6,-28 --sun 0.5,0.55,-0.3 \
     --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
 view wall --eye 76,8,40 --target 91,11,48 --fov 55 --sun -0.7,0.6,-0.3 "$@"
 view rail --eye 87.9,6.1,76.4 --target 91.1,5.45,82.8 --sun -0.5,0.5,-0.3 "$@"
+view evening-car --eye -18.5,6.3,-23.6 --target -19.6,5.6,-27 --sun 0.3,0.09,0.5 \
+    --car "$content/cars/abarth500" --skin black_red --at -20,5,-28 --heading 60 "$@"
+view evening-trackside --eye 45,8,60 --target 100,10,75 --sun 0.8,0.13,0.6 "$@"
+view inside --eye -20.1,6.15,-28.35 --target -19,5.9,-27.35 --fov 70 --sun -0.3,0.5,0.6 \
+    --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
 view rail-end --eye 118,6.1,208.5 --target 122.5,5.45,214.1 --sun -0.3,0.5,0.6 "$@"

@@ -1,7 +1,7 @@
 # Rendering plan
 
 Background for milestones 6 to 10. Decisions are in `.t3loop/decisions.md` (D-017 to D-022).
-Milestone 6 is built, see [renderer.md](renderer.md). "Measured" means with the throwaway prototype on lavapipe and the CPU.
+Milestones 6 and 7 are built, see [renderer.md](renderer.md). "Measured" means with the throwaway prototype on lavapipe and the CPU.
 
 ## Frame
 
@@ -76,6 +76,9 @@ leaf textures. Guardrails must be modelled by us; they are simple shapes.
 | car      | -26.2,6.5,-32.8   | -20,5.6,-28     | 45  | 0.5,0.55,-0.3   | car at -20,5,-28, heading 60 |
 | wall     | 76,8,40           | 91,11,48        | 55  | -0.7,0.6,-0.3   | trees over the wall |
 | rail     | 87.9,6.1,76.4     | 91.1,5.45,82.8  | 45  | -0.5,0.5,-0.3   | guardrail along the wall |
+| evening-car | -18.5,6.3,-23.6 | -19.6,5.6,-27 | 45  | 0.3,0.09,0.5    | the same place, skin black_red |
+| evening-trackside | 45,8,60 | 100,10,75       | 45  | 0.8,0.13,0.6    | trees against a low sun |
+| inside   | -20.1,6.15,-28.35 | -19,5.9,-27.35  | 70  | -0.3,0.5,0.6    | driver's view, car as above |
 | rail-end | 118,6.1,208.5     | 122.5,5.45,214.1 | 45 | -0.3,0.5,0.6    | end of a guardrail, grass |
 
 Pictures made with the prototype are in `out/flatness/`: `a` to `c` for the first three views,

@@ -3,7 +3,7 @@
 mod common;
 
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
-use acvk_renderer::scene::{Camera, Light, Lod, Material, Mesh, ModelData, Node, Surface, Vertex};
+use acvk_renderer::scene::{Camera, Light, Lod, Material, Mesh, ModelData, Node, Vertex};
 use acvk_renderer::{Instance, Model, Settings};
 use common::Offscreen;
 
@@ -91,20 +91,7 @@ fn block(low: Vec3, high: Vec3, material: Material) -> ModelData<'static> {
     data
 }
 
-const WHITE: Material = Material {
-    surface: Surface::Opaque,
-    alpha_ref: 0.5,
-    diffuse_map: None,
-    normal_map: None,
-    detail_map: None,
-    detail_scale: 1.,
-    layers: None,
-    ambient: 0.4,
-    diffuse: 0.6,
-    specular: 0.,
-    shininess: 10.,
-    emissive: 0.,
-};
+const WHITE: Material = Material::WHITE;
 
 fn at(model: &Model, place: Vec3) -> Instance<'_> {
     const HERE: &[Mat4] = &[Mat4::IDENTITY];
@@ -112,6 +99,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         model,
         root: Mat4::from_translation(place),
         transforms: HERE,
+        fixed: true,
     }
 }
 
@@ -252,10 +240,7 @@ fn far_surfaces_are_in_the_sun() {
         ..Default::default()
     };
     let sunny = offscreen.render(&camera, &light, &instances);
-    let shady = Light {
-        sun: Vec3::ZERO,
-        ..light
-    };
+    let shady = Light { sun: 0., ..light };
     let shady = offscreen.render(&camera, &shady, &instances);
     for (name, x, y) in [
         ("the hill", 160, 90),
@@ -265,7 +250,7 @@ fn far_surfaces_are_in_the_sun() {
     ] {
         let (sunny, shady) = (sunny.brightness(x, y), shady.brightness(x, y));
         assert!(
-            sunny > shady + 40,
+            sunny > shady + 25,
             "{name}: {sunny} in the sun, {shady} without"
         );
     }
@@ -281,8 +266,7 @@ fn ten_million_triangles() {
         Vec3::new(200., 0., 200.),
         // Dark, so that every ball stands out.
         Material {
-            ambient: 0.05,
-            diffuse: 0.05,
+            color: 0.02,
             ..WHITE
         },
     );

@@ -1,10 +1,12 @@
 //! Renderer core. Knows nothing about D3D11, Windows or Assetto Corsa's process.
 
+mod atmosphere;
 mod buffer;
 mod cascades;
 mod commands;
 mod culling;
 mod device;
+mod environment;
 mod frame;
 mod image;
 mod model;
@@ -14,6 +16,7 @@ mod renderer;
 pub mod scene;
 mod storage;
 mod triangle;
+mod view;
 
 pub use ash;
 pub use commands::Commands;
@@ -23,7 +26,7 @@ pub use frame::Instance;
 pub use glam;
 pub use image::{Image, ImageDesc, Memory};
 pub use model::Model;
-pub use renderer::{Output, SceneRenderer, Settings};
+pub use renderer::{Occlusion, Output, SceneRenderer, Settings};
 pub use storage::MAX_LODS;
 pub use triangle::Triangle;
 

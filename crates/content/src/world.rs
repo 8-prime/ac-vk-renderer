@@ -5,9 +5,10 @@ use std::path::Path;
 use acvk_renderer::scene::{Camera, Light};
 use acvk_renderer::{Instance, Model, SceneRenderer};
 use acvk_state::{Car, State, Transform};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 use crate::Result;
+use crate::ai_line::AiLine;
 use crate::models::Files;
 
 /// In the order of `acvk_state::Car::wheels`.
@@ -36,11 +37,29 @@ pub struct View<'a> {
     pub instances: [Instance<'a>; 2],
 }
 
+/// Places along the line that the game's own drivers take, where a renderer should capture what
+/// surfaces reflect. None if the track has no such line.
+pub fn reflection_places(track: &Path) -> Vec<Vec3> {
+    /// In metres, for tracks that are not too long for it.
+    const SPACING: f32 = 40.0;
+    /// About where a car's body is.
+    const HEIGHT: f32 = 1.0;
+    let line = std::fs::read(track.join("ai/fast_lane.ai"));
+    let Some(line) = line.ok().and_then(|data| AiLine::parse(&data).ok()) else {
+        return Vec::new();
+    };
+    let count = (line.length() / SPACING) as usize;
+    let count = count.clamp(1, SceneRenderer::MAX_PROBES);
+    let step = line.length() / count as f32;
+    let place = |i: usize| line.at(i as f32 * step) + Vec3::Y * HEIGHT;
+    (0..count).map(place).collect()
+}
+
 impl World {
     /// Also returns lines for a log.
     pub fn load(
-        renderer: &SceneRenderer,
-        track: &Path,
+        renderer: &mut SceneRenderer,
+        track_directory: &Path,
         car: &Path,
         skin: Option<&str>,
     ) -> Result<(Self, Vec<String>)> {
@@ -56,7 +75,7 @@ impl World {
             log.extend(remarks.iter().map(|remark| format!("{what}: {remark}")));
             Model::new(renderer, &data)
         };
-        let track = load("track", Files::track(track)?)?;
+        let track = load("track", Files::track(track_directory)?)?;
         let car = load("car", Files::car(car, skin)?)?;
         let wheels = WHEELS.map(|wheel| {
             let nodes = |kinds: &[&str]| {
@@ -68,6 +87,9 @@ impl World {
                 hub: nodes(&["SUSP"]),
             }
         });
+        let places = reflection_places(track_directory);
+        log.push(format!("track: {} places for reflections", places.len()));
+        renderer.set_probes(&places)?;
         let world = Self {
             track_transforms: track.transforms(),
             car_transforms: car.transforms(),
@@ -117,19 +139,19 @@ impl World {
                 fov: camera.fov,
                 near: 0.1,
             },
-            light: Light {
-                ..Default::default()
-            },
+            light: Light::default(),
             instances: [
                 Instance {
                     model: &self.track,
                     root: Mat4::IDENTITY,
                     transforms: &self.track_transforms,
+                    fixed: true,
                 },
                 Instance {
                     model: &self.car,
                     root: body,
                     transforms: &self.car_transforms,
+                    fixed: false,
                 },
             ],
         }

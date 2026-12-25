@@ -9,7 +9,7 @@ use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 
 use crate::kn5::{Blend, Kind, Kn5, Material, Mesh, Node};
-use crate::{Result, dds, ini, lod};
+use crate::{Result, dds, ini, lod, materials};
 
 /// Files that models are made from. Must live as long as the models' data, which borrows from it.
 pub struct Files {
@@ -208,10 +208,13 @@ impl<'a> Builder<'a> {
         } else {
             Surface::Opaque
         };
-        let mut map = |sampler| {
+        let mut map = |sampler, color| {
             let name = material.texture(sampler)?;
-            self.texture(name, &material.name, textures)
+            self.texture(name, color, &material.name, textures)
         };
+        // Colours, and numbers in place of colours.
+        const COLOR: bool = true;
+        const NUMBERS: bool = false;
         // With this shader, the normal map is the one of dents, which show with damage only.
         let dents = shader.contains("_damage");
         let detail = value("useDetail") > 0.0;
@@ -229,9 +232,10 @@ impl<'a> Builder<'a> {
                     Projection::Top => Vec2::splat(p.scalar),
                 })
             };
-            map("txMask").map(|mask| Layers {
+            map("txMask", NUMBERS).map(|mask| Layers {
                 mask,
-                maps: ["txDetailR", "txDetailG", "txDetailB", "txDetailA"].map(&mut map),
+                maps: ["txDetailR", "txDetailG", "txDetailB", "txDetailA"]
+                    .map(|name| map(name, COLOR)),
                 scales: ["multR", "multG", "multB", "multA"].map(scale),
                 projection,
             })
@@ -244,32 +248,50 @@ impl<'a> Builder<'a> {
         } else {
             1.0
         };
-        scene::Material {
+        // Finer bumps on top of the others: the grain of asphalt and of gravel.
+        let (detail_normal, detail_normal_scale) = if shader.starts_with("ksMultilayer") {
+            let scale = material.property("detailNMMult");
+            ("txDetailNM", scale.map_or(Vec2::ZERO, |p| p.vec2.into()))
+        } else {
+            ("txNormalDetail", Vec2::splat(value("detailUVMultiplier")))
+        };
+        let mut result = scene::Material {
             surface,
             alpha_ref: match value("ksAlphaRef") {
                 0.0 => 0.5,
                 limit => limit,
             },
-            diffuse_map: map("txDiffuse"),
-            normal_map: if dents { None } else { map("txNormal") },
-            detail_map: if detail { map("txDetail") } else { None },
+            diffuse_map: map("txDiffuse", COLOR),
+            normal_map: if dents {
+                None
+            } else {
+                map("txNormal", NUMBERS)
+            },
+            detail_map: if detail { map("txDetail", COLOR) } else { None },
             detail_scale: value("detailUVMultiplier"),
+            detail_normal_map: map(detail_normal, NUMBERS),
+            detail_normal_scale,
+            shine_map: map("txMaps", NUMBERS),
             layers,
-            ambient: value("ksAmbient") * gain,
-            diffuse: value("ksDiffuse") * gain,
-            specular: value("ksSpecular"),
-            shininess: value("ksSpecularEXP"),
-            emissive: value("ksEmissive"),
-        }
+            ..Default::default()
+        };
+        materials::describe(material, gain, &mut result);
+        result
     }
 
-    fn texture(&mut self, name: &str, user: &str, textures: &mut Textures<'a>) -> Option<usize> {
-        let key = name.to_lowercase();
+    fn texture(
+        &mut self,
+        name: &str,
+        color: bool,
+        user: &str,
+        textures: &mut Textures<'a>,
+    ) -> Option<usize> {
+        let key = (name.to_lowercase(), color);
         if let Some(index) = textures.loaded.get(&key) {
             return *index;
         }
-        let texture: Result<Texture> = match textures.files.get(&key) {
-            Some(data) => dds::parse(data),
+        let texture: Result<Texture> = match textures.files.get(&key.0) {
+            Some(data) => dds::parse(data).map(|texture| Texture { color, ..texture }),
             None => Err("not found".into()),
         };
         let index = match texture {
@@ -291,6 +313,7 @@ impl<'a> Builder<'a> {
 /// The textures of one KN5 file.
 struct Textures<'a> {
     files: HashMap<String, &'a [u8]>,
-    /// Indices in the model. `None` if the texture cannot be used.
-    loaded: HashMap<String, Option<usize>>,
+    /// Indices in the model, by the name and whether the texture is read as a colour. `None` if it
+    /// cannot be used.
+    loaded: HashMap<(String, bool), Option<usize>>,
 }

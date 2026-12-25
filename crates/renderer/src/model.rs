@@ -15,6 +15,9 @@ const NORMAL_MAP: u32 = 1;
 const DETAIL_MAP: u32 = 2;
 const LAYERS: u32 = 4;
 const LAYERS_FROM_TOP: u32 = 8;
+const SHINE_MAP: u32 = 16;
+const DETAIL_NORMAL_MAP: u32 = 32;
+const GLASS: u32 = 64;
 
 pub struct Model {
     storage: Arc<Storage>,
@@ -175,19 +178,29 @@ fn gpu_material(material: &Material, first_texture: u32) -> GpuMaterial {
             LAYERS_FROM_TOP,
             layers.is_some_and(|l| l.projection == Projection::Top),
         ),
+        (SHINE_MAP, material.shine_map.is_some()),
+        (DETAIL_NORMAL_MAP, material.detail_normal_map.is_some()),
+        (GLASS, material.glass),
     ] {
         flags |= if set { flag } else { 0 };
     }
     GpuMaterial {
-        ambient: material.ambient,
-        diffuse: material.diffuse,
-        specular: material.specular,
-        shininess: material.shininess,
+        albedo: material.color,
+        metallic: material.metallic,
+        metal_gain: material.metal_gain,
+        roughness: material.roughness,
+        reflectance: material.reflectance,
+        coat: material.coat,
+        coat_roughness: material.coat_roughness,
+        translucency: material.translucency,
+        leaves: material.leaves,
+        unused: 0.0,
         emissive: material.emissive,
         alpha_ref: material.alpha_ref,
         detail_scale: material.detail_scale,
         flags,
         layer_scales: layers.map_or([Vec2::ONE; 4], |l| l.scales),
+        detail_normal_scale: material.detail_normal_scale,
         maps: material
             .maps()
             .map(|map| map.map_or(WHITE, |map| first_texture + map as u32)),
@@ -238,6 +251,7 @@ pub(crate) fn upload_texture(
         width,
         height,
         ref levels,
+        ..
     } = *texture;
     let mut data = Vec::new();
     let mut regions = Vec::new();
@@ -272,7 +286,7 @@ pub(crate) fn upload_texture(
     let image = Image::new(
         device,
         &ImageDesc {
-            format,
+            format: texture.view_format(),
             extent: vk::Extent2D { width, height },
             levels: regions.len() as u32,
             usage: vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,

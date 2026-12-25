@@ -1,21 +1,5 @@
 # Journal
 
-## Iteration 3 (2026-12-24)
-Worked on: T-009, T-010, T-011, T-012
-Outcome: continue
-Notes: M3 is done on branch `m3-shared-texture` (D-012), as a PR waiting for the user's merge. Check
-that `main` has it before starting M4.
-- `ACVK_HOOK_SHOW=triangle` replaces the whole backbuffer in `Present`, so it covers the UI. M4 must
-  call `Slots::draw` before the first UI draw instead. It only uses `CopyResource` and an event
-  query, so it does not change the app's pipeline state.
-- Our image is drawn and waited for within the same frame: no added latency, but the app's thread
-  waits for Vulkan. The waits are all in `CpuSync` (`slots.rs`), which T-040 can replace.
-- D3D11 initialises a new texture on its own timeline. Without waiting for that, black areas appear
-  after a resize. Removing either wait makes `overlay.rs` tests fail.
-- lavapipe reports no LUID, so the device is matched by vendor and device ID.
-- Validation in the app under Wine: set `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and
-  `VK_LAYER_SETTINGS_PATH` to a settings file with a `log_filename`. It was clean, for DXVK too.
-
 ## Iteration 4 (2026-12-24)
 Worked on: T-013, T-014, T-015, T-016
 Outcome: continue
@@ -64,8 +48,9 @@ was changed. Start with T-041 on branch `m6-foundation`, and commit these files 
 ## Iteration 1 of the loop "Renderer improvements" (2026-12-25)
 Worked on: T-041 to T-051
 Outcome: continue
-Notes: M6 is built on branch `m6-foundation` (D-023, D-024, D-025). Open: the user's benchmark run and target
-(T-051), and the merge. Then start M7 on `m7-light-materials` from `main`.
+Notes: M6 is built on branch `m6-foundation` (D-023, D-024, D-025). The user merged PR #6 without
+sending benchmark numbers or confirming the target, so T-051 and M6's last criterion stay open. Remind
+the user in the next summary. M7 goes on branch `m7-light-materials`, which exists. Start with T-052.
 - `docs/renderer.md` describes the frame. Read it instead of the code first.
 - At one sample and with the old shadow box, the six views differed from M5 in at most 7 pixels. Then
   cascades and 4x MSAA changed the look; the references in `out/reference/` are new, M5's are in
@@ -76,3 +61,16 @@ Notes: M6 is built on branch `m6-foundation` (D-023, D-024, D-025). Open: the us
   camera. If the user's numbers are bad, look at shadows first.
 - Speed on a real GPU is unknown until the user reports.
 - `acvk-bench --pictures 240` saves frames of a drive; `ffmpeg` makes a video of them. Slow: 2 s each.
+
+## Iteration 2 of the loop "Renderer improvements" (2026-12-25)
+Worked on: T-052 to T-059
+Outcome: continue
+Notes: M7 is built on branch `m7-light-materials` (D-026, D-027, D-028). Open: the user's verdict on the look and the
+merge (T-059), and still the benchmark numbers (T-051).
+- `renderer.rs` is now thin: `view.rs` draws one picture, `environment.rs` has sky and probes.
+- Pictures of all steps are in `out/m7/`, those before in `out/m6/msaa/`. `out/reference/` is new, M6's are in
+  `out/reference-m6/`. `scripts/views.sh` has three more views: inside the car, and two at a low sun.
+- Pitfall: the first captured cubes had the sun's disc in them. Everything looked washed out, not wrong.
+- On lavapipe a frame that captures reflections takes seconds; the fence timeout is 60 s now.
+- The grass cards stand out from the ground more than before. T-068 replaces them; not worth polishing.
+- `Material::translucency` is meant for M8's real leaves, `leaves` only for AC's cards.

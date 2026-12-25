@@ -30,6 +30,8 @@ pub struct ImageDesc<'a> {
     pub levels: u32,
     /// More than one makes the view an array.
     pub layers: u32,
+    /// The 6 layers are the sides of a cube.
+    pub cube: bool,
     pub samples: u32,
     pub usage: vk::ImageUsageFlags,
     /// Formats that views may have. More than one makes the image mutable.
@@ -44,6 +46,7 @@ impl Default for ImageDesc<'_> {
             extent: vk::Extent2D::default(),
             levels: 1,
             layers: 1,
+            cube: false,
             samples: 1,
             usage: vk::ImageUsageFlags::empty(),
             view_formats: &[],
@@ -104,10 +107,13 @@ impl Image {
             .array_layers(desc.layers)
             .samples(vk::SampleCountFlags::from_raw(desc.samples))
             .usage(desc.usage);
+        if desc.cube {
+            info = info.flags(vk::ImageCreateFlags::CUBE_COMPATIBLE);
+        }
         let mut formats = vk::ImageFormatListCreateInfo::default().view_formats(desc.view_formats);
         if desc.view_formats.len() > 1 {
             info = info
-                .flags(vk::ImageCreateFlags::MUTABLE_FORMAT)
+                .flags(info.flags | vk::ImageCreateFlags::MUTABLE_FORMAT)
                 .push_next(&mut formats);
         }
         let mut external = vk::ExternalMemoryImageCreateInfo::default();
@@ -147,10 +153,10 @@ impl Image {
 
             let mut info = vk::ImageViewCreateInfo::default()
                 .image(image.raw)
-                .view_type(if desc.layers > 1 {
-                    vk::ImageViewType::TYPE_2D_ARRAY
-                } else {
-                    vk::ImageViewType::TYPE_2D
+                .view_type(match desc.layers {
+                    _ if desc.cube => vk::ImageViewType::CUBE,
+                    1 => vk::ImageViewType::TYPE_2D,
+                    _ => vk::ImageViewType::TYPE_2D_ARRAY,
                 })
                 .format(desc.format)
                 .subresource_range(image.range);

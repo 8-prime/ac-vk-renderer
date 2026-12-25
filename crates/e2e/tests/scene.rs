@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use acvk_content::world::World;
 use acvk_e2e::{App, Image, ui, windows_path};
+use acvk_renderer::Settings;
 use acvk_test_app::drive;
 use offscreen::Offscreen;
 
@@ -83,7 +84,16 @@ fn car_and_camera_follow_the_app() {
     };
     let settings = assets.settings();
     let mut settings = borrowed(&settings);
-    settings.extend([("ACVK_HOOK_SHOW", "scene"), ("ACVK_HOOK_FILTER", "off")]);
+    settings.extend([
+        ("ACVK_HOOK_SHOW", "scene"),
+        ("ACVK_HOOK_FILTER", "off"),
+        // Captured reflections depend on how many frames there were before.
+        ("ACVK_REFLECTIONS", "sky"),
+    ]);
+    let sky_only = Settings {
+        probe_sides: 0,
+        ..Default::default()
+    };
     let args = "--drive --size 640x360 --frames 48 --resize 40:801x603 \
                 --capture-frames 0,1,20,39,40,47";
     let app = App::run_hooked_with("scene-drive", args, &settings);
@@ -93,8 +103,8 @@ fn car_and_camera_follow_the_app() {
     assert_eq!(log.matches("scene: loaded").count(), 1, "{log}");
 
     for ((width, height), frames) in [((640, 360), &[0, 1, 20, 39][..]), ((801, 603), &[40, 47])] {
-        let mut native = Offscreen::new(width, height);
-        let loaded = World::load(&native.renderer, &assets.track, &assets.car, Some(SKIN));
+        let mut native = Offscreen::with_settings(width, height, sky_only);
+        let loaded = World::load(&mut native.renderer, &assets.track, &assets.car, Some(SKIN));
         let (mut world, _) = loaded.unwrap();
         let mut last: Option<Image> = None;
         for &frame in frames {

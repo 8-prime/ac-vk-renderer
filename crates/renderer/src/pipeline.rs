@@ -24,6 +24,7 @@ pub(crate) struct PipelineDesc<'a> {
     pub cull_back: bool,
     pub color: Option<vk::Format>,
     pub depth: Option<Depth>,
+    /// The colour is already multiplied with its alpha.
     pub alpha_blend: bool,
     /// Per pixel. 0 is taken as 1.
     pub samples: u32,
@@ -167,7 +168,7 @@ fn create(
     let rgb = vk::ColorComponentFlags::R | vk::ColorComponentFlags::G | vk::ColorComponentFlags::B;
     let attachments = [vk::PipelineColorBlendAttachmentState::default()
         .blend_enable(desc.alpha_blend)
-        .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+        .src_color_blend_factor(vk::BlendFactor::ONE)
         .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         .color_write_mask(rgb)];
     let mut blend = vk::PipelineColorBlendStateCreateInfo::default();
