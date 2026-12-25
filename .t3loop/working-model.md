@@ -2,10 +2,12 @@
 
 ## Workspace
 - Work in the project checkout, `/workspace/ac-vk-renderer`. No worktrees.
-- One branch per milestone, from an up-to-date `main`: `m1-test-app`, `m2-hook-dll`,
-  `m3-shared-texture`, `m4-draw-filter`, `m5-kn5-renderer`.
+- One branch per milestone, from an up-to-date `main`: `m6-foundation`,
+  `m7-light-materials`, `m8-trackside`, `m9-shadows-aa`, `m10-reflections-night`.
 - `assets/ac/` is read-only and must never be committed or uploaded. This includes textures,
   shaders and renders made from it. Keep such output in the ignored `out/`.
+- `out/prototype/` holds throwaway code from planning: use its ideas, do not copy it as it is.
+- CC0 assets: see D-021. They live in `~/.local/share/ac-vk/assets`, not in the repository.
 - Keep Proton, Wine prefixes and downloads outside the repository, in `~/.local/share/ac-vk/`.
   Verify checksums where upstream publishes them, and pin versions in the setup script.
 
@@ -16,6 +18,7 @@
   push its branch and open a PR into `main` (D-010). `gh` has no login of its own; run
   `t3-vault run github-pr-token -- git -c credential.helper='!gh auth git-credential' push ...`
   and `t3-vault run github-pr-token -- gh ...`.
+- Link every PR in the chat thread with the `link_pull_request` tool, if it exists.
 - At the end of a milestone, summarise it in chat (what to look at, how to run it, known gaps)
   and ask the user to review and merge the branch. Wait for that before the next milestone.
   Do not merge into `main` yourself unless the user tells you to in that reply.
@@ -33,6 +36,12 @@ Also:
 - End-to-end tests must confirm that DXVK is in use, not WineD3D, and which Vulkan driver ran.
 - Look at rendered images yourself before accepting them as references. A test that only
   compares with our own earlier output does not prove correctness.
+- Every change of the look needs before and after pictures of the views in `docs/rendering-plan.md`.
+  Embed them in chat from `out/`. The user judges the look, the tests only guard against accidents.
+- Effects that depend on movement (level of detail, wind, shimmer) need a short video, not a still.
+- Do not state or estimate GPU speed from lavapipe (D-022).
+- Tests must stay fast on lavapipe: small pictures and synthetic scenes. Keep `cargo test` below
+  five minutes in total; mark heavier ones `#[ignore]` and run them at the end of a milestone.
 - Commit reference images only for synthetic scenes. References from AC assets stay in `out/`.
 
 ## Parallelism and delegation
@@ -47,7 +56,9 @@ Ask the user before:
 - changing scope, the definition of done or an accepted decision, including the switch to the
   DXVK-device fallback
 - copying third-party source, or adding a dependency with a copyleft or Ms-PL licence
-- sending anything to an external service, or adding a remote
-- needing files, logs or captures from the user's PC
+- sending anything to an external service, or adding a remote. Downloading CC0 assets is allowed.
+- using an asset that is not clearly CC0, or one that needs an account or a payment
+- requiring a GPU feature beyond D-017, or using impostors for trees (D-020)
+- needing files, logs, captures or benchmark runs from the user's PC
 If the design does not hold up, report the evidence. After two failed approaches to the same
 problem, stop and ask.

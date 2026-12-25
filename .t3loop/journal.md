@@ -1,18 +1,5 @@
 # Journal
 
-## Iteration 1 (2026-12-24)
-Worked on: T-001, T-002, T-003, T-004, T-005
-Outcome: continue
-Notes: M1 is done on branch `m1-test-app`. DXVK 3.2.1 runs on lavapipe under Xvfb, so the plan's
-base holds. How to run things: README, "Building and testing".
-- For M3: DXVK enables `VK_KHR_external_memory_win32` on lavapipe, but reports external win32
-  semaphores and keyed mutexes as 0. This confirms D-005 by a run.
-- `DXVK_LOG_LEVEL=info` prints about 250 lines; always filter it.
-- The app draws clockwise 2D triangles with a separate no-cull state. A black frame with a
-  working clear means culled or dropped draws, not a DXVK fault.
-- `--resize FRAME:WxH` exists for T-008. The top right frame counter helps T-012.
-- `m1-test-app` is a PR on GitHub (D-010), waiting for the user's review and merge. Check that `main` has it before starting M2.
-
 ## Iteration 2 (2026-12-24)
 Worked on: T-006, T-007, T-008
 Outcome: continue
@@ -77,3 +64,14 @@ merge. That merge is the last open point of the definition of done; then report 
   run. After an intended change, look at the new pictures and use `ACVK_BLESS=1`.
 - `kn5_info --details` and `render` (examples of `acvk-content`) are the tools to inspect models.
 - The test flake noted in iteration 4 did not occur.
+
+## Iteration 6 (2026-12-25)
+Worked on: planning with the user, no tasks
+Outcome: continue
+Notes: M5 is merged and the first loop's goal is met. This is a new goal with milestones 6-10. No code
+was changed. Start with T-041 on branch `m6-foundation`, and commit these files first.
+- Read `docs/rendering-plan.md` for the frame design, measurements, asset candidates and views.
+- Bug found in the current renderer, not fixed: hills beyond the shadow box are black (T-047).
+- Pictures from planning are in `out/flatness/`, the code that made them in `out/prototype/`. Both are
+  ignored by git and exist only on this server.
+- Still open for the user: resolution, frame rate and VR. `goal.md` has provisional values.
