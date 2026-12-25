@@ -11,12 +11,12 @@ use acvk_renderer::glam::{Mat4, Vec2, Vec3};
 use acvk_renderer::scene::{
     Camera, Light, Material, Mesh, ModelData, Node, Surface, Texture, Vertex,
 };
-use acvk_renderer::{Instance, Model};
+use acvk_renderer::{Instance, Model, Output, Settings};
 use common::Offscreen;
 
 /// Adds a rectangle around `center`; `right` and `up` are half its size, as seen from outside.
 fn quad(data: &mut ModelData, center: Vec3, right: Vec3, up: Vec3) {
-    let first = data.vertices.len() as u16;
+    let first = data.vertices.len() as u32;
     let normal = right.cross(up).normalize();
     for (x, y) in [(-1., 1.), (-1., -1.), (1., -1.), (1., 1.)] {
         data.vertices.push(Vertex {
@@ -61,6 +61,7 @@ fn mesh(data: &mut ModelData, node: usize, material: Material) {
         first_vertex: 0,
         cast_shadows: true,
         distances: (0., f32::INFINITY),
+        lods: Vec::new(),
     });
     data.materials.push(material);
 }
@@ -115,6 +116,13 @@ fn textures() -> Vec<Texture<'static>> {
     vec![checker, disc, bump, red, bc1, glass]
 }
 
+fn with_map(map: usize) -> Material {
+    Material {
+        diffuse_map: Some(map),
+        ..Default::default()
+    }
+}
+
 fn scene() -> ModelData<'static> {
     let mut data = ModelData {
         textures: textures(),
@@ -138,21 +146,17 @@ fn scene() -> ModelData<'static> {
             Mat4::from_translation(Vec3::new(1.5, 0., 0.)),
         ),
     ];
-    let with = |map| Material {
-        diffuse_map: Some(map),
-        ..Default::default()
-    };
     quad(&mut data, Vec3::ZERO, Vec3::X * 5., -Vec3::Z * 5.);
-    mesh(&mut data, 0, with(CHECKER));
+    mesh(&mut data, 0, with_map(CHECKER));
     // Alpha 0 in the disc's corners is not a hole here, but shows the paint.
     cube(&mut data, Vec3::ZERO, 0.5);
     let painted = Material {
         detail_map: Some(RED),
-        ..with(DISC)
+        ..with_map(DISC)
     };
     mesh(&mut data, 1, painted);
     cube(&mut data, Vec3::ZERO, 0.25);
-    mesh(&mut data, 2, with(BC1));
+    mesh(&mut data, 2, with_map(BC1));
     // Three cards on the left, all facing the camera.
     let card = |data: &mut ModelData, x, y| {
         quad(data, Vec3::new(x, y, 2.), Vec3::X * 0.6, Vec3::Y * 0.6);
@@ -160,7 +164,7 @@ fn scene() -> ModelData<'static> {
     card(&mut data, -3.2, 0.8);
     let hole = Material {
         surface: Surface::AlphaTest,
-        ..with(DISC)
+        ..with_map(DISC)
     };
     mesh(&mut data, 0, hole);
     card(&mut data, -3.2, 2.2);
@@ -174,7 +178,7 @@ fn scene() -> ModelData<'static> {
     card(&mut data, 2.5, 0.8);
     let glass = Material {
         surface: Surface::Blend,
-        ..with(GLASS)
+        ..with_map(GLASS)
     };
     mesh(&mut data, 0, glass);
     data
@@ -187,7 +191,6 @@ fn camera() -> Camera {
 fn light() -> Light {
     Light {
         sun_direction: Vec3::new(-0.3, 0.8, 0.5),
-        shadow_radius: 8.,
         ..Default::default()
     }
 }
@@ -234,7 +237,6 @@ fn light_shadow_and_transforms_are_right() {
     // The sun is at the left, at 45 degrees: the shadow of the cube falls to its right.
     let light = Light {
         sun_direction: Vec3::new(-1., 1., 0.),
-        shadow_radius: 8.,
         ..Default::default()
     };
     let up = offscreen.render(&down, &light, &[instance(&file)]);
@@ -401,6 +403,108 @@ fn constant_uv_shows_the_texture() {
         "{:?}",
         picture.pixel(10, 10)
     );
+    drop(model);
+    offscreen.finish();
+}
+
+/// Edges of triangles and of cut-outs must be smooth with several samples, and a hole must show
+/// what is behind it.
+#[test]
+fn edges_are_smooth() {
+    let mut data = ModelData {
+        textures: textures(),
+        ..Default::default()
+    };
+    data.nodes.push(Node {
+        name: "ROOT".into(),
+        parent: None,
+        transform: Mat4::IDENTITY,
+    });
+    // Turned a bit, so that its edges cross the pixels.
+    let turn = Mat4::from_rotation_z(0.2);
+    let [right, up] = [Vec3::X, Vec3::Y].map(|axis| turn.transform_vector3(axis));
+    let white = Material::default();
+    let hole = Material {
+        surface: Surface::AlphaTest,
+        ..with_map(DISC)
+    };
+    quad(&mut data, Vec3::X * -1.2, right, up);
+    mesh(&mut data, 0, white);
+    quad(&mut data, Vec3::X * 1.2, right, up);
+    mesh(&mut data, 0, hole);
+    let camera = Camera::look_at(Vec3::Z * 10., Vec3::ZERO, 0.5);
+    let light = Light {
+        background: Vec3::X,
+        ..Default::default()
+    };
+    for samples in [1, 4] {
+        let settings = Settings {
+            samples,
+            ..Default::default()
+        };
+        let mut offscreen = Offscreen::with_settings(200, 100, settings);
+        let model = Model::new(&offscreen.renderer, &data).unwrap();
+        let instance = Instance {
+            model: &model,
+            root: Mat4::IDENTITY,
+            transforms: &model.transforms(),
+        };
+        let picture = offscreen.render(&camera, &light, &[instance]);
+        // The background is red, and both surfaces have less red and more green.
+        let is_background = |[r, g, b]: [u8; 3]| r == 255 && g == 0 && b == 0;
+        assert!(is_background(picture.pixel(0, 0)));
+        for (name, columns, middle) in [("quad", 0..100, 76), ("disc", 100..200, 124)] {
+            let green = picture.pixel(middle, 50)[1];
+            let pixels = columns.flat_map(|x| (0..100).map(move |y| (x, y)));
+            let mixed = pixels
+                .map(|(x, y)| picture.pixel(x, y))
+                .filter(|p| p[1] > 10 && p[1] + 10 < green)
+                .count();
+            if samples == 1 {
+                assert_eq!(mixed, 0, "{name}");
+            } else {
+                assert!(mixed > 50, "{mixed} pixels at the edge of the {name}");
+            }
+        }
+        // A corner of the card is a hole.
+        assert!(is_background(picture.pixel(124 + 17, 50 - 21)));
+        drop(model);
+        offscreen.finish();
+    }
+}
+
+/// The pre-pass must give the world's normals, for later passes.
+#[test]
+fn normals_are_those_of_the_world() {
+    let settings = Settings {
+        output: Output::Normals,
+        ..Default::default()
+    };
+    let mut offscreen = Offscreen::with_settings(100, 100, settings);
+    let mut data = ModelData::default();
+    data.nodes.push(Node {
+        name: "ROOT".into(),
+        parent: None,
+        transform: Mat4::from_rotation_y(FRAC_PI_2),
+    });
+    cube(&mut data, Vec3::ZERO, 1.);
+    mesh(&mut data, 0, Material::default());
+    let model = Model::new(&offscreen.renderer, &data).unwrap();
+    let instance = Instance {
+        model: &model,
+        root: Mat4::IDENTITY,
+        transforms: &model.transforms(),
+    };
+    for normal in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
+        let camera = Camera {
+            up: normal.any_orthonormal_vector(),
+            ..Camera::look_at(normal * 5., Vec3::ZERO, 0.8)
+        };
+        let picture = offscreen.render(&camera, &Light::default(), &[instance]);
+        let found = Vec3::from(picture.pixel(50, 50).map(f32::from)) / 127.5 - 1.;
+        assert!(found.distance(normal) < 0.02, "{found}, not {normal}");
+        assert_eq!(picture.pixel(0, 0), [0; 3]);
+    }
     drop(model);
     offscreen.finish();
 }

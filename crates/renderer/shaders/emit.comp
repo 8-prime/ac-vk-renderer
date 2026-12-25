@@ -1,0 +1,28 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+
+// Writes the draws of one block of one selection.
+layout(local_size_x = 64) in;
+
+shared uint chosen[BLOCK];
+
+void main() {
+    uint block = gl_WorkGroupID.x;
+    uint local = gl_LocalInvocationIndex;
+    uint index = gl_GlobalInvocationID.x;
+    uint blocks = frame.first_block[BUCKETS];
+    uint selection = view + gl_WorkGroupID.y;
+    chosen[local] = frame.selected.at[selection * blocks * BLOCK + index];
+    barrier();
+    if (chosen[local] == 0) {
+        return;
+    }
+    uint place = frame.blocks.at[selection * blocks + block].first;
+    for (uint i = 0; i < local; i++) {
+        place += uint(chosen[i] != 0);
+    }
+    Mesh mesh = frame.meshes.at[frame.objects.at[index].mesh];
+    Lod lod = mesh.lods[chosen[local] - 1];
+    frame.draws.at[place] = Draw(lod.index_count, 1, lod.first_index, mesh.first_vertex, index);
+}

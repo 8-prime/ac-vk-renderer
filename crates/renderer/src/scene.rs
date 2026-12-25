@@ -1,6 +1,7 @@
 //! What the renderer draws, as plain data. World space is right-handed with +y up.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use ash::vk;
 use glam::{Mat4, Vec2, Vec3};
@@ -21,12 +22,20 @@ pub struct Vertex {
 pub struct ModelData<'a> {
     pub vertices: Vec<Vertex>,
     /// Triangles, counter-clockwise from outside. Back faces are not drawn.
-    pub indices: Vec<u16>,
+    pub indices: Vec<u32>,
     pub meshes: Vec<Mesh>,
     /// Parents come before their children.
     pub nodes: Vec<Node>,
     pub materials: Vec<Material>,
     pub textures: Vec<Texture<'a>>,
+}
+
+impl ModelData<'_> {
+    /// Of all meshes, without their simpler versions.
+    pub fn triangles(&self) -> usize {
+        let counts = self.meshes.iter().map(|mesh| mesh.index_count as usize / 3);
+        counts.sum()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -37,7 +46,7 @@ pub struct Node {
     pub transform: Mat4,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Mesh {
     pub node: usize,
     pub material: usize,
@@ -48,6 +57,44 @@ pub struct Mesh {
     pub cast_shadows: bool,
     /// The mesh is drawn at camera distances from the first to below the second.
     pub distances: (f32, f32),
+    /// Simpler versions, from fine to coarse, that use the same vertices.
+    pub lods: Vec<Lod>,
+}
+
+/// A simpler version of a mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lod {
+    pub first_index: u32,
+    pub index_count: u32,
+    /// How far the surface is from the real one, in the mesh's units. Decides from where on the
+    /// version is used.
+    pub error: f32,
+}
+
+impl Lod {
+    pub fn index_range(&self) -> Range<usize> {
+        let first = self.first_index as usize;
+        first..first.saturating_add(self.index_count as usize)
+    }
+}
+
+impl Mesh {
+    /// Of the mesh itself, without the simpler versions.
+    pub fn index_range(&self) -> Range<usize> {
+        self.all_lods()
+            .next()
+            .expect("the mesh itself")
+            .index_range()
+    }
+
+    pub(crate) fn all_lods(&self) -> impl Iterator<Item = Lod> {
+        let full = Lod {
+            first_index: self.first_index,
+            index_count: self.index_count,
+            error: 0.0,
+        };
+        std::iter::once(full).chain(self.lods.iter().copied())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -195,9 +242,6 @@ pub struct Light {
     pub ground: Vec3,
     /// Colour where nothing is drawn.
     pub background: Vec3,
-    /// Shadows are drawn in a box of this half size around the centre.
-    pub shadow_center: Vec3,
-    pub shadow_radius: f32,
 }
 
 impl Default for Light {
@@ -208,8 +252,6 @@ impl Default for Light {
             sky: Vec3::new(0.95, 1.0, 1.1),
             ground: Vec3::new(0.6, 0.58, 0.55),
             background: Vec3::new(0.55, 0.7, 0.88),
-            shadow_center: Vec3::ZERO,
-            shadow_radius: 30.0,
         }
     }
 }

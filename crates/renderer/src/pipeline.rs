@@ -1,20 +1,23 @@
-//! Creates graphics pipelines for dynamic rendering. Viewport and scissor are always dynamic.
+//! Creates compute pipelines, and graphics pipelines for dynamic rendering. Viewport and scissor are
+//! always dynamic.
 
 use std::io::Cursor;
+use std::sync::Arc;
 
 use ash::vk;
 
+use crate::device::Owned;
 use crate::{Device, Result};
 
-/// The default is a pass without vertex buffers, culling, depth or blending.
+/// The default is a pass with one sample, and without vertex buffers, culling, depth or blending.
 #[derive(Clone, Copy, Default)]
-pub struct PipelineDesc<'a> {
+pub(crate) struct PipelineDesc<'a> {
     pub layout: vk::PipelineLayout,
     /// SPIR-V.
     pub vertex: &'a [u8],
     pub fragment: Option<&'a [u8]>,
     /// The fragment shader's specialization constants, by their number.
-    pub constants: [bool; 2],
+    pub constants: [bool; 3],
     pub bindings: &'a [vk::VertexInputBindingDescription],
     pub attributes: &'a [vk::VertexInputAttributeDescription],
     /// Back faces are those that are clockwise on the screen.
@@ -22,10 +25,14 @@ pub struct PipelineDesc<'a> {
     pub color: Option<vk::Format>,
     pub depth: Option<Depth>,
     pub alpha_blend: bool,
+    /// Per pixel. 0 is taken as 1.
+    pub samples: u32,
+    /// The colour's alpha is the share of samples that are drawn.
+    pub alpha_to_coverage: bool,
 }
 
 #[derive(Clone, Copy)]
-pub struct Depth {
+pub(crate) struct Depth {
     pub format: vk::Format,
     pub compare: vk::CompareOp,
     pub write: bool,
@@ -33,28 +40,74 @@ pub struct Depth {
     pub bias: (f32, f32),
 }
 
-pub fn pipeline(device: &Device, desc: &PipelineDesc) -> Result<vk::Pipeline> {
+pub(crate) fn pipeline(device: &Arc<Device>, desc: &PipelineDesc) -> Result<Owned<vk::Pipeline>> {
     let vertex = shader(device, desc.vertex)?;
-    let fragment = desc.fragment.map(|code| shader(device, code)).transpose();
-    let pipeline = match &fragment {
-        Ok(fragment) => create(device, desc, vertex, *fragment),
-        Err(_) => Ok(vk::Pipeline::null()),
-    };
-    unsafe {
-        device.raw.destroy_shader_module(vertex, None);
-        // Null is allowed.
-        let fragment = fragment.as_ref().copied().ok().flatten();
-        let fragment = fragment.unwrap_or(vk::ShaderModule::null());
-        device.raw.destroy_shader_module(fragment, None);
-    }
-    fragment?;
-    pipeline
+    let fragment = desc.fragment.map(|code| shader(device, code)).transpose()?;
+    let pipeline = create(device, desc, *vertex, fragment.as_deref().copied())?;
+    Ok(owned(device, pipeline))
 }
 
-fn shader(device: &Device, spirv: &[u8]) -> Result<vk::ShaderModule> {
+pub(crate) fn compute_pipeline(
+    device: &Arc<Device>,
+    layout: vk::PipelineLayout,
+    code: &[u8],
+    constants: [bool; 3],
+) -> Result<Owned<vk::Pipeline>> {
+    let module = shader(device, code)?;
+    let (values, entries) = specialization(constants);
+    let constants = vk::SpecializationInfo::default()
+        .map_entries(&entries)
+        .data(&values);
+    let stage = vk::PipelineShaderStageCreateInfo::default()
+        .stage(vk::ShaderStageFlags::COMPUTE)
+        .module(*module)
+        .name(c"main")
+        .specialization_info(&constants);
+    let info = vk::ComputePipelineCreateInfo::default()
+        .stage(stage)
+        .layout(layout);
+    let cache = vk::PipelineCache::null();
+    let pipelines = unsafe { device.raw.create_compute_pipelines(cache, &[info], None) };
+    Ok(owned(device, pipelines.map_err(|(_, error)| error)?[0]))
+}
+
+pub(crate) fn pipeline_layout(
+    device: &Arc<Device>,
+    sets: &[vk::DescriptorSetLayout],
+    constants: &[vk::PushConstantRange],
+) -> Result<Owned<vk::PipelineLayout>> {
+    let info = vk::PipelineLayoutCreateInfo::default()
+        .set_layouts(sets)
+        .push_constant_ranges(constants);
+    let layout = unsafe { device.raw.create_pipeline_layout(&info, None)? };
+    Ok(Owned::new(device, layout, |device, layout| unsafe {
+        device.destroy_pipeline_layout(layout, None);
+    }))
+}
+
+fn owned(device: &Arc<Device>, pipeline: vk::Pipeline) -> Owned<vk::Pipeline> {
+    Owned::new(device, pipeline, |device, pipeline| unsafe {
+        device.destroy_pipeline(pipeline, None);
+    })
+}
+
+fn shader(device: &Arc<Device>, spirv: &[u8]) -> Result<Owned<vk::ShaderModule>> {
     let code = ash::util::read_spv(&mut Cursor::new(spirv))?;
     let info = vk::ShaderModuleCreateInfo::default().code(&code);
-    Ok(unsafe { device.raw.create_shader_module(&info, None)? })
+    let module = unsafe { device.raw.create_shader_module(&info, None)? };
+    Ok(Owned::new(device, module, |device, module| unsafe {
+        device.destroy_shader_module(module, None);
+    }))
+}
+
+fn specialization(constants: [bool; 3]) -> (Vec<u8>, [vk::SpecializationMapEntry; 3]) {
+    let values = constants.map(|value| u32::from(value).to_ne_bytes());
+    let entries = [0, 1, 2].map(|id| vk::SpecializationMapEntry {
+        constant_id: id,
+        offset: id * 4,
+        size: 4,
+    });
+    (values.concat(), entries)
 }
 
 fn create(
@@ -63,16 +116,7 @@ fn create(
     vertex: vk::ShaderModule,
     fragment: Option<vk::ShaderModule>,
 ) -> Result<vk::Pipeline> {
-    let values: Vec<u8> = desc
-        .constants
-        .iter()
-        .flat_map(|value| u32::from(*value).to_ne_bytes())
-        .collect();
-    let entries = [0, 1].map(|id| vk::SpecializationMapEntry {
-        constant_id: id,
-        offset: id * 4,
-        size: 4,
-    });
+    let (values, entries) = specialization(desc.constants);
     let constants = vk::SpecializationInfo::default()
         .map_entries(&entries)
         .data(&values);
@@ -102,7 +146,8 @@ fn create(
         raster = raster.cull_mode(vk::CullModeFlags::BACK);
     }
     let samples = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        .rasterization_samples(vk::SampleCountFlags::from_raw(desc.samples.max(1)))
+        .alpha_to_coverage_enable(desc.alpha_to_coverage);
     let mut depth = vk::PipelineDepthStencilStateCreateInfo::default();
     let mut rendering = vk::PipelineRenderingCreateInfo::default();
     if let Some(state) = desc.depth {

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use acvk_renderer::scene::{Camera, Light};
 use acvk_renderer::{Instance, Model, SceneRenderer};
-use acvk_state::{State, Transform};
+use acvk_state::{Car, State, Transform};
 use glam::Mat4;
 
 use crate::Result;
@@ -50,7 +50,7 @@ impl World {
             log.push(format!(
                 "{what}: {} meshes, {} triangles, {} textures",
                 data.meshes.len(),
-                data.indices.len() / 3,
+                data.triangles(),
                 data.textures.len()
             ));
             log.extend(remarks.iter().map(|remark| format!("{what}: {remark}")));
@@ -78,6 +78,21 @@ impl World {
         Ok((world, log))
     }
 
+    /// The car at a place, with its wheels as in its file.
+    pub fn parked_car(&self, body: Mat4) -> Car {
+        let file = self.car.transforms();
+        let wheels = self.wheels.each_ref().map(|wheel| {
+            let node = wheel.rolling.first();
+            let hub = node.map_or(Mat4::IDENTITY, |node| file[*node]);
+            (body * hub).to_cols_array()
+        });
+        Car {
+            body: body.to_cols_array(),
+            wheels,
+            rolled: [0.0; 4],
+        }
+    }
+
     pub fn view(&mut self, state: &State) -> View<'_> {
         let matrix = |transform: &Transform| Mat4::from_cols_array(transform);
         let body = matrix(&state.car.body);
@@ -103,8 +118,6 @@ impl World {
                 near: 0.1,
             },
             light: Light {
-                shadow_center: body.w_axis.truncate(),
-                shadow_radius: 40.0,
                 ..Default::default()
             },
             instances: [

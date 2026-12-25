@@ -17,7 +17,7 @@ pub struct Adapter {
 
 #[derive(Clone, Copy, Default)]
 pub struct DeviceOptions<'a> {
-    /// Default: the first device.
+    /// Default: the first discrete GPU, or else the first device.
     pub adapter: Option<Adapter>,
     /// Device extensions that must be there.
     pub extensions: &'a [&'a CStr],
@@ -33,8 +33,8 @@ pub struct Device {
     pub physical: vk::PhysicalDevice,
     pub raw: ash::Device,
     pub queue_family: u32,
-    /// Block-compressed textures (BC1 to BC7).
-    pub compressed_textures: bool,
+    /// Nanoseconds per timestamp. 0 if the queue has no timestamps.
+    pub timestamp_period: f32,
     /// 0 if the device has no anisotropic filtering.
     pub max_anisotropy: f32,
     queue: Mutex<vk::Queue>,
@@ -51,15 +51,25 @@ impl Device {
         let (layers, extensions): (&[_], &[_]) = if options.validation {
             (
                 &[c"VK_LAYER_KHRONOS_validation".as_ptr()],
-                &[ext::debug_utils::NAME.as_ptr()],
+                &[
+                    ext::debug_utils::NAME.as_ptr(),
+                    ext::validation_features::NAME.as_ptr(),
+                ],
             )
         } else {
             (&[], &[])
         };
-        let info = vk::InstanceCreateInfo::default()
+        let mut info = vk::InstanceCreateInfo::default()
             .application_info(&application)
             .enabled_layer_names(layers)
             .enabled_extension_names(extensions);
+        // Finds missing barriers, which lavapipe forgives but other drivers do not.
+        let mut features = vk::ValidationFeaturesEXT::default().enabled_validation_features(&[
+            vk::ValidationFeatureEnableEXT::SYNCHRONIZATION_VALIDATION,
+        ]);
+        if options.validation {
+            info = info.push_next(&mut features);
+        }
         let instance = unsafe { entry.create_instance(&info, None)? };
 
         let messages = Arc::new(Messages::default());
@@ -89,6 +99,7 @@ impl Device {
         };
         let features = unsafe { instance.get_physical_device_features(physical) };
         let limits = unsafe { instance.get_physical_device_properties(physical) }.limits;
+        let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
         let queue = Mutex::new(unsafe { raw.get_device_queue(queue_family, 0) });
         Ok(Arc::new(Self {
             _entry: entry,
@@ -96,7 +107,11 @@ impl Device {
             physical,
             raw,
             queue_family,
-            compressed_textures: features.texture_compression_bc == vk::TRUE,
+            timestamp_period: if families[queue_family as usize].timestamp_valid_bits > 0 {
+                limits.timestamp_period
+            } else {
+                0.0
+            },
             max_anisotropy: if features.sampler_anisotropy == vk::TRUE {
                 limits.max_sampler_anisotropy
             } else {
@@ -231,30 +246,96 @@ fn create_device(
         .queue_family_index(family)
         .queue_priorities(&[1.0])];
     let extensions: Vec<_> = options.extensions.iter().map(|e| e.as_ptr()).collect();
-    // Vulkan 1.3 guarantees both features.
-    let mut features = vk::PhysicalDeviceVulkan13Features::default()
+    let mut available_12 = vk::PhysicalDeviceVulkan12Features::default();
+    let mut available = vk::PhysicalDeviceFeatures2::default().push_next(&mut available_12);
+    unsafe { instance.get_physical_device_features2(physical, &mut available) };
+    let available = available.features;
+    let missing = missing_features(&available, &available_12);
+    if !missing.is_empty() {
+        let properties = unsafe { instance.get_physical_device_properties(physical) };
+        return Err(format!(
+            "{} cannot run the renderer. It lacks: {}",
+            text(properties.device_name_as_c_str()),
+            missing.join(", ")
+        )
+        .into());
+    }
+
+    let features = vk::PhysicalDeviceFeatures {
+        // Optional, used where it exists.
+        sampler_anisotropy: available.sampler_anisotropy,
+        ..required_features()
+    };
+    let mut features_12 = required_features_12()
+        // Vulkan 1.3 guarantees this one and those of 1.3.
+        .buffer_device_address(true);
+    let mut features_13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
         .synchronization2(true);
-    // Optional ones that we use where they exist.
-    let available = unsafe { instance.get_physical_device_features(physical) };
-    let optional = vk::PhysicalDeviceFeatures {
-        texture_compression_bc: available.texture_compression_bc,
-        sampler_anisotropy: available.sampler_anisotropy,
-        ..Default::default()
-    };
     let info = vk::DeviceCreateInfo::default()
-        .enabled_features(&optional)
+        .enabled_features(&features)
         .queue_create_infos(&queues)
         .enabled_extension_names(&extensions)
-        .push_next(&mut features);
+        .push_next(&mut features_12)
+        .push_next(&mut features_13);
     let device = unsafe { instance.create_device(physical, &info, None)? };
     Ok((physical, family, device))
+}
+
+// What we need although Vulkan 1.3 does not guarantee it. The lists must stay within decision
+// D-017: common on the desktop cards of all vendors.
+
+fn required_features() -> vk::PhysicalDeviceFeatures {
+    vk::PhysicalDeviceFeatures::default()
+        .multi_draw_indirect(true)
+        .draw_indirect_first_instance(true)
+        .texture_compression_bc(true)
+}
+
+fn required_features_12() -> vk::PhysicalDeviceVulkan12Features<'static> {
+    vk::PhysicalDeviceVulkan12Features::default()
+        .draw_indirect_count(true)
+        .descriptor_indexing(true)
+        .runtime_descriptor_array(true)
+        .descriptor_binding_partially_bound(true)
+        .descriptor_binding_sampled_image_update_after_bind(true)
+        .descriptor_binding_update_unused_while_pending(true)
+        .shader_sampled_image_array_non_uniform_indexing(true)
+}
+
+/// The names of all required features that a device does not have.
+fn missing_features(
+    core: &vk::PhysicalDeviceFeatures,
+    v12: &vk::PhysicalDeviceVulkan12Features,
+) -> Vec<&'static str> {
+    let (need, need_12) = (required_features(), required_features_12());
+    macro_rules! missing {
+        ($($have:ident, $need:ident: $($field:ident)*;)*) => {
+            [$($((stringify!($field), $need.$field, $have.$field),)*)*]
+        };
+    }
+    let features = missing![
+        core, need: multi_draw_indirect draw_indirect_first_instance texture_compression_bc;
+        v12, need_12: draw_indirect_count descriptor_indexing runtime_descriptor_array
+            descriptor_binding_partially_bound descriptor_binding_sampled_image_update_after_bind
+            descriptor_binding_update_unused_while_pending
+            shader_sampled_image_array_non_uniform_indexing;
+    ];
+    features
+        .into_iter()
+        .filter(|(_, need, have)| *need == vk::TRUE && *have != vk::TRUE)
+        .map(|(name, ..)| name)
+        .collect()
 }
 
 fn find_adapter(instance: &ash::Instance, wanted: Option<Adapter>) -> Result<vk::PhysicalDevice> {
     let devices = unsafe { instance.enumerate_physical_devices()? };
     let Some(wanted) = wanted else {
-        return Ok(*devices.first().ok_or("no Vulkan device")?);
+        let discrete = devices.iter().find(|device| {
+            let properties = unsafe { instance.get_physical_device_properties(**device) };
+            properties.device_type == vk::PhysicalDeviceType::DISCRETE_GPU
+        });
+        return Ok(*discrete.or(devices.first()).ok_or("no Vulkan device")?);
     };
     let mut same_model = Vec::new();
     for device in devices {
@@ -322,4 +403,50 @@ unsafe extern "system" fn on_message(
         messages.push(message.to_string_lossy().into_owned());
     }
     vk::FALSE
+}
+
+/// A Vulkan object that is destroyed with its owner.
+pub(crate) struct Owned<T: Copy> {
+    device: Arc<Device>,
+    raw: T,
+    destroy: fn(&ash::Device, T),
+}
+
+impl<T: Copy> Owned<T> {
+    pub fn new(device: &Arc<Device>, raw: T, destroy: fn(&ash::Device, T)) -> Self {
+        Self {
+            device: device.clone(),
+            raw,
+            destroy,
+        }
+    }
+}
+
+impl<T: Copy> std::ops::Deref for Owned<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.raw
+    }
+}
+
+impl<T: Copy> Drop for Owned<T> {
+    fn drop(&mut self) {
+        (self.destroy)(&self.device.raw, self.raw);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_features_are_named() {
+        let (core, v12) = (required_features(), required_features_12());
+        assert!(missing_features(&core, &v12).is_empty());
+        let old = v12.draw_indirect_count(false);
+        assert_eq!(missing_features(&core, &old), ["draw_indirect_count"]);
+        let none = missing_features(&Default::default(), &Default::default());
+        assert_eq!(none.len(), 10);
+    }
 }

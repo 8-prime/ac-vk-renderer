@@ -1,52 +1,67 @@
 //! A model in GPU memory.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use ash::vk;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 use crate::buffer::Buffer;
-use crate::scene::{Material, Mesh, ModelData, Node, Texture};
-use crate::{Commands, Device, Image, ImageDesc, Memory, Result, SceneRenderer};
+use crate::scene::{Material, ModelData, Node, Projection, Surface, Texture};
+use crate::storage::{GpuLod, GpuMaterial, GpuMesh, MAX_LODS, Parts, Storage, WHITE};
+use crate::{Commands, Device, Image, ImageDesc, Result, SceneRenderer};
 
-/// Bindings of a material's descriptor set.
-pub(crate) const MATERIAL_TEXTURES: usize = 8;
+// Match the constants in scene.glsl.
+const NORMAL_MAP: u32 = 1;
+const DETAIL_MAP: u32 = 2;
+const LAYERS: u32 = 4;
+const LAYERS_FROM_TOP: u32 = 8;
 
 pub struct Model {
-    device: Arc<Device>,
+    storage: Arc<Storage>,
+    parts: Parts,
     nodes: Vec<Node>,
-    materials: Vec<Material>,
-    pub(crate) meshes: Vec<(Mesh, Sphere)>,
-    pub(crate) vertices: Buffer,
-    pub(crate) indices: Buffer,
+    meshes: Vec<Item>,
     _textures: Vec<Image>,
-    pool: vk::DescriptorPool,
-    /// One per material.
-    pub(crate) sets: Vec<vk::DescriptorSet>,
 }
 
+/// What the CPU needs to know of a mesh.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Item {
+    pub node: usize,
+    pub surface: Surface,
+    pub bounds: Bounds,
+}
+
+/// A box around a mesh, in the space of its node.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Sphere {
+pub(crate) struct Bounds {
     pub center: Vec3,
-    pub radius: f32,
+    pub half_size: Vec3,
 }
 
-impl Sphere {
-    fn around(points: impl Iterator<Item = Vec3> + Clone) -> Self {
-        let min = points.clone().fold(Vec3::MAX, Vec3::min);
-        let max = points.clone().fold(Vec3::MIN, Vec3::max);
-        let center = (min + max) / 2.0;
-        let radius = points.map(|p| p.distance(center)).fold(0.0, f32::max);
-        Self { center, radius }
+impl Bounds {
+    fn around(points: impl Iterator<Item = Vec3>) -> Self {
+        let (min, max) = points.fold((Vec3::MAX, Vec3::MIN), |(min, max), point| {
+            (min.min(point), max.max(point))
+        });
+        if min.x > max.x {
+            return Self {
+                center: Vec3::ZERO,
+                half_size: Vec3::ZERO,
+            };
+        }
+        Self {
+            center: (min + max) / 2.0,
+            half_size: (max - min) / 2.0,
+        }
     }
 
+    /// The box along the axes of the new space that contains this one.
     pub fn transformed(&self, matrix: &Mat4) -> Self {
-        let axes = [matrix.x_axis, matrix.y_axis, matrix.z_axis];
-        let scale = axes.map(|a| a.truncate().length()).into_iter();
+        let [x, y, z] = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|a| a.truncate().abs());
         Self {
             center: matrix.transform_point3(self.center),
-            radius: self.radius * scale.fold(0.0, f32::max),
+            half_size: x * self.half_size.x + y * self.half_size.y + z * self.half_size.z,
         }
     }
 }
@@ -55,51 +70,71 @@ impl Model {
     /// Uploads everything and waits until that is done.
     pub fn new(renderer: &SceneRenderer, data: &ModelData) -> Result<Self> {
         check(data)?;
-        let device = &renderer.device;
+        let (device, storage) = (&renderer.device, &renderer.storage);
         let mut commands = Commands::new(device)?;
-        let vertices = unsafe {
-            // `Vertex` is `repr(C)` and consists of floats only, so it has no padding.
-            let size = size_of_val(&data.vertices[..]);
-            std::slice::from_raw_parts(data.vertices.as_ptr().cast::<u8>(), size)
-        };
-        let indices: Vec<u8> = data.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
-        let vertex_usage = vk::BufferUsageFlags::VERTEX_BUFFER;
-        let index_usage = vk::BufferUsageFlags::INDEX_BUFFER;
+        // Made first, so that `Drop` gives the places back if a later step fails.
         let mut model = Self {
-            device: device.clone(),
+            storage: storage.clone(),
+            parts: Parts::default(),
             nodes: data.nodes.clone(),
-            materials: data.materials.clone(),
             meshes: Vec::with_capacity(data.meshes.len()),
-            vertices: upload_buffer(device, &mut commands, vertices, vertex_usage)?,
-            indices: upload_buffer(device, &mut commands, &indices, index_usage)?,
-            _textures: Vec::new(),
-            pool: vk::DescriptorPool::null(),
-            sets: Vec::new(),
+            _textures: Vec::with_capacity(data.textures.len()),
         };
-        for mesh in &data.meshes {
-            let first = mesh.first_index as usize;
-            let used = &data.indices[first..first + mesh.index_count as usize];
-            let vertices = &data.vertices[mesh.first_vertex as usize..];
-            let points = used.iter().map(|i| vertices[usize::from(*i)].position);
-            model.meshes.push((*mesh, Sphere::around(points)));
-        }
-        let mut textures = Vec::with_capacity(data.textures.len() + 1);
         for texture in &data.textures {
-            textures.push(upload_texture(device, &mut commands, texture)?);
+            let texture = upload_texture(device, &mut commands, texture)?;
+            model._textures.push(texture);
         }
-        // Takes the place of missing textures.
-        let white = Texture {
-            format: vk::Format::R8G8B8A8_UNORM,
-            width: 1,
-            height: 1,
-            levels: vec![Cow::Borrowed(&[255; 4])],
-        };
-        textures.push(upload_texture(device, &mut commands, &white)?);
-        if !data.materials.is_empty() {
-            model.create_sets(renderer, &textures)?;
+        model.parts.textures = storage.add_textures(&model._textures)?;
+
+        let first_texture = model.parts.textures.start;
+        let materials = data
+            .materials
+            .iter()
+            .map(|m| gpu_material(m, first_texture));
+        let materials: Vec<_> = materials.collect();
+        let mut arrays = storage.arrays();
+        let parts = &mut model.parts;
+        parts.vertices = arrays.vertices.add(device, &mut commands, &data.vertices)?;
+        parts.indices = arrays.indices.add(device, &mut commands, &data.indices)?;
+        parts.materials = arrays.materials.add(device, &mut commands, &materials)?;
+        let mut meshes = Vec::with_capacity(data.meshes.len());
+        for mesh in &data.meshes {
+            let surface = data.materials[mesh.material].surface;
+            let lods = mesh.all_lods().map(|lod| GpuLod {
+                first_index: parts.indices.start + lod.first_index,
+                index_count: lod.index_count,
+                error: lod.error,
+            });
+            let lods: Vec<_> = lods.collect();
+            let vertices = &data.vertices[mesh.first_vertex as usize..];
+            let used = &data.indices[mesh.index_range()];
+            let bounds = Bounds::around(used.iter().map(|i| vertices[*i as usize].position));
+            let mut gpu = GpuMesh {
+                center: bounds.center,
+                first_vertex: parts.vertices.start + mesh.first_vertex,
+                half_size: bounds.half_size,
+                material: parts.materials.start + mesh.material as u32,
+                distances: Vec2::from(mesh.distances),
+                lod_count: lods.len() as u32,
+                casts_shadows: (mesh.cast_shadows && surface != Surface::Blend).into(),
+                ..Default::default()
+            };
+            gpu.lods[..lods.len()].copy_from_slice(&lods);
+            meshes.push(gpu);
+            model.meshes.push(Item {
+                node: mesh.node,
+                surface,
+                bounds,
+            });
         }
-        model._textures = textures;
+        parts.meshes = arrays.meshes.add(device, &mut commands, &meshes)?;
+        drop(arrays);
         Ok(model)
+    }
+
+    /// Each mesh with its index in the shared buffer.
+    pub(crate) fn meshes(&self) -> impl Iterator<Item = (u32, &Item)> {
+        (self.parts.meshes.start..).zip(&self.meshes)
     }
 
     /// The transforms of all nodes as they are in the file, relative to their parents. Change
@@ -112,10 +147,6 @@ impl Model {
         self.nodes.iter().position(|n| n.name == name)
     }
 
-    pub(crate) fn material(&self, mesh: &Mesh) -> &Material {
-        &self.materials[mesh.material]
-    }
-
     /// Transforms from each node to the world. `transforms` that are missing are identities.
     pub(crate) fn to_world(&self, root: &Mat4, transforms: &[Mat4]) -> Vec<Mat4> {
         let mut world: Vec<Mat4> = Vec::with_capacity(self.nodes.len());
@@ -125,47 +156,41 @@ impl Model {
         }
         world
     }
-
-    fn create_sets(&mut self, renderer: &SceneRenderer, textures: &[Image]) -> Result<()> {
-        let raw = &self.device.raw;
-        let count = self.materials.len() as u32;
-        let sizes = [vk::DescriptorPoolSize {
-            ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-            descriptor_count: count * MATERIAL_TEXTURES as u32,
-        }];
-        let info = vk::DescriptorPoolCreateInfo::default()
-            .max_sets(count)
-            .pool_sizes(&sizes);
-        let layouts = vec![renderer.material_layout; count as usize];
-        unsafe {
-            self.pool = raw.create_descriptor_pool(&info, None)?;
-            let info = vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(self.pool)
-                .set_layouts(&layouts);
-            self.sets = raw.allocate_descriptor_sets(&info)?;
-        }
-        let white = textures.len() - 1;
-        for (material, set) in self.materials.iter().zip(&self.sets) {
-            let maps: [_; MATERIAL_TEXTURES] = material.maps();
-            let images = maps.map(|map| {
-                vk::DescriptorImageInfo::default()
-                    .sampler(renderer.sampler)
-                    .image_view(textures[map.unwrap_or(white)].view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-            });
-            let write = vk::WriteDescriptorSet::default()
-                .dst_set(*set)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .image_info(&images);
-            unsafe { raw.update_descriptor_sets(&[write], &[]) };
-        }
-        Ok(())
-    }
 }
 
 impl Drop for Model {
     fn drop(&mut self) {
-        unsafe { self.device.raw.destroy_descriptor_pool(self.pool, None) };
+        self.storage.free(&self.parts);
+    }
+}
+
+fn gpu_material(material: &Material, first_texture: u32) -> GpuMaterial {
+    let mut flags = 0;
+    let layers = material.layers;
+    for (flag, set) in [
+        (NORMAL_MAP, material.normal_map.is_some()),
+        (DETAIL_MAP, material.detail_map.is_some()),
+        (LAYERS, layers.is_some()),
+        (
+            LAYERS_FROM_TOP,
+            layers.is_some_and(|l| l.projection == Projection::Top),
+        ),
+    ] {
+        flags |= if set { flag } else { 0 };
+    }
+    GpuMaterial {
+        ambient: material.ambient,
+        diffuse: material.diffuse,
+        specular: material.specular,
+        shininess: material.shininess,
+        emissive: material.emissive,
+        alpha_ref: material.alpha_ref,
+        detail_scale: material.detail_scale,
+        flags,
+        layer_scales: layers.map_or([Vec2::ONE; 4], |l| l.scales),
+        maps: material
+            .maps()
+            .map(|map| map.map_or(WHITE, |map| first_texture + map as u32)),
     }
 }
 
@@ -180,13 +205,16 @@ fn check(data: &ModelData) -> Result<()> {
         }
     }
     for (i, mesh) in data.meshes.iter().enumerate() {
-        let first = mesh.first_index as usize;
+        if mesh.all_lods().count() > MAX_LODS {
+            return Err(format!("mesh {i} has more than {MAX_LODS} levels of detail").into());
+        }
         let vertices = data.vertices.len().checked_sub(mesh.first_vertex as usize);
-        let valid = data
-            .indices
-            .get(first..first + mesh.index_count as usize)
-            .zip(vertices)
-            .is_some_and(|(used, count)| used.iter().all(|i| usize::from(*i) < count));
+        let valid = mesh.all_lods().all(|lod| {
+            data.indices
+                .get(lod.index_range())
+                .zip(vertices)
+                .is_some_and(|(used, count)| used.iter().all(|i| (*i as usize) < count))
+        });
         if !valid || mesh.node >= data.nodes.len() || mesh.material >= data.materials.len() {
             return Err(format!("mesh {i} refers to something that does not exist").into());
         }
@@ -200,37 +228,7 @@ fn check(data: &ModelData) -> Result<()> {
     Ok(())
 }
 
-fn upload_buffer(
-    device: &Arc<Device>,
-    commands: &mut Commands,
-    data: &[u8],
-    usage: vk::BufferUsageFlags,
-) -> Result<Buffer> {
-    let size = data.len() as u64;
-    let staging = Buffer::staging(device, data)?;
-    let buffer = Buffer::new(device, size, usage | vk::BufferUsageFlags::TRANSFER_DST)?;
-    commands.submit(|commands| {
-        let region = [vk::BufferCopy {
-            size,
-            ..Default::default()
-        }];
-        let barrier = [vk::MemoryBarrier2::default()
-            .src_stage_mask(vk::PipelineStageFlags2::COPY)
-            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags2::VERTEX_INPUT)
-            .dst_access_mask(vk::AccessFlags2::MEMORY_READ)];
-        let barrier = vk::DependencyInfo::default().memory_barriers(&barrier);
-        unsafe {
-            let raw = &device.raw;
-            raw.cmd_copy_buffer(commands, staging.raw, buffer.raw, &region);
-            raw.cmd_pipeline_barrier2(commands, &barrier);
-        }
-    })?;
-    commands.wait()?;
-    Ok(buffer)
-}
-
-fn upload_texture(
+pub(crate) fn upload_texture(
     device: &Arc<Device>,
     commands: &mut Commands,
     texture: &Texture,
@@ -241,13 +239,6 @@ fn upload_texture(
         height,
         ref levels,
     } = *texture;
-    let compressed = !matches!(
-        format,
-        vk::Format::R8G8B8A8_UNORM | vk::Format::B8G8R8A8_UNORM
-    );
-    if compressed && !device.compressed_textures {
-        return Err("the device does not support compressed textures".into());
-    }
     let mut data = Vec::new();
     let mut regions = Vec::new();
     for (level, bytes) in (0..).zip(levels) {
@@ -285,8 +276,7 @@ fn upload_texture(
             extent: vk::Extent2D { width, height },
             levels: regions.len() as u32,
             usage: vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
-            view_formats: &[],
-            memory: Memory::Private,
+            ..Default::default()
         },
     )?;
     commands.submit(|commands| {
@@ -316,6 +306,7 @@ fn upload_texture(
                 .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
         );
+        Ok(())
     })?;
     commands.wait()?;
     Ok(image)

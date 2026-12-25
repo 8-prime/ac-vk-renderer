@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+
+// Finds out where the draws of each block go, so that the draws keep the order of the objects. One
+// workgroup does one bucket of one selection.
+layout(local_size_x = 1) in;
+
+void main() {
+    uint bucket = gl_WorkGroupID.x;
+    uint selection = view + gl_WorkGroupID.y;
+    uint row = selection * frame.first_block[BUCKETS];
+    uint first = (row + frame.first_block[bucket]) * BLOCK;
+    Total total = Total(0, 0, 0, 0);
+    for (uint i = frame.first_block[bucket]; i < frame.first_block[bucket + 1]; i++) {
+        Block block = frame.blocks.at[row + i];
+        frame.blocks.at[row + i].first = first + total.draws;
+        total.draws += block.draws;
+        total.triangles += block.triangles;
+        total.outside += block.outside;
+        total.hidden += block.hidden;
+    }
+    frame.totals.at[selection * BUCKETS + bucket] = total;
+}

@@ -1,0 +1,312 @@
+//! Measures GPU times: a car drives parts of a lap, seen from fixed cameras. Prints a report, and
+//! writes it to a file. Needs a directory with AC's files, but not AC itself.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use acvk_bench::report::{Run, compare};
+use acvk_content::Result;
+use acvk_content::ai_line::AiLine;
+use acvk_content::world::World;
+use acvk_renderer::ash::vk;
+use acvk_renderer::{Commands, Device, DeviceOptions, Image, ImageDesc, SceneRenderer, Settings};
+use acvk_state::{Camera, State, VERSION};
+use glam::{Mat4, Vec3};
+
+const HELP: &str = "\
+Measures the renderer's GPU times. Takes about a minute on a gaming PC.
+
+    acvk-bench [options]
+
+--ac DIRECTORY       where AC is installed. Default: Steam's usual place, or assets/ac
+--track NAME         default: magione
+--car NAME           default: abarth500
+--size WIDTHxHEIGHT  default: 2560x1440
+--frames NUMBER      for each camera and setting. Default: 1200
+--pictures NUMBER    only save so many frames of the drive as pictures, without measuring
+--output FILE        default: acvk-bench.txt. Pictures of the scene are saved next to it. Please
+                     look at them: times of a wrong picture are worth nothing";
+
+/// Frames in flight, so that the GPU always has work and keeps its clock up.
+const SLOTS: usize = 3;
+/// Drawn before measuring, for the same reason.
+const WARM_UP: usize = 120;
+/// Frames between two jumps to another part of the track.
+const PART: usize = 120;
+/// Metres per frame: 180 km/h at 120 frames per second.
+const STEP: f32 = 50.0 / 120.0;
+/// AC's line is so far above the road.
+const LINE_HEIGHT: f32 = 0.3;
+
+struct Options {
+    ac: PathBuf,
+    track: String,
+    car: String,
+    size: (u32, u32),
+    frames: usize,
+    pictures: usize,
+    output: PathBuf,
+}
+
+fn options() -> Result<Option<Options>> {
+    let mut options = Options {
+        ac: PathBuf::new(),
+        track: "magione".into(),
+        car: "abarth500".into(),
+        size: (2560, 1440),
+        frames: 1200,
+        pictures: 0,
+        output: "acvk-bench.txt".into(),
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(name) = args.next() {
+        if matches!(&*name, "--help" | "-h") {
+            println!("{HELP}");
+            return Ok(None);
+        }
+        let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
+        match &*name {
+            "--ac" => options.ac = value.into(),
+            "--track" => options.track = value,
+            "--car" => options.car = value,
+            "--size" => {
+                let (width, height) = value.split_once('x').ok_or("--size WIDTHxHEIGHT")?;
+                options.size = (width.parse()?, height.parse()?);
+            }
+            "--frames" => options.frames = value.parse::<usize>()?.max(1),
+            "--pictures" => options.pictures = value.parse()?,
+            "--output" => options.output = value.into(),
+            _ => return Err(format!("unknown option {name}. Try --help").into()),
+        }
+    }
+    if options.ac.as_os_str().is_empty() {
+        let usual = [
+            r"C:\Program Files (x86)\Steam\steamapps\common\assettocorsa",
+            "assets/ac",
+        ];
+        let found = usual
+            .iter()
+            .map(Path::new)
+            .find(|p| p.join("content").is_dir());
+        options.ac = found
+            .ok_or("AC was not found. Say where it is with --ac DIRECTORY")?
+            .into();
+    }
+    Ok(Some(options))
+}
+
+/// Where the camera is, relative to the car.
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Chase,
+    Cockpit,
+}
+
+/// The state in a frame. Depends on nothing else, so that all runs draw the same.
+fn state(world: &World, line: &AiLine, view: View, frame: usize, frames: usize) -> State {
+    let parts = frames.div_ceil(PART);
+    let start = line.length() * (frame / PART) as f32 / parts as f32;
+    let distance = start + (frame % PART) as f32 * STEP;
+    let place = line.at(distance) - Vec3::Y * LINE_HEIGHT;
+    let ahead = line.at(distance + 4.0) - line.at(distance - 4.0);
+    let heading = ahead.x.atan2(ahead.z);
+    let body = Mat4::from_translation(place) * Mat4::from_rotation_y(heading);
+    let (eye, target, fov) = match view {
+        View::Chase => (Vec3::new(0., 1.9, -5.5), Vec3::new(0., 0.9, 3.), 55_f32),
+        // The driver sits on the left, which is +x.
+        View::Cockpit => (Vec3::new(0.33, 1.12, -0.25), Vec3::new(0.3, 1., 2.), 60.),
+    };
+    State {
+        version: VERSION,
+        sequence: 0,
+        frame: frame as u32,
+        reserved: 0,
+        camera: Camera {
+            eye: body.transform_point3(eye).to_array(),
+            forward: body.transform_vector3(target - eye).to_array(),
+            up: [0., 1., 0.],
+            fov: fov.to_radians(),
+        },
+        car: world.parked_car(body),
+    }
+}
+
+struct Bench {
+    device: std::sync::Arc<Device>,
+    extent: vk::Extent2D,
+    line: AiLine,
+    frames: usize,
+}
+
+impl Bench {
+    fn run(&self, renderer: &mut SceneRenderer, world: &mut World, view: View) -> Result<Run> {
+        let mut slots = Vec::new();
+        for _ in 0..SLOTS {
+            let image = self.image()?;
+            slots.push((Commands::new(&self.device)?, image));
+        }
+        let mut run = Run::default();
+        let mut start = Instant::now();
+        let total = WARM_UP + self.frames;
+        for i in 0..total + SLOTS {
+            let (commands, image) = &mut slots[i % SLOTS];
+            commands.wait()?;
+            // The frame that was in this slot is done now.
+            if let Some(done) = i.checked_sub(SLOTS) {
+                let age = (i.min(total) - 1 - done) as u32;
+                if done >= WARM_UP {
+                    run.add(renderer.times_of(age)?, &renderer.statistics_of(age)?);
+                }
+            }
+            if i == WARM_UP {
+                start = Instant::now();
+            }
+            if i >= total {
+                continue;
+            }
+            // The warm-up shows the last part of the path.
+            let frame = (i + self.frames * WARM_UP - WARM_UP) % self.frames;
+            let state = state(world, &self.line, view, frame, self.frames);
+            let recording = Instant::now();
+            let scene = world.view(&state);
+            commands.submit(|c| {
+                let instances = &scene.instances;
+                renderer.record(c, image, &scene.camera, &scene.light, instances, false)
+            })?;
+            if i >= WARM_UP {
+                run.cpu += recording.elapsed();
+            }
+        }
+        run.wall = start.elapsed();
+        Ok(run)
+    }
+
+    /// Draws one frame of the path and saves it.
+    fn save_picture(
+        &self,
+        renderer: &mut SceneRenderer,
+        world: &mut World,
+        view: View,
+        frame: usize,
+        path: &Path,
+    ) -> Result<()> {
+        let image = self.image()?;
+        let mut commands = Commands::new(&self.device)?;
+        let state = state(world, &self.line, view, frame, self.frames);
+        let scene = world.view(&state);
+        commands.submit(|c| {
+            let instances = &scene.instances;
+            renderer.record(c, &image, &scene.camera, &scene.light, instances, false)
+        })?;
+        commands.wait()?;
+        let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut encoder = png::Encoder::new(file, self.extent.width, self.extent.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.write_header()?.write_image_data(&image.read()?)?;
+        Ok(())
+    }
+
+    fn image(&self) -> Result<Image> {
+        let desc = ImageDesc {
+            format: FORMAT,
+            extent: self.extent,
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+            ..Default::default()
+        };
+        Image::new(&self.device, &desc)
+    }
+}
+
+const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+
+fn main() -> Result<()> {
+    let Some(options) = options()? else {
+        return Ok(());
+    };
+    let content = options.ac.join("content");
+    let track = content.join("tracks").join(&options.track);
+    let car = content.join("cars").join(&options.car);
+    let path = track.join("ai/fast_lane.ai");
+    let line = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let line = AiLine::parse(&line).map_err(|e| format!("{}: {e}", path.display()))?;
+    let device = Device::new(&DeviceOptions::default())?;
+    let (width, height) = options.size;
+    let bench = Bench {
+        extent: vk::Extent2D { width, height },
+        frames: options.frames,
+        line,
+        device,
+    };
+
+    let mut report = String::new();
+    writeln!(report, "acvk-bench {}", env!("CARGO_PKG_VERSION"))?;
+    for line in bench.device.description() {
+        writeln!(report, "{line}")?;
+    }
+    writeln!(
+        report,
+        "{} on {}, {width}x{height}, {} frames per run",
+        options.car, options.track, options.frames
+    )?;
+    print!("{report}");
+
+    let normal = Settings::default();
+    let variants = [
+        ("normal", normal),
+        (
+            "1 sample per pixel",
+            Settings {
+                samples: 1,
+                ..normal
+            },
+        ),
+        (
+            "shadow maps of half the size",
+            Settings {
+                shadow_size: normal.shadow_size / 2,
+                ..normal
+            },
+        ),
+    ];
+    if options.pictures > 0 {
+        let mut renderer =
+            SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, normal)?;
+        let (mut world, _) = World::load(&renderer, &track, &car, None)?;
+        for frame in 0..options.pictures {
+            let path = options.output.with_extension(format!("{frame:04}.png"));
+            bench.save_picture(&mut renderer, &mut world, View::Chase, frame, &path)?;
+        }
+        return Ok(());
+    }
+    let mut totals = Vec::new();
+    for (name, settings) in variants {
+        println!("running: {name}");
+        let start = Instant::now();
+        let mut renderer =
+            SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
+        let (mut world, log) = World::load(&renderer, &track, &car, None)?;
+        if totals.is_empty() {
+            for line in log {
+                writeln!(report, "{line}")?;
+            }
+            let time = Duration::from_millis(start.elapsed().as_millis() as u64);
+            writeln!(report, "loaded in {time:?}")?;
+        }
+        for (view_name, view) in [("chase", View::Chase), ("cockpit", View::Cockpit)] {
+            if totals.len() < 2 {
+                let path = options.output.with_extension(format!("{view_name}.png"));
+                bench.save_picture(&mut renderer, &mut world, view, 0, &path)?;
+            }
+            let run = bench.run(&mut renderer, &mut world, view)?;
+            write!(report, "\n== {name}, {view_name} camera\n{run}")?;
+            totals.push((format!("{name}, {view_name}"), run.total()));
+        }
+    }
+    write!(report, "\n== total GPU time in ms\n{}", compare(&totals))?;
+    println!("\n{report}");
+    std::fs::write(&options.output, &report)
+        .map_err(|e| format!("{}: {e}", options.output.display()))?;
+    println!("written to {}", options.output.display());
+    Ok(())
+}

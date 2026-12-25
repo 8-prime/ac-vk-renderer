@@ -9,6 +9,7 @@ publish.workspace = true
 acvk-renderer = { path = "../renderer" }
 acvk-state = { path = "../state" }
 glam.workspace = true
+meshopt.workspace = true
 
 [lints]
 workspace = true

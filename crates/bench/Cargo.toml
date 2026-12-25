@@ -1,0 +1,16 @@
+[package]
+name = "acvk-bench"
+description = "Measures the renderer's GPU times with a car on a track"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+acvk-content = { path = "../content" }
+acvk-renderer = { path = "../renderer" }
+acvk-state = { path = "../state" }
+glam.workspace = true
+png.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,162 @@
+//! What changes from frame to frame, in the layout that the shaders read.
+
+use ash::vk;
+use glam::{Mat4, Vec3, Vec4};
+
+use crate::buffer::Plain;
+use crate::model::{Bounds, Model};
+use crate::scene::Surface;
+
+/// Objects are culled in blocks of this size. Matches `BLOCK` in scene.glsl.
+pub(crate) const BLOCK: usize = 64;
+/// Opaque, alpha test, blend. Matches `BUCKETS` in scene.glsl.
+pub(crate) const BUCKETS: usize = 3;
+/// Matches `MAX_CASCADES` in scene.glsl.
+pub(crate) const MAX_CASCADES: usize = 4;
+
+/// A model in the world.
+#[derive(Clone, Copy)]
+pub struct Instance<'a> {
+    pub model: &'a Model,
+    /// From the model to the world.
+    pub root: Mat4,
+    /// As from [`Model::transforms`].
+    pub transforms: &'a [Mat4],
+}
+
+/// Matches `View` in scene.glsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct View {
+    /// World to clip space.
+    pub matrix: Mat4,
+    /// Pixels for one metre, at a distance of one metre if it is a perspective view.
+    pub scale: f32,
+    pub perspective: u32,
+    /// World size of a pixel. For shadows only.
+    pub texel: f32,
+    pub unused: u32,
+}
+
+/// Matches `Frame` in scene.glsl.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FrameData {
+    pub views: [View; 1 + MAX_CASCADES],
+    pub pyramid_matrix: Mat4,
+    pub eye: Vec4,
+    pub sun_direction: Vec4,
+    pub sun: Vec4,
+    pub sky: Vec4,
+    pub ground: Vec4,
+    pub buffers: Addresses,
+    pub first_block: [u32; BUCKETS + 1],
+    pub size: [u32; 2],
+    pub has_pyramid: u32,
+    pub cascades: u32,
+    pub lod_error: f32,
+    pub unused: [u32; 3],
+}
+
+/// The buffers at the end of `Frame`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Addresses {
+    pub meshes: vk::DeviceAddress,
+    pub materials: vk::DeviceAddress,
+    pub objects: vk::DeviceAddress,
+    pub transforms: vk::DeviceAddress,
+    pub selected: vk::DeviceAddress,
+    pub blocks: vk::DeviceAddress,
+    pub totals: vk::DeviceAddress,
+    pub draws: vk::DeviceAddress,
+}
+
+// A size without padding, which also proves that there is none between the members.
+const _: () = assert!(
+    size_of::<FrameData>()
+        == size_of::<[View; 1 + MAX_CASCADES]>() + 64 + 5 * 16 + 8 * 8 + (BUCKETS + 1 + 8) * 4
+);
+unsafe impl Plain for FrameData {}
+
+/// Matches `Object` in scene.glsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Object {
+    pub transform: u32,
+    pub mesh: u32,
+}
+
+unsafe impl Plain for Object {}
+
+impl Object {
+    /// Fills up a block.
+    const NONE: Self = Self {
+        transform: 0,
+        mesh: u32::MAX,
+    };
+}
+
+/// Every mesh of every instance.
+pub(crate) struct Objects {
+    /// One bucket after the other. Each starts with a new block.
+    pub objects: Vec<Object>,
+    /// The rows of the matrices, without the last one.
+    pub transforms: Vec<[Vec4; 3]>,
+    /// Where each bucket starts, and the number of all blocks.
+    pub first_block: [u32; BUCKETS + 1],
+    /// Everything is within these corners.
+    pub corners: (Vec3, Vec3),
+}
+
+impl Objects {
+    /// In the order of the instances and their meshes, but blended surfaces from far to near.
+    pub fn collect(instances: &[Instance], eye: Vec3) -> Self {
+        let mut buckets: [Vec<Object>; BUCKETS] = Default::default();
+        let mut blended = Vec::new();
+        let mut transforms = Vec::new();
+        let mut corners = (Vec3::MAX, Vec3::MIN);
+        for instance in instances {
+            let first = transforms.len();
+            let to_world = instance.model.to_world(&instance.root, instance.transforms);
+            transforms.extend(to_world.iter().map(rows));
+            for (mesh, item) in instance.model.meshes() {
+                let object = Object {
+                    transform: (first + item.node) as u32,
+                    mesh,
+                };
+                let Bounds { center, half_size } = item.bounds.transformed(&to_world[item.node]);
+                corners.0 = corners.0.min(center - half_size);
+                corners.1 = corners.1.max(center + half_size);
+                match item.surface {
+                    Surface::Opaque => buckets[0].push(object),
+                    Surface::AlphaTest => buckets[1].push(object),
+                    Surface::Blend => blended.push((center.distance_squared(eye), object)),
+                }
+            }
+        }
+        blended.sort_by(|a, b| b.0.total_cmp(&a.0));
+        buckets[2] = blended.into_iter().map(|(_, object)| object).collect();
+
+        let mut objects = Vec::new();
+        let mut first_block = [0; BUCKETS + 1];
+        for (i, bucket) in buckets.iter().enumerate() {
+            objects.extend_from_slice(bucket);
+            objects.resize(objects.len().next_multiple_of(BLOCK), Object::NONE);
+            first_block[i + 1] = (objects.len() / BLOCK) as u32;
+        }
+        if corners.0.x > corners.1.x {
+            corners = (eye, eye);
+        }
+        Self {
+            objects,
+            transforms,
+            first_block,
+            corners,
+        }
+    }
+}
+
+fn rows(matrix: &Mat4) -> [Vec4; 3] {
+    [matrix.row(0), matrix.row(1), matrix.row(2)]
+}

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use acvk_renderer::ash::vk;
 use acvk_renderer::scene::{Camera, Light};
-use acvk_renderer::{Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Memory};
-use acvk_renderer::{Result, SceneRenderer};
+use acvk_renderer::{Commands, Device, DeviceOptions, Image, ImageDesc, Instance};
+use acvk_renderer::{Result, SceneRenderer, Settings};
 
 pub struct Offscreen {
     pub device: Arc<Device>,
@@ -18,6 +18,10 @@ pub struct Offscreen {
 
 impl Offscreen {
     pub fn new(width: u32, height: u32) -> Self {
+        Self::with_settings(width, height, Settings::default())
+    }
+
+    pub fn with_settings(width: u32, height: u32, settings: Settings) -> Self {
         let device = Device::new(&DeviceOptions {
             validation: true,
             ..Default::default()
@@ -28,13 +32,11 @@ impl Offscreen {
         let desc = ImageDesc {
             format,
             extent,
-            levels: 1,
             usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
-            view_formats: &[],
-            memory: Memory::Private,
+            ..Default::default()
         };
         Self {
-            renderer: SceneRenderer::new(&device, format, extent).unwrap(),
+            renderer: SceneRenderer::with_settings(&device, format, extent, settings).unwrap(),
             image: Image::new(&device, &desc).unwrap(),
             commands: Commands::new(&device).unwrap(),
             device,

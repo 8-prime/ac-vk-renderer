@@ -43,7 +43,7 @@ not rely on GPU sync before T-040 passes.
 
 ## D-006: Textured and lit is the quality target
 Date: 2026-12-23
-Status: accepted
+Status: superseded by D-019
 Context: No AC reference screenshots are available here.
 Decision: The features listed in `goal.md`, with AC's shaders grouped into a few of our own.
 Consequences: Images are judged by eye and by regression tests, not against AC.
@@ -128,7 +128,7 @@ Consequences: Eight textures per material. The mapping is in `docs/materials.md`
 
 ## D-015: Light colours as stored
 Date: 2026-12-24
-Status: accepted
+Status: superseded by D-019
 Context: Tone mapping is a non-goal, and the KN5 constants (`ksAmbient` and `ksDiffuse` around 0.4)
 give plausible pictures when multiplied with the texture values as they are.
 Decision: No sRGB formats and no conversion to linear light, in textures and targets.
@@ -143,3 +143,87 @@ Decision: One 392-byte record in the mapping `Local\acvk-state`, guarded by a se
 written before the frame's first draw. The layout is in `docs/state.md`. Until there is a valid
 record, the app keeps its own scene.
 Consequences: One car. If a script writes another transform convention, change the script's side.
+
+## D-017: Raster first, standard Vulkan 1.3
+Date: 2026-12-25
+Status: accepted
+Context: The user does not want to rely on ray tracing or on modern NVIDIA GPUs for performance.
+Decision: Everything is rasterised or baked. Beyond Vulkan 1.3's guaranteed features we require only
+common optional ones: indirect draws with count, descriptor indexing, min/max samplers and BC
+textures. Mesh shaders and ray queries may not be required.
+Consequences: Bounced light and wide occlusion are baked per track. lavapipe can run everything.
+
+## D-018: Clustered forward with 4x MSAA
+Date: 2026-12-25
+Status: accepted
+Context: The user asked about deferred rendering and wants to copy ACC, Forza Horizon and GTA 6.
+Forza Horizon 5 reportedly uses Forward+ with MSAA. GTA 6 reportedly relies on ray tracing (D-017).
+A track has one main light by day, much glass and clear coat, and very fine geometry.
+Decision: A depth and normal pre-pass, then clustered forward shading with 4x MSAA. The pre-pass
+feeds ambient occlusion and screen-space reflections.
+Consequences: No G-buffer. Overdraw in leaves is costly, so the pre-pass and culling matter. MSAA is
+part of M6, as adding it later would touch every pass. Temporal anti-aliasing stays optional.
+
+## D-019: Linear HDR light and physically based materials
+Date: 2026-12-25
+Status: accepted
+Context: In tests on three views, linear light with a realistic balance of sun and sky and tone
+mapping changed the picture most. The user approved replacing D-015 and its references.
+Decision: sRGB textures, linear light in 16-bit float, tone mapping at the end, and a physically based
+material model fed by AC's maps and constants. The output to D3D11 stays 8-bit.
+Consequences: Supersedes D-006 and D-015. Extends D-014: `txMaps`, reflections and detail maps are now
+in scope. All reference pictures change in M7.
+
+## D-020: Real 3D geometry for trackside objects
+Date: 2026-12-25
+Status: accepted
+Context: The user calls trees as sprites outdated, and does not want the old cards polished.
+Decision: Trackside trees, near grass and guardrails are replaced by 3D models at the original places.
+Trees have geometry for leaves or small twigs, never cards of whole trees or big branches.
+Consequences: Millions of triangles per frame before culling, so M6 comes first. Impostors are only an
+option for the distant hills, after asking the user.
+
+## D-021: CC0 assets only, fetched by script
+Date: 2026-12-25
+Status: accepted
+Context: The user allows downloading CC0 models and textures. Licences on model sites are mixed.
+Decision: Use an asset only if its own page or its site's licence page says CC0, checked at download.
+A script fetches them with pinned checksums into `~/.local/share/ac-vk/assets`. `docs/assets.md` lists
+name, author, URL, licence, date and checksum. Files enter the repository only after the user saw them.
+Consequences: Other licences, purchases and accounts need the user's permission. Poly Haven's API asks for a
+user agent that names the software: use `ac-vk-renderer`, without personal data.
+
+## D-022: The user measures performance
+Date: 2026-12-25
+Status: accepted
+Context: This server has only lavapipe, which says nothing about speed. The user has an RTX 4070 Super.
+Decision: A native benchmark prints GPU times per pass. The user runs it at the end of M6, M8 and M10.
+Consequences: Pictures and correctness are proven here, speed is not. Never claim a frame rate that the
+user did not measure. Other vendors' cards remain untested.
+
+## D-023: Two rounds of occlusion culling, with draws in a fixed order
+Date: 2026-12-25
+Status: accepted
+Context: Culling with the last frame's depth alone makes things pop up when the camera moves. AC's tracks
+have surfaces in the same place, whose winner depends on the order of the draws.
+Decision: Draw what was visible before, make a depth pyramid, then test everything again and draw the rest.
+A prefix sum keeps the draws in the order of the objects.
+Consequences: Pictures do not depend on earlier frames. Tests compare them with culling turned off.
+
+## D-024: meshoptimizer for levels of detail
+Date: 2026-12-25
+Status: accepted
+Context: Simplifying meshes well is hard, and M8 needs it for trees.
+Decision: Use the `meshopt` crate (MIT or Apache-2.0), which contains the C++ library (MIT). Errors of normals
+weigh 3 m per unit, as 0.1 m gave dents in the car's paint. A build script links libstdc++ statically,
+as the hook DLL may only need DLLs that the game's machine has.
+Consequences: Building needs a C++ compiler for each target.
+
+## D-025: Buffers through device addresses
+Date: 2026-12-25
+Status: accepted
+Context: Shared buffers grow when models are added.
+Decision: Shaders get buffer addresses from the frame's data. Vulkan 1.3 guarantees the feature. Only images
+use descriptors.
+Consequences: No descriptor updates when a buffer is replaced, but validation cannot check these reads. Min/max
+samplers from D-017 are not needed, so they are not required.

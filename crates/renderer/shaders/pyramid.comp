@@ -1,0 +1,11 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#include "pyramid.glsl"
+
+// From the level below, or from a depth image with one sample.
+layout(set = 2, binding = 0) uniform texture2D source;
+
+float farthest(ivec2 at) {
+    return texelFetch(source, at, 0).r;
+}

@@ -74,13 +74,13 @@ impl Format {
         ImageDesc {
             format: self.vulkan,
             extent: vk::Extent2D { width, height },
-            levels: 1,
             usage: vk::ImageUsageFlags::TRANSFER_SRC
                 | vk::ImageUsageFlags::TRANSFER_DST
                 | vk::ImageUsageFlags::SAMPLED
                 | vk::ImageUsageFlags::COLOR_ATTACHMENT,
             view_formats: &self.views,
             memory,
+            ..Default::default()
         }
     }
 

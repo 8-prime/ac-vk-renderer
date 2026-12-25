@@ -35,7 +35,7 @@ Without the layers, grass would be white: the diffuse map only tints them.
 - `gloss` is the alpha of the base colour on opaque surfaces, except where paint uses it.
 - `txNormal` is a tangent-space normal map with green pointing down in the texture. It is ignored
   for `*_damage*` shaders, where it holds the dents of a damaged car.
-- One shadow map of 4096x4096 covers a box around a given centre.
+- Shadows are described in [renderer.md](renderer.md).
 
 ## Left out
 

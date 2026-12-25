@@ -9,7 +9,7 @@ use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 
 use crate::kn5::{Blend, Kind, Kn5, Material, Mesh, Node};
-use crate::{Result, dds, ini};
+use crate::{Result, dds, ini, lod};
 
 /// Files that models are made from. Must live as long as the models' data, which borrows from it.
 pub struct Files {
@@ -62,6 +62,7 @@ impl Files {
         for (data, transform) in &self.kn5 {
             builder.add(&Kn5::parse(data)?, *transform, &self.textures);
         }
+        lod::add(&mut builder.model);
         Ok((builder.model, builder.remarks))
     }
 }
@@ -189,9 +190,12 @@ impl<'a> Builder<'a> {
                     f32::INFINITY
                 },
             ),
+            lods: Vec::new(),
         });
         model.vertices.extend_from_slice(&mesh.vertices);
-        model.indices.extend_from_slice(&mesh.indices);
+        model
+            .indices
+            .extend(mesh.indices.iter().copied().map(u32::from));
     }
 
     fn material(&mut self, material: &Material, textures: &mut Textures<'a>) -> scene::Material {

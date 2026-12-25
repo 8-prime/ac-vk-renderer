@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#include "pyramid.glsl"
+
+// From a multisampled depth image.
+layout(set = 2, binding = 0) uniform texture2DMS source;
+
+float farthest(ivec2 at) {
+    float depth = 1.0;
+    for (int i = 0; i < textureSamples(source); i++) {
+        depth = min(depth, texelFetch(source, at, i).r);
+    }
+    return depth;
+}

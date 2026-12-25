@@ -110,7 +110,7 @@ impl Scene {
         self.renderer.resize(extent)
     }
 
-    pub fn record(&mut self, commands: vk::CommandBuffer, image: &Image) {
+    pub fn record(&mut self, commands: vk::CommandBuffer, image: &Image) -> Result<()> {
         let view = self.world.view(&self.state);
         self.renderer.record(
             commands,
@@ -119,7 +119,7 @@ impl Scene {
             &view.light,
             &view.instances,
             true,
-        );
+        )
     }
 }
 

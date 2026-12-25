@@ -132,6 +132,7 @@ fn fill_vulkan(vulkan: &Arc<Device>, image: &Image, color: [u8; 4]) -> Result<()
         vulkan
             .raw
             .cmd_clear_color_image(commands, image.raw, layout, &color, &[range]);
+        Ok(())
     })?;
     commands.wait()
 }
