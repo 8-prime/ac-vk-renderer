@@ -227,3 +227,28 @@ Decision: Shaders get buffer addresses from the frame's data. Vulkan 1.3 guarant
 use descriptors.
 Consequences: No descriptor updates when a buffer is replaced, but validation cannot check these reads. Min/max
 samplers from D-017 are not needed, so they are not required.
+
+## D-026: One model of the atmosphere gives all light, computed on the CPU
+Date: 2026-12-25
+Status: accepted
+Context: Sun, sky, ambient light and haze must agree at any time of day, and tests must be able to check them.
+Decision: Our own implementation of Hillaire's method (2020) in `atmosphere.rs`. One number, the haze, sets
+both the sky and how far one can see. Exposure follows from the sun's place, not from the picture. The tone curve is
+Uchimura's, applied per sample before averaging.
+Consequences: No clouds. A new sky takes tens of milliseconds, which only matters once the sun moves.
+
+## D-027: Materials are guessed from shaders, names and constants
+Date: 2026-12-25
+Status: accepted
+Context: AC's files have no roughness and do not say what is metal.
+Decision: `materials.rs` in `content` sorts materials into kinds with short general rules in English and Italian.
+The renderer only knows physical values. Leaves on cards are lit as if they pointed everywhere.
+Consequences: Some materials of other mods will be guessed wrong and look like plastic, not broken.
+
+## D-028: Reflections from cubes along AC's own line
+Date: 2026-12-25
+Status: accepted
+Context: Reflections need the surroundings, and the track is too long for one place.
+Decision: Up to 63 cubes of 128 pixels, captured in the background, blended by distance without
+correcting for the place of the surface. Sky alone where there is no line. The sun's disc is left out of them.
+Consequences: About 67 MB. Near things are out of place in a reflection, until M10 adds a live cube for the car.

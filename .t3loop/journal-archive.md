@@ -27,3 +27,19 @@ Notes: M2 is done on branch `m2-hook-dll` (D-011), as a PR waiting for the user'
   kept for M3 that refer to the backbuffer must be dropped in the `resize_buffers` hook before it
   calls the original.
 - The adapter LUID is in the hook log; T-009 can match it with Vulkan's `deviceLUID`.
+
+## Iteration 3 (2026-12-24)
+Worked on: T-009, T-010, T-011, T-012
+Outcome: continue
+Notes: M3 is done on branch `m3-shared-texture` (D-012), as a PR waiting for the user's merge. Check
+that `main` has it before starting M4.
+- `ACVK_HOOK_SHOW=triangle` replaces the whole backbuffer in `Present`, so it covers the UI. M4 must
+  call `Slots::draw` before the first UI draw instead. It only uses `CopyResource` and an event
+  query, so it does not change the app's pipeline state.
+- Our image is drawn and waited for within the same frame: no added latency, but the app's thread
+  waits for Vulkan. The waits are all in `CpuSync` (`slots.rs`), which T-040 can replace.
+- D3D11 initialises a new texture on its own timeline. Without waiting for that, black areas appear
+  after a resize. Removing either wait makes `overlay.rs` tests fail.
+- lavapipe reports no LUID, so the device is matched by vendor and device ID.
+- Validation in the app under Wine: set `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and
+  `VK_LAYER_SETTINGS_PATH` to a settings file with a `log_filename`. It was clean, for DXVK too.

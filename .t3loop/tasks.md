@@ -62,18 +62,18 @@
   - Asked in iteration 1 of this loop. `scripts/build-bench.sh` makes `out/bench/acvk-bench.exe`.
 
 ## M7: Light, sky and materials
-- [ ] T-052 Read colour textures as sRGB, light in linear, and add exposure and tone mapping
+- [x] T-052 Read colour textures as sRGB, light in linear, and add exposure and tone mapping
   - Supersedes D-015. The KN5 constants were made for the old way; find a mapping and document it.
-- [ ] T-053 Add a sky model that gives sky colour, sun colour and ambient light for a sun position
-- [ ] T-054 Add haze that uses the sky's colours and grows with distance and lower height
-- [ ] T-055 Add the physically based material model and map AC's shaders to it
+- [x] T-053 Add a sky model that gives sky colour, sun colour and ambient light for a sun position
+- [x] T-054 Add haze that uses the sky's colours and grows with distance and lower height
+- [x] T-055 Add the physically based material model and map AC's shaders to it
   - Metal, paint with clear coat, glass, rubber, asphalt, foliage. Start with `guardrails` and the car.
   - AC has no roughness or metal maps: derive them from `txMaps`, `ksSpecularEXP` and `fresnel*`,
     with rules by name for the rest. Update `docs/materials.md`.
-- [ ] T-056 Add prefiltered cubemaps for sky and surroundings, placed along the track
-- [ ] T-057 Add screen-space ambient occlusion from the pre-pass, with a quality setting
-- [ ] T-058 Add tests for energy: a white object in even light, and a grey card in sun and shade
-- [ ] T-059 Tune the views at noon and low sun, show the user, and replace the references
+- [x] T-056 Add prefiltered cubemaps for sky and surroundings, placed along the track
+- [x] T-057 Add screen-space ambient occlusion from the pre-pass, with a quality setting
+- [x] T-058 Add tests for energy: a white object in even light, and a grey card in sun and shade
+- [~] T-059 Tune the views at noon and low sun, show the user, and replace the references
 
 ## M8: 3D trackside objects
 - [ ] T-060 Write the fetch script and `docs/assets.md` for CC0 assets (D-021)
@@ -108,10 +108,12 @@
 
 ## M10: Reflections, wet road and night
 - [ ] T-079 Render a live cubemap around the car, a few faces per frame, and reflect it in paint and glass
+  - `SceneView` and the sides of probes in `environment.rs` do most of this already.
 - [ ] T-080 Render the mirrors
 - [ ] T-081 Add damp and wet roads with puddles, and screen-space reflections that fall back to cubemaps
 - [ ] T-082 Cull lights in clusters, and add headlights, tail lights and track lights
   - Test with 100 lights. AC's track files may not say where lights are; if so, use the rules file.
 - [ ] T-083 Add night sky and exposure for dark scenes
+  - Also bloom, and the sky's computation in a thread, as a moving sun costs tens of milliseconds per step.
 - [ ] T-084 Check the whole look through the DLL in the test app, and update README and docs
 - [ ] T-085 Ask the user for the final benchmark run and to accept the final views

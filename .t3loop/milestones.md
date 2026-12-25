@@ -48,7 +48,7 @@ Exit criteria:
 - A benchmark command prints GPU times per pass. The user has run it on the RTX 4070 Super.
 
 ## M7: Light, sky and materials
-Status: planned
+Status: active
 Exit criteria:
 - Light is linear and HDR, with exposure and tone mapping. Sun, sky, haze and ambient light come
   from one sky model and agree with each other at noon and at a low sun.
