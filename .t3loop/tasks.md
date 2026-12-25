@@ -58,7 +58,7 @@
 - [x] T-049 Test a synthetic scene with 10 million triangles through all passes
 - [x] T-050 Add the benchmark: fixed camera paths, GPU timestamps per pass, a short text report
   - Native Linux and Windows, no AC needed at run time beyond its files. One documented command.
-- [~] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target
+- [!] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target (blocked: waiting for the user's numbers; does not block M7)
   - Asked in iteration 1 of this loop. `scripts/build-bench.sh` makes `out/bench/acvk-bench.exe`.
 
 ## M7: Light, sky and materials

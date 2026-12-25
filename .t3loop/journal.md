@@ -64,8 +64,9 @@ was changed. Start with T-041 on branch `m6-foundation`, and commit these files 
 ## Iteration 1 of the loop "Renderer improvements" (2026-12-25)
 Worked on: T-041 to T-051
 Outcome: continue
-Notes: M6 is built on branch `m6-foundation` (D-023, D-024, D-025). Open: the user's benchmark run and target
-(T-051), and the merge. Then start M7 on `m7-light-materials` from `main`.
+Notes: M6 is built on branch `m6-foundation` (D-023, D-024, D-025). The user merged PR #6 without
+sending benchmark numbers or confirming the target, so T-051 and M6's last criterion stay open. Remind
+the user in the next summary. M7 goes on branch `m7-light-materials`, which exists. Start with T-052.
 - `docs/renderer.md` describes the frame. Read it instead of the code first.
 - At one sample and with the old shadow box, the six views differed from M5 in at most 7 pixels. Then
   cascades and 4x MSAA changed the look; the references in `out/reference/` are new, M5's are in
