@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Renders the views of docs/rendering-plan.md to <directory>/<name>.png. Needs the files in
+# assets/ac/. Arguments after the directory go to the `render` example, e.g. --size 1920x1080.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+out="${1:?usage: $0 <directory> [options]}"
+shift
+content=assets/ac/content
+mkdir -p "$out"
+cargo build --quiet -p acvk-content --example render
+view() {
+    local name="$1"
+    shift
+    target/debug/examples/render "$out/$name.png" --track "$content/tracks/magione" "$@" >"$out/$name.txt"
+}
+view trackside --eye 45,8,60 --target 100,10,75 --sun -0.3,0.6,0.7 "$@"
+view paddock --eye 57,14,62 --target 50,4,120 --fov 50 --sun 0.6,0.5,0.3 "$@"
+view car --eye -26.2,6.5,-32.8 --target -20,5.6,-28 --sun 0.5,0.55,-0.3 \
+    --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
+view wall --eye 76,8,40 --target 91,11,48 --fov 55 --sun -0.7,0.6,-0.3 "$@"
+view rail --eye 87.9,6.1,76.4 --target 91.1,5.45,82.8 --sun -0.5,0.5,-0.3 "$@"
+view rail-end --eye 118,6.1,208.5 --target 122.5,5.45,214.1 --sun -0.3,0.5,0.6 "$@"

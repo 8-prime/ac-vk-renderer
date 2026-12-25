@@ -20,24 +20,53 @@ pub enum Memory {
     },
 }
 
-/// For shared memory, all fields must equal those of the image on the other side.
+/// The default is an image of one level, layer and sample in private memory. Format, size and usage
+/// must be given. For shared memory, all fields must equal those of the image on the other side.
 #[derive(Clone, Copy, Debug)]
 pub struct ImageDesc<'a> {
     pub format: vk::Format,
     pub extent: vk::Extent2D,
     /// Mip levels.
     pub levels: u32,
+    /// More than one makes the view an array.
+    pub layers: u32,
+    pub samples: u32,
     pub usage: vk::ImageUsageFlags,
     /// Formats that views may have. More than one makes the image mutable.
     pub view_formats: &'a [vk::Format],
     pub memory: Memory,
 }
 
+impl Default for ImageDesc<'_> {
+    fn default() -> Self {
+        Self {
+            format: vk::Format::UNDEFINED,
+            extent: vk::Extent2D::default(),
+            levels: 1,
+            layers: 1,
+            samples: 1,
+            usage: vk::ImageUsageFlags::empty(),
+            view_formats: &[],
+            memory: Memory::Private,
+        }
+    }
+}
+
+/// Usages that write single levels and layers.
+const PART_USAGES: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::STORAGE.as_raw()
+        | vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT.as_raw(),
+);
+
 pub struct Image {
     device: Arc<Device>,
     pub raw: vk::Image,
     pub memory: vk::DeviceMemory,
+    /// Of the whole image.
     pub view: vk::ImageView,
+    /// One view for each level of each layer, if there are several.
+    pub(crate) parts: Vec<vk::ImageView>,
     pub format: vk::Format,
     pub extent: vk::Extent2D,
     range: vk::ImageSubresourceRange,
@@ -52,6 +81,7 @@ impl Image {
             raw: vk::Image::null(),
             memory: vk::DeviceMemory::null(),
             view: vk::ImageView::null(),
+            parts: Vec::new(),
             format: desc.format,
             extent: desc.extent,
             range: vk::ImageSubresourceRange {
@@ -62,7 +92,7 @@ impl Image {
                 base_mip_level: 0,
                 level_count: desc.levels,
                 base_array_layer: 0,
-                layer_count: 1,
+                layer_count: desc.layers,
             },
         };
 
@@ -71,8 +101,8 @@ impl Image {
             .format(desc.format)
             .extent(desc.extent.into())
             .mip_levels(desc.levels)
-            .array_layers(1)
-            .samples(vk::SampleCountFlags::TYPE_1)
+            .array_layers(desc.layers)
+            .samples(vk::SampleCountFlags::from_raw(desc.samples))
             .usage(desc.usage);
         let mut formats = vk::ImageFormatListCreateInfo::default().view_formats(desc.view_formats);
         if desc.view_formats.len() > 1 {
@@ -115,14 +145,42 @@ impl Image {
             image.memory = raw.allocate_memory(&info, None)?;
             raw.bind_image_memory(image.raw, image.memory, 0)?;
 
-            let info = vk::ImageViewCreateInfo::default()
+            let mut info = vk::ImageViewCreateInfo::default()
                 .image(image.raw)
-                .view_type(vk::ImageViewType::TYPE_2D)
+                .view_type(if desc.layers > 1 {
+                    vk::ImageViewType::TYPE_2D_ARRAY
+                } else {
+                    vk::ImageViewType::TYPE_2D
+                })
                 .format(desc.format)
                 .subresource_range(image.range);
             image.view = raw.create_image_view(&info, None)?;
+            if desc.levels * desc.layers > 1 && desc.usage.intersects(PART_USAGES) {
+                info = info.view_type(vk::ImageViewType::TYPE_2D);
+                for layer in 0..desc.layers {
+                    for level in 0..desc.levels {
+                        info.subresource_range = vk::ImageSubresourceRange {
+                            base_mip_level: level,
+                            level_count: 1,
+                            base_array_layer: layer,
+                            layer_count: 1,
+                            ..image.range
+                        };
+                        image.parts.push(raw.create_image_view(&info, None)?);
+                    }
+                }
+            }
         }
         Ok(image)
+    }
+
+    pub(crate) fn is_depth(&self) -> bool {
+        self.range.aspect_mask == vk::ImageAspectFlags::DEPTH
+    }
+
+    /// All levels and layers.
+    pub(crate) fn range(&self) -> vk::ImageSubresourceRange {
+        self.range
     }
 
     /// Reads an image back as tightly packed 4-byte pixels. It must be in the `GENERAL` layout.
@@ -131,7 +189,10 @@ impl Image {
         let size = u64::from(self.extent.width) * u64::from(self.extent.height) * 4;
         let buffer = Buffer::host(&self.device, size, vk::BufferUsageFlags::TRANSFER_DST)?;
         let mut commands = Commands::new(&self.device)?;
-        commands.submit(|commands| unsafe { self.copy_to_buffer(commands, buffer.raw) })?;
+        commands.submit(|commands| {
+            unsafe { self.copy_to_buffer(commands, buffer.raw) };
+            Ok(())
+        })?;
         commands.wait()?;
         buffer.read()
     }
@@ -218,6 +279,9 @@ impl Drop for Image {
     fn drop(&mut self) {
         let raw = &self.device.raw;
         unsafe {
+            for view in &self.parts {
+                raw.destroy_image_view(*view, None);
+            }
             raw.destroy_image_view(self.view, None);
             raw.destroy_image(self.raw, None);
             raw.free_memory(self.memory, None);

@@ -1,7 +1,7 @@
 //! Draws offscreen on the native Vulkan driver, with the validation layer on.
 
 use acvk_renderer::ash::vk;
-use acvk_renderer::{Commands, Device, DeviceOptions, Image, ImageDesc, Memory, Triangle};
+use acvk_renderer::{Commands, Device, DeviceOptions, Image, ImageDesc, Triangle};
 
 #[test]
 fn triangle_turns_on_a_background_with_the_frame_number() {
@@ -20,10 +20,8 @@ fn triangle_turns_on_a_background_with_the_frame_number() {
         &ImageDesc {
             format,
             extent,
-            levels: 1,
             usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
-            view_formats: &[],
-            memory: Memory::Private,
+            ..Default::default()
         },
     )
     .unwrap();

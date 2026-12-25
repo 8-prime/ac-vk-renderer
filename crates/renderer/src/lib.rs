@@ -2,21 +2,28 @@
 
 mod buffer;
 mod commands;
+mod culling;
 mod device;
+mod frame;
 mod image;
 mod model;
+mod passes;
 mod pipeline;
 mod renderer;
 pub mod scene;
+mod storage;
 mod triangle;
 
 pub use ash;
 pub use commands::Commands;
+pub use culling::{Counts, Statistics};
 pub use device::{Adapter, Device, DeviceOptions};
+pub use frame::Instance;
 pub use glam;
 pub use image::{Image, ImageDesc, Memory};
 pub use model::Model;
-pub use renderer::{Instance, SceneRenderer};
+pub use renderer::{Output, SceneRenderer, Settings};
+pub use storage::MAX_LODS;
 pub use triangle::Triangle;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

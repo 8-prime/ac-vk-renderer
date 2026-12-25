@@ -1,15 +1,15 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-#include "frame.glsl"
+#include "scene.glsl"
 #include "sample.glsl"
 
 // Used for alpha-tested surfaces only.
-layout(set = 1, binding = 0) uniform sampler2D diffuse_map;
-
-layout(location = 0) in vec2 uv;
+layout(location = 2) in vec2 uv;
+layout(location = 4) flat in uint material;
 
 void main() {
-    if (sample_map(diffuse_map, uv).a < alpha_ref) {
+    Materials materials = frame.materials;
+    if (sample_map(materials.at[material].maps[0], uv).a < materials.at[material].alpha_ref) {
         discard;
     }
 }

@@ -53,7 +53,7 @@ impl Slots {
         &mut self,
         context: &ID3D11DeviceContext,
         target: &ID3D11Texture2D,
-        record: impl FnOnce(vk::CommandBuffer, &acvk_renderer::Image),
+        record: impl FnOnce(vk::CommandBuffer, &acvk_renderer::Image) -> Result<()>,
     ) -> Result<()> {
         let slot = &mut self.slots[self.next];
         self.next = (self.next + 1) % COUNT;
@@ -92,7 +92,7 @@ impl CpuSync {
     fn vulkan_submit(
         &mut self,
         context: &ID3D11DeviceContext,
-        record: impl FnOnce(vk::CommandBuffer),
+        record: impl FnOnce(vk::CommandBuffer) -> Result<()>,
     ) -> Result<()> {
         wait_for_query(context, &self.d3d11_done)?;
         self.commands.submit(record)

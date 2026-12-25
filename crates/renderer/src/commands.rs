@@ -37,8 +37,9 @@ impl Commands {
         Ok(commands)
     }
 
-    /// Records and submits. Waits first if the previous submission is still running.
-    pub fn submit(&mut self, record: impl FnOnce(vk::CommandBuffer)) -> Result<()> {
+    /// Records and submits. Waits first if the previous submission is still running. If `record`
+    /// fails, nothing is submitted.
+    pub fn submit(&mut self, record: impl FnOnce(vk::CommandBuffer) -> Result<()>) -> Result<()> {
         self.wait()?;
         let raw = &self.device.raw;
         unsafe {
@@ -46,7 +47,7 @@ impl Commands {
             let info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
             raw.begin_command_buffer(self.buffer, &info)?;
-            record(self.buffer);
+            record(self.buffer)?;
             raw.end_command_buffer(self.buffer)?;
         }
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(self.buffer)];

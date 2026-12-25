@@ -189,9 +189,12 @@ impl<'a> Builder<'a> {
                     f32::INFINITY
                 },
             ),
+            lods: Vec::new(),
         });
         model.vertices.extend_from_slice(&mesh.vertices);
-        model.indices.extend_from_slice(&mesh.indices);
+        model
+            .indices
+            .extend(mesh.indices.iter().copied().map(u32::from));
     }
 
     fn material(&mut self, material: &Material, textures: &mut Textures<'a>) -> scene::Material {

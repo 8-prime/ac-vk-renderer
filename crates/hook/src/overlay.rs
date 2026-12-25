@@ -170,7 +170,7 @@ impl Picture {
         }
     }
 
-    fn record(&mut self, commands: vk::CommandBuffer, image: &Image, frame: u32) {
+    fn record(&mut self, commands: vk::CommandBuffer, image: &Image, frame: u32) -> Result<()> {
         match self {
             Self::Triangle(triangle) => triangle.record(commands, image, frame, true),
             Self::Scene(scene) => scene.record(commands, image),

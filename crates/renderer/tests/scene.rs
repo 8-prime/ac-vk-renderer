@@ -16,7 +16,7 @@ use common::Offscreen;
 
 /// Adds a rectangle around `center`; `right` and `up` are half its size, as seen from outside.
 fn quad(data: &mut ModelData, center: Vec3, right: Vec3, up: Vec3) {
-    let first = data.vertices.len() as u16;
+    let first = data.vertices.len() as u32;
     let normal = right.cross(up).normalize();
     for (x, y) in [(-1., 1.), (-1., -1.), (1., -1.), (1., 1.)] {
         data.vertices.push(Vertex {
@@ -61,6 +61,7 @@ fn mesh(data: &mut ModelData, node: usize, material: Material) {
         first_vertex: 0,
         cast_shadows: true,
         distances: (0., f32::INFINITY),
+        lods: Vec::new(),
     });
     data.materials.push(material);
 }

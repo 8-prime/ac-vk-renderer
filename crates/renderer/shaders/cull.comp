@@ -1,0 +1,183 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#include "scene.glsl"
+
+// Decides for each object which level of detail is drawn, if any.
+//
+// The camera's objects are culled twice. The first time, objects that were hidden in the last frame
+// are left out. The rest is drawn, and gives a new depth pyramid. The second time, all objects are
+// tested with that, so nothing is missing where things moved.
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const bool SECOND = false;
+
+// The farthest depth of 2x2, 4x4, ... pixels.
+layout(set = 1, binding = 1) uniform texture2D pyramid;
+
+// Of up to two selections.
+shared uint draws[2];
+shared uint triangles[2];
+shared uint outside;
+shared uint hidden;
+
+struct Box {
+    bool outside;
+    // A corner is in front of the near plane, so the others say nothing about the box's place.
+    bool near;
+    // In clip space.
+    vec2 low;
+    vec2 high;
+    float depth;
+};
+
+Box project(mat4 matrix, Transform to_world, Mesh mesh) {
+    vec4 center = matrix * vec4(transform_point(to_world, mesh.center), 1.0);
+    vec4 axes[3];
+    for (int i = 0; i < 3; i++) {
+        vec3 axis = vec3(0.0);
+        axis[i] = mesh.half_size[i];
+        axes[i] = matrix * vec4(transform_vector(to_world, axis), 0.0);
+    }
+    Box box = Box(false, false, vec2(1e30), vec2(-1e30), 0.0);
+    // Corners outside of each plane. There is none behind the camera's infinitely far one.
+    uint count[5] = uint[](0, 0, 0, 0, 0);
+    for (int i = 0; i < 8; i++) {
+        vec4 at = center + ((i & 1) != 0 ? axes[0] : -axes[0])
+            + ((i & 2) != 0 ? axes[1] : -axes[1])
+            + ((i & 4) != 0 ? axes[2] : -axes[2]);
+        count[0] += uint(at.x < -at.w);
+        count[1] += uint(at.x > at.w);
+        count[2] += uint(at.y < -at.w);
+        count[3] += uint(at.y > at.w);
+        // In front of the camera's near plane, or behind the end of a shadow map.
+        count[4] += uint(at.z > at.w);
+        vec2 place = at.xy / at.w;
+        box.low = min(box.low, place);
+        box.high = max(box.high, place);
+        box.depth = max(box.depth, at.z / at.w);
+    }
+    for (int i = 0; i < 5; i++) {
+        box.outside = box.outside || count[i] == 8;
+    }
+    box.near = count[4] > 0;
+    return box;
+}
+
+bool is_hidden(Box box) {
+    if (box.near) {
+        return false;
+    }
+    vec2 size = vec2(frame.size);
+    ivec2 last = ivec2(frame.size) - 1;
+    ivec2 low = clamp(ivec2((box.low * 0.5 + 0.5) * size), ivec2(0), last);
+    ivec2 high = clamp(ivec2((box.high * 0.5 + 0.5) * size), ivec2(0), last);
+    // On this level the box touches at most 2x2 texels.
+    int extent = max(max(high.x - low.x, high.y - low.y), 1);
+    int level = min(max(findMSB(extent - 1), 0), textureQueryLevels(pyramid) - 1);
+    ivec2 from = low >> (level + 1);
+    ivec2 to = high >> (level + 1);
+    float farthest = 1.0;
+    for (int y = from.y; y <= to.y; y++) {
+        for (int x = from.x; x <= to.x; x++) {
+            farthest = min(farthest, texelFetch(pyramid, ivec2(x, y), level).r);
+        }
+    }
+    // Reversed depth: 1 is near. The margin is for rounding.
+    return box.depth * 1.0001 < farthest;
+}
+
+uint select_lod(Mesh mesh, Transform to_world, View view, float distance) {
+    vec3 x = vec3(to_world.rows[0].x, to_world.rows[1].x, to_world.rows[2].x);
+    vec3 y = vec3(to_world.rows[0].y, to_world.rows[1].y, to_world.rows[2].y);
+    vec3 z = vec3(to_world.rows[0].z, to_world.rows[1].z, to_world.rows[2].z);
+    float scale = sqrt(max(max(dot(x, x), dot(y, y)), dot(z, z)));
+    float pixels = scale * view.scale;
+    if (view.perspective != 0) {
+        // From the closest point that the mesh may have.
+        pixels /= max(distance - scale * length(mesh.half_size), 1e-3);
+    }
+    uint lod = 0;
+    while (lod + 1 < mesh.lod_count && mesh.lods[lod + 1].error * pixels <= frame.lod_error) {
+        lod++;
+    }
+    return lod;
+}
+
+void main() {
+    if (gl_LocalInvocationIndex == 0) {
+        draws = uint[](0, 0);
+        triangles = uint[](0, 0);
+        outside = 0;
+        hidden = 0;
+    }
+    barrier();
+
+    uint block = gl_WorkGroupID.x;
+    uint index = gl_GlobalInvocationID.x;
+    uint blocks = frame.first_block[BUCKETS];
+    uint selection = view + gl_WorkGroupID.y;
+    // The selections of the first time are in the order of the views.
+    uint view_index = SECOND ? 0 : gl_WorkGroupID.y;
+    bool camera = view_index == 0;
+    bool blended = block >= frame.first_block[BUCKETS - 1];
+
+    Object object = frame.objects.at[index];
+    uint chosen = 0;
+    if (object.mesh != NO_MESH) {
+        Mesh mesh = frame.meshes.at[object.mesh];
+        Transform to_world = frame.transforms.at[object.transform];
+        View view = frame.views[view_index];
+        // Always the camera's distance, so that shadows belong to what is visible.
+        float distance = distance(transform_point(to_world, mesh.center), frame.eye.xyz);
+        Box box = project(view.matrix, to_world, mesh);
+        if (box.outside || distance < mesh.distances.x || distance >= mesh.distances.y
+                || (!camera && mesh.casts_shadows == 0)) {
+            atomicAdd(outside, 1);
+        } else {
+            bool behind = false;
+            if (SECOND) {
+                behind = is_hidden(box);
+            } else if (camera && frame.has_pyramid != 0) {
+                behind = is_hidden(project(frame.pyramid_matrix, to_world, mesh));
+            }
+            if (behind) {
+                atomicAdd(hidden, 1);
+            } else {
+                uint lod = select_lod(mesh, to_world, view, distance);
+                chosen = lod + 1;
+            }
+        }
+        if (!SECOND) {
+            // Blended surfaces do not write depth.
+            chosen = camera && blended ? 0 : chosen;
+        }
+        uint count = chosen == 0 ? 0 : mesh.lods[chosen - 1].index_count / 3;
+        if (SECOND) {
+            // The next selection has everything that is visible. This one only has what the first
+            // time missed.
+            frame.selected.at[(selection + 1) * blocks * BLOCK + index] = chosen;
+            atomicAdd(draws[1], uint(chosen != 0));
+            atomicAdd(triangles[1], count);
+            if (blended || frame.selected.at[index] != 0) {
+                chosen = 0;
+                count = 0;
+            }
+        }
+        atomicAdd(draws[0], uint(chosen != 0));
+        atomicAdd(triangles[0], count);
+    } else if (SECOND) {
+        frame.selected.at[(selection + 1) * blocks * BLOCK + index] = 0;
+    }
+    frame.selected.at[selection * blocks * BLOCK + index] = chosen;
+    barrier();
+
+    if (gl_LocalInvocationIndex == 0) {
+        frame.blocks.at[selection * blocks + block] =
+            Block(draws[0], triangles[0], outside, hidden, 0);
+        if (SECOND) {
+            frame.blocks.at[(selection + 1) * blocks + block] =
+                Block(draws[1], triangles[1], outside, hidden, 0);
+        }
+    }
+}

@@ -11,7 +11,8 @@ use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec3};
 use acvk_renderer::scene::{Camera, Light};
 use acvk_renderer::{
-    Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Memory, Model, SceneRenderer,
+    Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Model, Output, SceneRenderer,
+    Settings,
 };
 
 fn vector(text: &str) -> Result<Vec3> {
@@ -28,6 +29,7 @@ fn main() -> Result<()> {
     let (mut eye, mut target, mut at) = (Vec3::new(3., 1.5, 4.), Vec3::Y * 0.6, Vec3::ZERO);
     let (mut fov, mut heading, mut size) = (45.0_f32, 0.0_f32, (1280, 720));
     let mut light = Light::default();
+    let mut settings = Settings::default();
     while let Some(name) = args.next() {
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
         match &*name {
@@ -46,6 +48,17 @@ fn main() -> Result<()> {
             "--heading" => heading = value.parse()?,
             "--sun" => light.sun_direction = vector(&value)?,
             "--shadow-radius" => light.shadow_radius = value.parse()?,
+            "--samples" => settings.samples = value.parse()?,
+            "--shadow-size" => settings.shadow_size = value.parse()?,
+            "--lod-error" => settings.lod_error = value.parse()?,
+            "--occlusion-culling" => settings.occlusion_culling = value.parse()?,
+            "--output" => {
+                settings.output = match &*value {
+                    "scene" => Output::Scene,
+                    "normals" => Output::Normals,
+                    _ => return Err("--output scene or normals".into()),
+                }
+            }
             _ => return Err(format!("unknown option {name}").into()),
         }
     }
@@ -57,7 +70,7 @@ fn main() -> Result<()> {
         width: size.0,
         height: size.1,
     };
-    let renderer = SceneRenderer::new(&device, format, extent)?;
+    let mut renderer = SceneRenderer::with_settings(&device, format, extent, settings)?;
     let load = |name: &str, files: Files| -> Result<Model> {
         let start = Instant::now();
         let (data, remarks) = files.model()?;
@@ -96,10 +109,8 @@ fn main() -> Result<()> {
         &ImageDesc {
             format,
             extent,
-            levels: 1,
             usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
-            view_formats: &[],
-            memory: Memory::Private,
+            ..Default::default()
         },
     )?;
     let camera = Camera::look_at(eye, target, fov.to_radians());
@@ -108,6 +119,7 @@ fn main() -> Result<()> {
     commands.submit(|c| renderer.record(c, &image, &camera, &light, &instances, false))?;
     commands.wait()?;
     println!("rendered in {:?}", start.elapsed());
+    println!("{:#?}", renderer.statistics()?);
 
     let file = std::fs::File::create(&output)?;
     let mut encoder = png::Encoder::new(file, size.0, size.1);
