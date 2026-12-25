@@ -312,12 +312,23 @@ impl SceneRenderer {
 
     /// Milliseconds on the GPU for each pass of the last frame, which must be done.
     pub fn times(&self) -> Result<Vec<(&'static str, f64)>> {
-        self.timer.read()
+        self.times_of(0)
+    }
+
+    /// Like `times`, for the frame that was recorded `age` frames before the last one. Works for
+    /// ages up to 3.
+    pub fn times_of(&self, age: u32) -> Result<Vec<(&'static str, f64)>> {
+        self.timer.read(age)
     }
 
     /// What the last frame drew. It must be done.
     pub fn statistics(&self) -> Result<Statistics> {
-        self.culling.statistics(MAX_CASCADES as u32)
+        self.statistics_of(0)
+    }
+
+    /// Like `statistics`, for an earlier frame as in `times_of`.
+    pub fn statistics_of(&self, age: u32) -> Result<Statistics> {
+        self.culling.statistics(age, MAX_CASCADES as u32)
     }
 
     /// Replaces the whole image, which must have the renderer's format and size. It ends in the

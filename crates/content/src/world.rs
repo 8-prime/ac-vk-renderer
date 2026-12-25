@@ -4,7 +4,7 @@ use std::path::Path;
 
 use acvk_renderer::scene::{Camera, Light};
 use acvk_renderer::{Instance, Model, SceneRenderer};
-use acvk_state::{State, Transform};
+use acvk_state::{Car, State, Transform};
 use glam::Mat4;
 
 use crate::Result;
@@ -76,6 +76,21 @@ impl World {
             wheels,
         };
         Ok((world, log))
+    }
+
+    /// The car at a place, with its wheels as in its file.
+    pub fn parked_car(&self, body: Mat4) -> Car {
+        let file = self.car.transforms();
+        let wheels = self.wheels.each_ref().map(|wheel| {
+            let node = wheel.rolling.first();
+            let hub = node.map_or(Mat4::IDENTITY, |node| file[*node]);
+            (body * hub).to_cols_array()
+        });
+        Car {
+            body: body.to_cols_array(),
+            wheels,
+            rolled: [0.0; 4],
+        }
     }
 
     pub fn view(&mut self, state: &State) -> View<'_> {

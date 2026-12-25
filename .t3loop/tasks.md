@@ -39,26 +39,27 @@
 - [!] T-040 Verify shared fence or keyed mutex sync on the HD 530 (blocked: host GPU not enabled, see D-005; does not block completion)
 
 ## M6: GPU-driven foundation
-- [ ] T-041 Raise the required device features to those in D-017 and fail with a clear message
+- [x] T-041 Raise the required device features to those in D-017 and fail with a clear message
   - Checked with `vulkaninfo`: lavapipe 25.0.7 has them all.
-- [ ] T-042 Add a render graph or equal helper for passes, targets and barriers
+- [x] T-042 Add a render graph or equal helper for passes, targets and barriers
   - `renderer.rs` has 735 lines and two passes; about ten passes follow. Keep it small.
-- [ ] T-043 Put vertices, indices, transforms and materials in shared buffers with bindless textures
-- [ ] T-044 Cull and select levels of detail in compute, and draw with indirect count
+- [x] T-043 Put vertices, indices, transforms and materials in shared buffers with bindless textures
+- [x] T-044 Cull and select levels of detail in compute, and draw with indirect count
   - Several views per frame (camera, cascades, later mirrors and cubemap faces) from one path.
   - Frustum first, then occlusion with last frame's depth. Prove both with counters in a test.
-- [ ] T-045 Draw into a 16-bit float target with 4x MSAA, resolve, and copy to the 8-bit output
+- [x] T-045 Draw into a 16-bit float target with 4x MSAA, resolve, and copy to the 8-bit output
   - The look stays as in D-015 here. Compare with M5's references at one sample, then turn MSAA on.
-- [ ] T-046 Add the depth and normal pre-pass, with alpha to coverage for cut-out materials
-- [ ] T-047 Replace the shadow box with cascades that do not swim when the camera moves
+- [x] T-046 Add the depth and normal pre-pass, with alpha to coverage for cut-out materials
+- [x] T-047 Replace the shadow box with cascades that do not swim when the camera moves
   - Bug to cover with a test: beyond the box's far end, depth is over 1 and compares as shadowed.
     Distant hills turn black. Casters towards the sun outside a cascade must still count.
-- [ ] T-048 Simplify meshes into levels of detail
+- [x] T-048 Simplify meshes into levels of detail
   - Prefer a crate with a permissive licence, such as meshoptimizer bindings.
-- [ ] T-049 Test a synthetic scene with 10 million triangles through all passes
-- [ ] T-050 Add the benchmark: fixed camera paths, GPU timestamps per pass, a short text report
+- [x] T-049 Test a synthetic scene with 10 million triangles through all passes
+- [x] T-050 Add the benchmark: fixed camera paths, GPU timestamps per pass, a short text report
   - Native Linux and Windows, no AC needed at run time beyond its files. One documented command.
-- [ ] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target
+- [~] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target
+  - Asked in iteration 1 of this loop. `scripts/build-bench.sh` makes `out/bench/acvk-bench.exe`.
 
 ## M7: Light, sky and materials
 - [ ] T-052 Read colour textures as sRGB, light in linear, and add exposure and tone mapping

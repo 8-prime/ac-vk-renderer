@@ -200,3 +200,30 @@ Context: This server has only lavapipe, which says nothing about speed. The user
 Decision: A native benchmark prints GPU times per pass. The user runs it at the end of M6, M8 and M10.
 Consequences: Pictures and correctness are proven here, speed is not. Never claim a frame rate that the
 user did not measure. Other vendors' cards remain untested.
+
+## D-023: Two rounds of occlusion culling, with draws in a fixed order
+Date: 2026-12-25
+Status: accepted
+Context: Culling with the last frame's depth alone makes things pop up when the camera moves. AC's tracks
+have surfaces in the same place, whose winner depends on the order of the draws.
+Decision: Draw what was visible before, make a depth pyramid, then test everything again and draw the rest.
+A prefix sum keeps the draws in the order of the objects.
+Consequences: Pictures do not depend on earlier frames. Tests compare them with culling turned off.
+
+## D-024: meshoptimizer for levels of detail
+Date: 2026-12-25
+Status: accepted
+Context: Simplifying meshes well is hard, and M8 needs it for trees.
+Decision: Use the `meshopt` crate (MIT or Apache-2.0), which contains the C++ library (MIT). Errors of normals
+weigh 3 m per unit, as 0.1 m gave dents in the car's paint. A build script links libstdc++ statically,
+as the hook DLL may only need DLLs that the game's machine has.
+Consequences: Building needs a C++ compiler for each target.
+
+## D-025: Buffers through device addresses
+Date: 2026-12-25
+Status: accepted
+Context: Shared buffers grow when models are added.
+Decision: Shaders get buffer addresses from the frame's data. Vulkan 1.3 guarantees the feature. Only images
+use descriptors.
+Consequences: No descriptor updates when a buffer is replaced, but validation cannot check these reads. Min/max
+samplers from D-017 are not needed, so they are not required.

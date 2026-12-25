@@ -37,7 +37,7 @@ Exit criteria:
   and camera.
 
 ## M6: GPU-driven foundation
-Status: planned
+Status: active
 Exit criteria:
 - Culling and level of detail run in compute; draws are indirect; materials are bindless. Before
   any change of the look, pictures match M5's within the tests' tolerance.

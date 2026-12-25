@@ -3,6 +3,17 @@
 version = 4
 
 [[package]]
+name = "acvk-bench"
+version = "0.1.0"
+dependencies = [
+ "acvk-content",
+ "acvk-renderer",
+ "acvk-state",
+ "glam",
+ "png",
+]
+
+[[package]]
 name = "acvk-content"
 version = "0.1.0"
 dependencies = [

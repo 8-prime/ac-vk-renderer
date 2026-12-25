@@ -298,8 +298,12 @@ impl Culling {
         }
     }
 
-    /// Of the last frame, which must be done.
-    pub fn statistics(&self, cascades: u32) -> Result<Statistics> {
+    /// Of the last frame if `age` is 0, or of one before it. That frame must be done.
+    pub fn statistics(&self, age: u32, cascades: u32) -> Result<Statistics> {
+        if age >= READ_BACKS {
+            return Err("the frame is too old".into());
+        }
+        let frame = (self.frame + READ_BACKS - age) % READ_BACKS;
         let data = self.read_back.read()?;
         let numbers: Vec<u32> = data
             .as_chunks()
@@ -307,7 +311,7 @@ impl Culling {
             .iter()
             .map(|b| u32::from_ne_bytes(*b))
             .collect();
-        let row = self.frame as usize * TOTALS as usize;
+        let row = frame as usize * TOTALS as usize;
         let counts = |selection: u32| {
             let first = (row + selection as usize * BUCKETS) * 4;
             let mut sum = Counts::default();

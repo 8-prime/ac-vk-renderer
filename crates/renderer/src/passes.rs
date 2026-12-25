@@ -284,8 +284,8 @@ pub(crate) struct Timer {
     pool: Owned<vk::QueryPool>,
     /// Which part of the pool the last frame uses.
     frame: u32,
-    /// The passes of the last frame.
-    names: Vec<&'static str>,
+    /// The passes of the last frames, each at the place of its part of the pool.
+    names: [Vec<&'static str>; Timer::FRAMES as usize],
 }
 
 impl Timer {
@@ -304,19 +304,19 @@ impl Timer {
                 device.destroy_query_pool(pool, None);
             }),
             frame: 0,
-            names: Vec::new(),
+            names: Default::default(),
         })
     }
 
     /// To be called before each frame.
     pub fn advance(&mut self) {
         self.frame = (self.frame + 1) % Self::FRAMES;
-        self.names.clear();
+        self.names[self.frame as usize].clear();
     }
 
     /// To be called after each frame.
     pub fn finish(&mut self, names: Vec<&'static str>) {
-        self.names = names;
+        self.names[self.frame as usize] = names;
     }
 
     fn begin(&self, commands: vk::CommandBuffer) {
@@ -335,24 +335,30 @@ impl Timer {
         }
     }
 
-    /// Milliseconds for each name, in the order of the first pass with that name. The last frame
-    /// must be done. Empty if the device cannot measure times.
-    pub fn read(&self) -> Result<Vec<(&'static str, f64)>> {
-        let count = (self.names.len() + 1).min(Self::QUERIES as usize);
-        if self.device.timestamp_period <= 0.0 || self.names.is_empty() {
+    /// Milliseconds for each name, in the order of the first pass with that name. For the last
+    /// frame if `age` is 0, or for one before it. That frame must be done. Empty if the device
+    /// cannot measure times.
+    pub fn read(&self, age: u32) -> Result<Vec<(&'static str, f64)>> {
+        if age >= Self::FRAMES {
+            return Err("the frame is too old".into());
+        }
+        let frame = (self.frame + Self::FRAMES - age) % Self::FRAMES;
+        let names = &self.names[frame as usize];
+        let count = (names.len() + 1).min(Self::QUERIES as usize);
+        if self.device.timestamp_period <= 0.0 || names.is_empty() {
             return Ok(Vec::new());
         }
         let mut stamps = vec![0_u64; count];
         unsafe {
             self.device.raw.get_query_pool_results(
                 *self.pool,
-                self.frame * Self::QUERIES,
+                frame * Self::QUERIES,
                 &mut stamps,
                 vk::QueryResultFlags::TYPE_64,
             )?;
         }
         let mut times: Vec<(&str, f64)> = Vec::new();
-        for (name, pair) in self.names.iter().zip(stamps.windows(2)) {
+        for (name, pair) in names.iter().zip(stamps.windows(2)) {
             let ticks = pair[1].saturating_sub(pair[0]) as f64;
             let time = ticks * f64::from(self.device.timestamp_period) / 1e6;
             match times.iter_mut().find(|(known, _)| known == name) {

@@ -1,7 +1,7 @@
 # Rendering plan
 
 Background for milestones 6 to 10. Decisions are in `.t3loop/decisions.md` (D-017 to D-022).
-Nothing here is built yet. "Measured" means with the throwaway prototype on lavapipe and the CPU.
+Milestone 6 is built, see [renderer.md](renderer.md). "Measured" means with the throwaway prototype on lavapipe and the CPU.
 
 ## Frame
 
@@ -67,7 +67,7 @@ leaf textures. Guardrails must be modelled by us; they are simple shapes.
 
 ## Views to compare
 
-For the `render` example. The car, where given, stands at `--at` with `--heading`.
+`scripts/views.sh <directory>` draws them all with the `render` example. The car, where given, stands at `--at` with `--heading`.
 
 | Name     | Eye               | Target          | Fov | Sun             | Shows |
 | -------- | ----------------- | --------------- | --- | --------------- | ----- |

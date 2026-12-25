@@ -73,6 +73,12 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     cargo run --release -p acvk-content --example render -- out/car.png \
         --car assets/ac/content/cars/abarth500 --skin 0_white_scorpion --eye -4,1.6,4.6
 
+    # The views that are compared before and after changes
+    scripts/views.sh out/views
+
+    # The benchmark, for Windows and Linux. See docs/renderer.md
+    scripts/build-bench.sh
+
 `cargo test` and `test-wine.sh` cover the real car and track if the assets are there. Pictures of them are
 compared with `out/reference/`, which the first run fills: look at those. References of our own
 scenes are committed. `ACVK_BLESS=1` replaces references.
@@ -90,8 +96,9 @@ Environment variables for the hook DLL:
 
 | Crate      | Purpose                                                              |
 | ---------- | -------------------------------------------------------------------- |
-| `renderer` | Platform-independent Vulkan renderer core: textured, lit models with one shadow map. |
+| `renderer` | Platform-independent Vulkan renderer core: GPU-driven culling, shadows and shading. |
 | `content`  | Reads KN5, DDS and INI files, and turns cars and tracks into models for the renderer. |
+| `bench`    | Measures GPU times with a car on a track.                             |
 | `state`    | The shared memory with the transforms of car, wheels and camera.     |
 | `hook`     | The injected DLL. Hooks the swapchain and the immediate context, drops the app's scene draws and puts its own Vulkan image under the UI. |
 | `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
@@ -100,6 +107,7 @@ Environment variables for the hook DLL:
 
 More documentation:
 
+- [docs/renderer.md](docs/renderer.md): how a frame is drawn, and the benchmark
 - [docs/materials.md](docs/materials.md): how AC's shaders are mapped to ours, and what is left out
 - [docs/state.md](docs/state.md): the layout of the shared memory
 - [docs/real-ac.md](docs/real-ac.md): what to do next to run this in AC

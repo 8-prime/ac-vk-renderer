@@ -51,15 +51,25 @@ impl Device {
         let (layers, extensions): (&[_], &[_]) = if options.validation {
             (
                 &[c"VK_LAYER_KHRONOS_validation".as_ptr()],
-                &[ext::debug_utils::NAME.as_ptr()],
+                &[
+                    ext::debug_utils::NAME.as_ptr(),
+                    ext::validation_features::NAME.as_ptr(),
+                ],
             )
         } else {
             (&[], &[])
         };
-        let info = vk::InstanceCreateInfo::default()
+        let mut info = vk::InstanceCreateInfo::default()
             .application_info(&application)
             .enabled_layer_names(layers)
             .enabled_extension_names(extensions);
+        // Finds missing barriers, which lavapipe forgives but other drivers do not.
+        let mut features = vk::ValidationFeaturesEXT::default().enabled_validation_features(&[
+            vk::ValidationFeatureEnableEXT::SYNCHRONIZATION_VALIDATION,
+        ]);
+        if options.validation {
+            info = info.push_next(&mut features);
+        }
         let instance = unsafe { entry.create_instance(&info, None)? };
 
         let messages = Arc::new(Messages::default());
