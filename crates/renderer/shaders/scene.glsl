@@ -10,6 +10,8 @@ const uint BLOCK = 64;
 // Opaque, alpha test, blend.
 const uint BUCKETS = 3;
 const uint NO_MESH = ~0u;
+const uint MAX_PROBES = 63;
+const uint PROBE_GRID = 32;
 
 struct Lod {
     uint first_index;
@@ -31,23 +33,41 @@ struct Mesh {
 };
 
 struct Material {
-    float ambient;
-    float diffuse;
-    float specular;
-    float shininess;
+    // A factor for the colour.
+    float albedo;
+    // From 0 to 1. Strongly coloured parts of a metal are taken to be painted.
+    float metallic;
+    // Another factor for the colour where it is metal.
+    float metal_gain;
+    float roughness;
+    // What a surface that is no metal reflects, seen from the front.
+    float reflectance;
+    // Clear lacquer over the surface: how much of it there is, and its roughness.
+    float coat;
+    float coat_roughness;
+    // The part of the light that comes through a leaf.
+    float translucency;
+    // Not 0 for a picture of many small leaves that point in all directions: the plant's size.
+    float leaves;
     float emissive;
     float alpha_ref;
     float detail_scale;
     uint flags;
+    float unused;
     vec2 layer_scales[4];
-    // Diffuse, normal, detail, layer mask, and the four layers.
-    uint maps[8];
+    vec2 detail_normal_scale;
+    // Diffuse, normal, detail, layer mask, the four layers, gloss and reflection, detail normal.
+    uint maps[10];
 };
 
 const uint NORMAL_MAP = 1;
 const uint DETAIL_MAP = 2;
 const uint LAYERS = 4;
 const uint LAYERS_FROM_TOP = 8;
+const uint SHINE_MAP = 16;
+const uint DETAIL_NORMAL_MAP = 32;
+// Reflects as if it was solid, however clear it is.
+const uint GLASS = 64;
 
 // A mesh of a model in the world.
 struct Object {
@@ -112,10 +132,19 @@ layout(buffer_reference, std430) readonly buffer Frame {
     // The camera's matrix when the depth pyramid was made.
     mat4 pyramid_matrix;
     vec4 eye;
+    // From the eye to the middle of the picture, and from there to its right and upper edge.
+    vec4 forward;
+    vec4 right;
+    vec4 up;
+    // w is 0 if the sun's disc is not to be seen.
     vec4 sun_direction;
+    // The light of the sun on a surface that faces it. Its strength outside of the atmosphere is 4.
     vec4 sun;
-    vec4 sky;
+    // The light of the sky and the land on white matt surfaces, as spherical harmonics.
+    vec4 harmonics[9];
     vec4 ground;
+    // The loss of light in haze per metre, and 1 / the height over which haze thins out.
+    vec4 haze;
     Meshes meshes;
     Materials materials;
     Objects objects;
@@ -133,14 +162,25 @@ layout(buffer_reference, std430) readonly buffer Frame {
     uint cascades;
     // In pixels.
     float lod_error;
-    uint unused[3];
+    float exposure;
+    float near;
+    uint has_occlusion;
+    // The places where reflections were captured. Without those that are not ready.
+    vec4 probes[MAX_PROBES];
+    // For each cell of a grid over the ground: the closest probes, a byte each, 255 for none.
+    uint probe_cells[PROBE_GRID * PROBE_GRID];
+    // The corner of the grid, 1 / the size of a cell, and whether there are any probes.
+    vec4 probe_grid;
 };
 
+// Some shaders have their own.
+#ifndef OWN_CONSTANTS
 layout(push_constant) uniform Constants {
     Frame frame;
     // An index in `views` when drawing, or the first selection to work on when culling.
     uint view;
 };
+#endif
 
 vec3 transform_point(Transform t, vec3 p) {
     vec4 at = vec4(p, 1.0);

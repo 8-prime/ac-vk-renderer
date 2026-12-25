@@ -10,7 +10,9 @@ use acvk_content::Result;
 use acvk_content::ai_line::AiLine;
 use acvk_content::world::World;
 use acvk_renderer::ash::vk;
-use acvk_renderer::{Commands, Device, DeviceOptions, Image, ImageDesc, SceneRenderer, Settings};
+use acvk_renderer::{
+    Commands, Device, DeviceOptions, Image, ImageDesc, Occlusion, SceneRenderer, Settings,
+};
 use acvk_state::{Camera, State, VERSION};
 use glam::{Mat4, Vec3};
 
@@ -25,6 +27,7 @@ Measures the renderer's GPU times. Takes about a minute on a gaming PC.
 --size WIDTHxHEIGHT  default: 2560x1440
 --frames NUMBER      for each camera and setting. Default: 1200
 --pictures NUMBER    only save so many frames of the drive as pictures, without measuring
+--reflections NUMBER  how many places along the track to capture them from. Default: all
 --output FILE        default: acvk-bench.txt. Pictures of the scene are saved next to it. Please
                      look at them: times of a wrong picture are worth nothing";
 
@@ -46,6 +49,7 @@ struct Options {
     size: (u32, u32),
     frames: usize,
     pictures: usize,
+    reflections: usize,
     output: PathBuf,
 }
 
@@ -57,6 +61,7 @@ fn options() -> Result<Option<Options>> {
         size: (2560, 1440),
         frames: 1200,
         pictures: 0,
+        reflections: usize::MAX,
         output: "acvk-bench.txt".into(),
     };
     let mut args = std::env::args().skip(1);
@@ -76,6 +81,7 @@ fn options() -> Result<Option<Options>> {
             }
             "--frames" => options.frames = value.parse::<usize>()?.max(1),
             "--pictures" => options.pictures = value.parse()?,
+            "--reflections" => options.reflections = value.parse()?,
             "--output" => options.output = value.into(),
             _ => return Err(format!("unknown option {name}. Try --help").into()),
         }
@@ -182,6 +188,34 @@ impl Bench {
         Ok(run)
     }
 
+    /// Captures reflections at the places along the track before anything is measured, as that is
+    /// done once when a game starts. Returns how many there are, and the GPU's time for each.
+    fn capture(
+        &self,
+        renderer: &mut SceneRenderer,
+        world: &mut World,
+        most: usize,
+    ) -> Result<(usize, f64)> {
+        let image = self.image()?;
+        let mut commands = Commands::new(&self.device)?;
+        let count = renderer.missing_probes().min(most);
+        let state = state(world, &self.line, View::Chase, 0, self.frames);
+        let scene = world.view(&state);
+        let mut time = 0.0;
+        for _ in 0..count {
+            renderer.catch_up(1);
+            commands.submit(|c| {
+                let instances = &scene.instances;
+                renderer.record(c, &image, &scene.camera, &scene.light, instances, false)
+            })?;
+            commands.wait()?;
+            let times = renderer.times()?;
+            let of_all = times.iter().filter(|(name, _)| *name == "reflections");
+            time += of_all.map(|(_, time)| time).sum::<f64>();
+        }
+        Ok((count, time / count.max(1) as f64))
+    }
+
     /// Draws one frame of the path and saves it.
     fn save_picture(
         &self,
@@ -251,13 +285,24 @@ fn main() -> Result<()> {
     )?;
     print!("{report}");
 
-    let normal = Settings::default();
+    // The benchmark captures them itself.
+    let normal = Settings {
+        probe_sides: 0,
+        ..Settings::default()
+    };
     let variants = [
         ("normal", normal),
         (
             "1 sample per pixel",
             Settings {
                 samples: 1,
+                ..normal
+            },
+        ),
+        (
+            "fast occlusion",
+            Settings {
+                occlusion: Occlusion::Fast,
                 ..normal
             },
         ),
@@ -272,7 +317,8 @@ fn main() -> Result<()> {
     if options.pictures > 0 {
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, normal)?;
-        let (mut world, _) = World::load(&renderer, &track, &car, None)?;
+        let (mut world, _) = World::load(&mut renderer, &track, &car, None)?;
+        bench.capture(&mut renderer, &mut world, options.reflections)?;
         for frame in 0..options.pictures {
             let path = options.output.with_extension(format!("{frame:04}.png"));
             bench.save_picture(&mut renderer, &mut world, View::Chase, frame, &path)?;
@@ -285,13 +331,20 @@ fn main() -> Result<()> {
         let start = Instant::now();
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
-        let (mut world, log) = World::load(&renderer, &track, &car, None)?;
+        let (mut world, log) = World::load(&mut renderer, &track, &car, None)?;
         if totals.is_empty() {
             for line in log {
                 writeln!(report, "{line}")?;
             }
             let time = Duration::from_millis(start.elapsed().as_millis() as u64);
             writeln!(report, "loaded in {time:?}")?;
+        }
+        let (count, time) = bench.capture(&mut renderer, &mut world, options.reflections)?;
+        if totals.is_empty() {
+            writeln!(
+                report,
+                "reflections captured at {count} places, {time:.2} ms of GPU time each"
+            )?;
         }
         for (view_name, view) in [("chase", View::Chase), ("cockpit", View::Cockpit)] {
             if totals.len() < 2 {

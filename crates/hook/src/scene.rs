@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use acvk_content::world::World;
 use acvk_renderer::ash::vk;
-use acvk_renderer::{Device, Image, Result, SceneRenderer};
+use acvk_renderer::{Device, Image, Result, SceneRenderer, Settings};
 use acvk_state::{Reader, State};
 
 use crate::log;
@@ -16,6 +16,7 @@ struct Config {
     track: PathBuf,
     car: PathBuf,
     skin: Option<String>,
+    settings: Settings,
 }
 
 /// Set if the scene is what we show.
@@ -28,7 +29,8 @@ struct Source {
     last: State,
 }
 
-/// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, and `$ACVK_SKIN`.
+/// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, `$ACVK_SKIN` and
+/// `$ACVK_REFLECTIONS`.
 pub fn configure() -> Result<()> {
     let directory = |name| {
         let path = PathBuf::from(env::var_os(name).ok_or(format!("{name} is not set"))?);
@@ -38,7 +40,14 @@ pub fn configure() -> Result<()> {
             Err(format!("{name}: no directory {}", path.display()))
         }
     };
+    let mut settings = Settings::default();
+    match env::var("ACVK_REFLECTIONS").as_deref() {
+        Err(_) | Ok("") => {}
+        Ok("sky") => settings.probe_sides = 0,
+        Ok(other) => return Err(format!("ACVK_REFLECTIONS: {other:?} is not sky").into()),
+    }
     let config = Config {
+        settings,
         track: directory("ACVK_TRACK")?,
         car: directory("ACVK_CAR")?,
         skin: env::var("ACVK_SKIN").ok().filter(|skin| !skin.is_empty()),
@@ -86,9 +95,9 @@ impl Scene {
     pub fn new(vulkan: &Arc<Device>, format: vk::Format, extent: vk::Extent2D) -> Result<Self> {
         let config = CONFIG.get().ok_or("not configured")?;
         let start = Instant::now();
-        let renderer = SceneRenderer::new(vulkan, format, extent)?;
+        let mut renderer = SceneRenderer::with_settings(vulkan, format, extent, config.settings)?;
         let (world, lines) = World::load(
-            &renderer,
+            &mut renderer,
             &config.track,
             &config.car,
             config.skin.as_deref(),

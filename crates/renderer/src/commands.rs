@@ -59,7 +59,8 @@ impl Commands {
 
     /// Waits on the CPU until the last submission is done.
     pub fn wait(&mut self) -> Result<()> {
-        const TIMEOUT_NS: u64 = 10_000_000_000;
+        /// Software drivers need seconds for a frame that captures reflections.
+        const TIMEOUT_NS: u64 = 60_000_000_000;
         if self.pending {
             let raw = &self.device.raw;
             unsafe {

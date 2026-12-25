@@ -1,0 +1,19 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#define OWN_CONSTANTS
+#include "scene.glsl"
+#include "cube.glsl"
+
+// Copies a picture to a side of a cube. The sides are seen from outside, so left is right.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 2, binding = 0) uniform texture2D source;
+
+void main() {
+    if (!outside()) {
+        ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+        ivec2 from = ivec2(imageSize(target).x - 1 - at.x, at.y);
+        imageStore(target, at, vec4(texelFetch(source, from, 0).rgb, 1.0));
+    }
+}

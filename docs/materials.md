@@ -1,7 +1,8 @@
 # From AC's shaders to ours
 
 `crates/content/src/models.rs` turns each KN5 material into one of three surfaces, which all share
-one lighting model (`crates/renderer/shaders/scene.frag`). Only the names and constants in the KN5
+one physically based lighting model (`crates/renderer/shaders/scene.frag`). `materials.rs` next to it guesses
+what a surface is made of. Only the names and constants in the KN5
 files and what the textures look like were used, not AC's shader code.
 
 ## Surfaces
@@ -25,22 +26,52 @@ files and what the textures look like were used, not AC's shader code.
 
 Without the layers, grass would be white: the diffuse map only tints them.
 
-## Light
+## Colour in linear light
 
-    colour * (ksAmbient * ambient + ksDiffuse * sun * shadow + ksEmissive)
-        + ksSpecular * gloss * sun * shadow * cos^ksSpecularEXP
+Textures with colours are read as sRGB, and `txNormal`, `txMask`, `txMaps` and `txNormalDetail` as numbers.
+AC's constants were tuned for light that is added up without that conversion, so they are only taken
+relative to each other:
 
-- Colours are used as they are stored, without conversion to linear light, as the constants in the
-  files look right that way. There is no tone mapping.
-- `gloss` is the alpha of the base colour on opaque surfaces, except where paint uses it.
+    colour = 0.7 * texture * (magicMult * (ksAmbient + ksDiffuse) / 0.8) ^ 2.2
+
+0.4 for both constants is what most materials have. 0.7 is there because textures are brighter than real
+things: with it, Magione's asphalt reflects about 12 % of the light, as real asphalt does.
+
+## What a surface is made of
+
+AC's files do not say this. The shader decides first, then parts of the material's name in English and
+Italian (`NAMES` in `materials.rs`), then the constants.
+
+| Kind    | When                                                     | Look                                    |
+| ------- | -------------------------------------------------------- | --------------------------------------- |
+| Paint   | shaders with `_damage_dirt`                              | clear lacquer over the colour           |
+| Glass   | `ksPerPixelReflection`, `ksBrokenGlass`, if blended      | mirrors fully, however clear it is      |
+| Steel   | `guardrail`, `armco`                                     | rough metal, weathered                  |
+| Metal   | `ksBrakeDisc`, `metallo`, `scarico`, `exhaust`, `disco`  | metal                                   |
+| Alloy   | `cerchi`, `rim_`                                         | half metallic, thin lacquer             |
+| Chrome, mirror | `cromat`, `chrome`, `specchi`, `mirror`           | smooth metal                            |
+| Rubber  | `ksTyres`, `gomma`, `tyre`                               | rough, dark reflections                 |
+| Asphalt | `ksMultilayer_fresnel_nm`, `asphalt`                     | rough, shines at flat angles            |
+| Ground  | other `ksMultilayer*`                                    | matt                                    |
+| Foliage | `ksTree`, `ksGrass`, cut-outs with `tree` or `grass`     | lit as leaves that point everywhere     |
+| Cloth   | `ksFlags`, `tessuto`, `cintura`, `tappeto`               | matt, and flags let light through       |
+| Other   | everything else                                          | plastic; metallic if `fresnelC` >= 0.15 |
+
+- Roughness: `(2 / (ksSpecularEXP + 2)) ^ 0.25`, but at least 0.85 where neither `ksSpecular` nor
+  `fresnelMaxLevel` show it. `sunSpecularEXP` gives that of the lacquer.
+- `txMaps`: red and blue say how much is reflected, green is the gloss, and blue scales the lacquer. Without
+  it, opaque surfaces have their gloss in the alpha of `txDiffuse`, except where paint uses it. Less
+  gloss is rougher, as if it scaled the exponent.
+- Strongly coloured parts of metal are taken to be painted, such as the orange ends of guardrails.
 - `txNormal` is a tangent-space normal map with green pointing down in the texture. It is ignored
-  for `*_damage*` shaders, where it holds the dents of a damaged car.
-- Shadows are described in [renderer.md](renderer.md).
+  for `*_damage*` shaders, where it holds the dents of a damaged car. `txNormalDetail` and `txDetailNM`
+  add finer bumps.
+- Shadows, sky and reflections are described in [renderer.md](renderer.md).
 
 ## Left out
 
-- Reflections: `fresnel*`, `txCube`. Chrome and glass look duller than in AC.
-- `txMaps` (gloss and reflection), `sunSpecular`, detail normal maps, `txVariation` of the grass.
+- `txCube`, `fresnelEXP` and `isAdditive`: reflections follow from physics instead.
+- `sunSpecular`, `txVariation` of the grass.
 - Damage, dirt, tyre and brake disc blur, glow. The `RIM_BLUR_*` nodes are inactive in the files.
 - Skinning. The two skinned meshes, the gear lever's boot, stay in their bind pose.
 - Movement of flags, trees and grass.

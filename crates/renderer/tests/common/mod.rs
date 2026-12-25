@@ -16,6 +16,7 @@ pub struct Offscreen {
     commands: Commands,
 }
 
+#[allow(dead_code, reason = "each test uses some of these")]
 impl Offscreen {
     pub fn new(width: u32, height: u32) -> Self {
         Self::with_settings(width, height, Settings::default())

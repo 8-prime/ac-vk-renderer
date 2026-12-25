@@ -90,6 +90,7 @@ Environment variables for the hook DLL:
 | `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with a car on a track. `triangle`: with a test picture. Without it, the DLL only watches. |
 | `ACVK_TRACK`, `ACVK_CAR` | Directories of the track and car for `scene`.             |
 | `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
+| `ACVK_REFLECTIONS` | `sky`: surfaces reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |

@@ -7,12 +7,13 @@ use std::time::Instant;
 
 use acvk_content::Result;
 use acvk_content::models::Files;
+use acvk_content::world::reflection_places;
 use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec3};
-use acvk_renderer::scene::{Camera, Light};
+use acvk_renderer::scene::{Camera, Light, Sky};
 use acvk_renderer::{
-    Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Model, Output, SceneRenderer,
-    Settings,
+    Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Model, Occlusion, Output,
+    SceneRenderer, Settings,
 };
 
 fn vector(text: &str) -> Result<Vec3> {
@@ -29,6 +30,7 @@ fn main() -> Result<()> {
     let (mut eye, mut target, mut at) = (Vec3::new(3., 1.5, 4.), Vec3::Y * 0.6, Vec3::ZERO);
     let (mut fov, mut heading, mut size) = (45.0_f32, 0.0_f32, (1280, 720));
     let mut light = Light::default();
+    let mut probes = 4;
     let mut settings = Settings::default();
     while let Some(name) = args.next() {
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
@@ -47,6 +49,22 @@ fn main() -> Result<()> {
             "--at" => at = vector(&value)?,
             "--heading" => heading = value.parse()?,
             "--sun" => light.sun_direction = vector(&value)?,
+            "--haze" => {
+                light.sky = Sky::Clear {
+                    haze: value.parse()?,
+                }
+            }
+            "--exposure" => light.exposure = value.parse()?,
+            // How many places near the camera reflections are captured from.
+            "--probes" => probes = value.parse()?,
+            "--occlusion" => {
+                settings.occlusion = match &*value {
+                    "off" => Occlusion::Off,
+                    "fast" => Occlusion::Fast,
+                    "fine" => Occlusion::Fine,
+                    _ => return Err("--occlusion off, fast or fine".into()),
+                }
+            }
             "--samples" => settings.samples = value.parse()?,
             "--shadow-size" => settings.shadow_size = value.parse()?,
             "--lod-error" => settings.lod_error = value.parse()?,
@@ -85,20 +103,22 @@ fn main() -> Result<()> {
         );
         Ok(model)
     };
+    let places = track.as_deref().map(|t| reflection_places(Path::new(t)));
     let track = track.map(|t| load("track", Files::track(Path::new(&t))?));
     let car = car.map(|c| load("car", Files::car(Path::new(&c), skin.as_deref())?));
     let (track, car) = (track.transpose()?, car.transpose()?);
     let place = Mat4::from_translation(at) * Mat4::from_rotation_y(heading.to_radians());
     let mut instances = Vec::new();
     let transforms = [&track, &car].map(|m| m.as_ref().map(Model::transforms).unwrap_or_default());
-    for (model, root, transforms) in [
-        (&track, Mat4::IDENTITY, &transforms[0]),
-        (&car, place, &transforms[1]),
+    for (model, root, transforms, fixed) in [
+        (&track, Mat4::IDENTITY, &transforms[0], true),
+        (&car, place, &transforms[1], false),
     ] {
         instances.extend(model.as_ref().map(|model| Instance {
             model,
             root,
             transforms,
+            fixed,
         }));
     }
 
@@ -111,6 +131,10 @@ fn main() -> Result<()> {
             ..Default::default()
         },
     )?;
+    if probes > 0 {
+        renderer.set_probes(&places.unwrap_or_default())?;
+        renderer.catch_up(probes);
+    }
     let camera = Camera::look_at(eye, target, fov.to_radians());
     let mut commands = Commands::new(&device)?;
     let start = Instant::now();

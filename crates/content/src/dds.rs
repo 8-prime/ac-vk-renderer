@@ -29,7 +29,8 @@ struct Masks {
     channels: [u32; 4],
 }
 
-/// Reads the first image of a file with all its mip levels. Cube maps give their first side.
+/// Reads the first image of a file with all its mip levels, as a colour. Cube maps give their first
+/// side.
 pub fn parse(data: &[u8]) -> Result<Texture<'_>> {
     if data.len() < HEADER || !data.starts_with(b"DDS ") {
         return Err("not a DDS file".into());
@@ -108,13 +109,14 @@ pub fn parse(data: &[u8]) -> Result<Texture<'_>> {
     };
     Ok(Texture {
         format,
+        color: true,
         width,
         height,
         levels,
     })
 }
 
-/// sRGB variants are treated as plain ones, as all colours are used as they are stored.
+/// sRGB variants are treated as plain ones, as the use of a texture decides what it is, not the file.
 fn dxgi_format(format: u32) -> Result<vk::Format> {
     Ok(match format {
         28 | 29 => Format::R8G8B8A8_UNORM,

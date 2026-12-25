@@ -32,6 +32,8 @@ pub(crate) enum Use<'a> {
     Fragment(&'a Image),
     /// Reads and writes in compute shaders.
     Storage(&'a Image),
+    CopyFrom(&'a Image),
+    CopyTo(&'a Image),
 }
 
 struct Usage {
@@ -53,7 +55,9 @@ impl<'a> Use<'a> {
             | Self::DepthTest(image)
             | Self::Compute(image)
             | Self::Fragment(image)
-            | Self::Storage(image) => Some(image),
+            | Self::Storage(image)
+            | Self::CopyFrom(image)
+            | Self::CopyTo(image) => Some(image),
         }
     }
 
@@ -121,6 +125,18 @@ impl<'a> Use<'a> {
                     | Access::SHADER_SAMPLED_READ,
                 true,
                 Layout::GENERAL,
+            ),
+            Self::CopyFrom(_) => (
+                Stage::ALL_TRANSFER,
+                Access::TRANSFER_READ,
+                false,
+                Layout::TRANSFER_SRC_OPTIMAL,
+            ),
+            Self::CopyTo(_) => (
+                Stage::ALL_TRANSFER,
+                Access::TRANSFER_WRITE,
+                true,
+                Layout::TRANSFER_DST_OPTIMAL,
             ),
         };
         // One layout for all reads of a depth image, so that it can be tested and read at once.
@@ -195,6 +211,8 @@ pub(crate) struct Passes<'a> {
     buffers: State,
     timer: &'a Timer,
     names: Vec<&'static str>,
+    /// Within `group`.
+    grouped: bool,
 }
 
 impl<'a> Passes<'a> {
@@ -207,6 +225,7 @@ impl<'a> Passes<'a> {
             buffers: State::UNKNOWN,
             timer,
             names: Vec::new(),
+            grouped: false,
         }
     }
 
@@ -230,8 +249,27 @@ impl<'a> Passes<'a> {
     pub fn run(&mut self, name: &'static str, uses: &[Use], record: impl FnOnce()) {
         self.barrier(uses);
         record();
-        self.names.push(name);
-        self.timer.write(self.commands, self.names.len() as u32);
+        self.end(name);
+    }
+
+    /// Takes the time of all passes that `record` runs as if they were one.
+    pub fn group(
+        &mut self,
+        name: &'static str,
+        record: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.grouped = true;
+        let result = record(self);
+        self.grouped = false;
+        self.end(name);
+        result
+    }
+
+    fn end(&mut self, name: &'static str) {
+        if !self.grouped {
+            self.names.push(name);
+            self.timer.write(self.commands, self.names.len() as u32);
+        }
     }
 
     /// Like `run`, for work between two passes that belongs to the next one.

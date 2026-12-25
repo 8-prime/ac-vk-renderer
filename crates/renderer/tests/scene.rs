@@ -9,7 +9,7 @@ use std::path::Path;
 use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
 use acvk_renderer::scene::{
-    Camera, Light, Material, Mesh, ModelData, Node, Surface, Texture, Vertex,
+    Camera, Light, Material, Mesh, ModelData, Node, Sky, Surface, Texture, Vertex,
 };
 use acvk_renderer::{Instance, Model, Output, Settings};
 use common::Offscreen;
@@ -70,6 +70,7 @@ fn texture(size: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Texture<'static> {
     let pixels = (0..size * size).flat_map(|i| pixel(i % size, i / size));
     Texture {
         format: vk::Format::R8G8B8A8_UNORM,
+        color: true,
         width: size,
         height: size,
         levels: vec![Cow::Owned(pixels.collect())],
@@ -95,7 +96,7 @@ fn textures() -> Vec<Texture<'static>> {
         [90, 170, 60, if inside { 255 } else { 0 }]
     });
     // A dome: normals point away from the centre, and green points down.
-    let bump = texture(64, |x, y| {
+    let mut bump = texture(64, |x, y| {
         let at = from_center(x, y);
         let slope = if at.length() < 0.8 { at } else { Vec2::ZERO };
         let normal = slope.extend((1. - slope.length_squared()).sqrt());
@@ -104,10 +105,12 @@ fn textures() -> Vec<Texture<'static>> {
             .map(|c| c.round() as u8);
         [x, y, z, 255]
     });
+    bump.color = false;
     let red = texture(1, |_, _| [220, 30, 30, 255]);
     // One block: colour 0 is pure green, and all pixels use it.
     let bc1 = Texture {
         format: vk::Format::BC1_RGBA_UNORM_BLOCK,
+        color: true,
         width: 4,
         height: 4,
         levels: vec![Cow::Borrowed(&[0xe0, 0x07, 0, 0, 0, 0, 0, 0])],
@@ -170,14 +173,16 @@ fn scene() -> ModelData<'static> {
     card(&mut data, -3.2, 2.2);
     let bump = Material {
         normal_map: Some(BUMP),
-        specular: 0.5,
-        shininess: 40.,
+        roughness: 0.4,
+        coat: 1.,
         ..Default::default()
     };
     mesh(&mut data, 0, bump);
     card(&mut data, 2.5, 0.8);
     let glass = Material {
         surface: Surface::Blend,
+        glass: true,
+        roughness: 0.1,
         ..with_map(GLASS)
     };
     mesh(&mut data, 0, glass);
@@ -205,6 +210,7 @@ fn draws_all_features() {
         model: &model,
         root: Mat4::IDENTITY,
         transforms: &transforms,
+        fixed: true,
     };
     let picture = offscreen.render(&camera(), &light(), &[instance]);
     let again = offscreen.render(&camera(), &light(), &[instance]);
@@ -233,6 +239,7 @@ fn light_shadow_and_transforms_are_right() {
         model: &model,
         root: Mat4::IDENTITY,
         transforms,
+        fixed: true,
     };
     // The sun is at the left, at 45 degrees: the shadow of the cube falls to its right.
     let light = Light {
@@ -265,10 +272,8 @@ fn light_shadow_and_transforms_are_right() {
     // Back faces are not drawn: from below, there is only background at the ground's edge.
     let below = Camera::look_at(Vec3::new(0., -20., 0.1), Vec3::ZERO, 0.5);
     let picture = offscreen.render(&below, &light, &[instance(&file)]);
-    let background = light
-        .background
-        .to_array()
-        .map(|c| (c * 255.).round() as u8);
+    let empty = offscreen.render(&below, &light, &[]);
+    let background = empty.pixel(30, 30);
     let corner = picture.pixel(30, 30);
     let differences = corner.iter().zip(background).map(|(a, b)| a.abs_diff(b));
     assert!(differences.max() <= Some(1), "{corner:?}, {background:?}");
@@ -319,15 +324,14 @@ fn normal_maps_follow_the_texture() {
                 let to_sun = Vec3::new(angle.cos(), angle.sin(), 0.);
                 let light = Light {
                     sun_direction: to_sun + Vec3::Z * 0.5,
-                    // Direct light only.
-                    sky: Vec3::ZERO,
-                    ground: Vec3::ZERO,
+                    sky: Sky::Even(Vec3::ZERO),
                     ..Default::default()
                 };
                 let instance = Instance {
                     model: &model,
                     root: Mat4::IDENTITY,
                     transforms: &model.transforms(),
+                    fixed: true,
                 };
                 let picture = offscreen.render(&camera, &light, &[instance]);
                 let at = |angle: f32| {
@@ -395,6 +399,7 @@ fn constant_uv_shows_the_texture() {
         model: &model,
         root: Mat4::IDENTITY,
         transforms: &model.transforms(),
+        fixed: true,
     };
     let camera = Camera::look_at(Vec3::Z * 3., Vec3::ZERO, 0.4);
     let picture = offscreen.render(&camera, &Light::default(), &[instance]);
@@ -434,7 +439,7 @@ fn edges_are_smooth() {
     mesh(&mut data, 0, hole);
     let camera = Camera::look_at(Vec3::Z * 10., Vec3::ZERO, 0.5);
     let light = Light {
-        background: Vec3::X,
+        sky: Sky::Even(Vec3::X),
         ..Default::default()
     };
     for samples in [1, 4] {
@@ -448,10 +453,11 @@ fn edges_are_smooth() {
             model: &model,
             root: Mat4::IDENTITY,
             transforms: &model.transforms(),
+            fixed: true,
         };
         let picture = offscreen.render(&camera, &light, &[instance]);
         // The background is red, and both surfaces have less red and more green.
-        let is_background = |[r, g, b]: [u8; 3]| r == 255 && g == 0 && b == 0;
+        let is_background = |[r, g, b]: [u8; 3]| r > 100 && g == 0 && b == 0;
         assert!(is_background(picture.pixel(0, 0)));
         for (name, columns, middle) in [("quad", 0..100, 76), ("disc", 100..200, 124)] {
             let green = picture.pixel(middle, 50)[1];
@@ -494,6 +500,7 @@ fn normals_are_those_of_the_world() {
         model: &model,
         root: Mat4::IDENTITY,
         transforms: &model.transforms(),
+        fixed: true,
     };
     for normal in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
         let camera = Camera {

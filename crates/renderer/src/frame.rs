@@ -13,6 +13,10 @@ pub(crate) const BLOCK: usize = 64;
 pub(crate) const BUCKETS: usize = 3;
 /// Matches `MAX_CASCADES` in scene.glsl.
 pub(crate) const MAX_CASCADES: usize = 4;
+/// Matches `MAX_PROBES` in scene.glsl.
+pub(crate) const MAX_PROBES: usize = 63;
+/// Matches `PROBE_GRID` in scene.glsl.
+pub(crate) const PROBE_GRID: usize = 32;
 
 /// A model in the world.
 #[derive(Clone, Copy)]
@@ -22,6 +26,8 @@ pub struct Instance<'a> {
     pub root: Mat4,
     /// As from [`Model::transforms`].
     pub transforms: &'a [Mat4],
+    /// Never moves, so that captured reflections may show it.
+    pub fixed: bool,
 }
 
 /// Matches `View` in scene.glsl.
@@ -40,22 +46,39 @@ pub(crate) struct View {
 
 /// Matches `Frame` in scene.glsl.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct FrameData {
     pub views: [View; 1 + MAX_CASCADES],
     pub pyramid_matrix: Mat4,
     pub eye: Vec4,
+    pub forward: Vec4,
+    pub right: Vec4,
+    pub up: Vec4,
     pub sun_direction: Vec4,
     pub sun: Vec4,
-    pub sky: Vec4,
+    pub harmonics: [Vec4; 9],
     pub ground: Vec4,
+    pub haze: Vec4,
     pub buffers: Addresses,
     pub first_block: [u32; BUCKETS + 1],
     pub size: [u32; 2],
     pub has_pyramid: u32,
     pub cascades: u32,
     pub lod_error: f32,
-    pub unused: [u32; 3],
+    pub exposure: f32,
+    pub near: f32,
+    pub has_occlusion: u32,
+    pub probes: ProbeTable,
+}
+
+/// The end of `Frame`: where reflections were captured, and which of these places are close.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct ProbeTable {
+    pub places: [Vec4; MAX_PROBES],
+    pub cells: [u32; PROBE_GRID * PROBE_GRID],
+    /// The corner of the grid, 1 / the size of a cell, and 1 if there are any probes.
+    pub grid: Vec4,
 }
 
 /// The buffers at the end of `Frame`.
@@ -75,7 +98,12 @@ pub(crate) struct Addresses {
 // A size without padding, which also proves that there is none between the members.
 const _: () = assert!(
     size_of::<FrameData>()
-        == size_of::<[View; 1 + MAX_CASCADES]>() + 64 + 5 * 16 + 8 * 8 + (BUCKETS + 1 + 8) * 4
+        == size_of::<[View; 1 + MAX_CASCADES]>()
+            + 64
+            + 17 * 16
+            + 8 * 8
+            + (BUCKETS + 1 + 8) * 4
+            + size_of::<ProbeTable>()
 );
 unsafe impl Plain for FrameData {}
 

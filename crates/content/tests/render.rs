@@ -38,6 +38,7 @@ fn still<'a>(model: &'a Model, transforms: &'a [Mat4]) -> Instance<'a> {
         model,
         root: Mat4::IDENTITY,
         transforms,
+        fixed: false,
     }
 }
 
@@ -181,6 +182,7 @@ fn car_on_track() {
         model: &model,
         root,
         transforms: &transforms,
+        fixed: false,
     };
     let empty = still(&ground, &ground_transforms);
     let camera = Camera::look_at(
@@ -256,10 +258,10 @@ fn the_state_places_car_and_camera() {
         return;
     };
     let mut offscreen = Offscreen::new(480, 270);
-    let renderer = &offscreen.renderer;
+    let renderer = &mut offscreen.renderer;
     let (track, car) = (track(&assets), car(&assets));
     let (mut world, log) = World::load(renderer, &track, &car, Some(SKIN)).unwrap();
-    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log.len(), 3, "{log:?}");
     let ground = load(&offscreen, &Files::track(&track).unwrap());
     let model = load(&offscreen, &Files::car(&car, Some(SKIN)).unwrap());
     let (ground_transforms, mut transforms) = (ground.transforms(), model.transforms());
@@ -295,6 +297,7 @@ fn the_state_places_car_and_camera() {
             model: &model,
             root: body,
             transforms,
+            fixed: false,
         };
         offscreen.render(&camera, &light, &[still(&ground, &ground_transforms), car])
     };

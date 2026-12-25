@@ -107,23 +107,47 @@ pub enum Surface {
     Blend,
 }
 
-/// Textures are indices into `ModelData::textures`.
+/// Textures are indices into `ModelData::textures`. Colours are the parts of the light that a surface
+/// reflects, from 0 to 1.
 #[derive(Clone, Copy, Debug)]
 pub struct Material {
     pub surface: Surface,
     pub alpha_ref: f32,
-    /// White if there is none. For opaque surfaces without a detail map, alpha scales `specular`.
+    /// White if there is none. For opaque surfaces without a detail map, alpha is the gloss: less of
+    /// it makes the surface rougher.
     pub diffuse_map: Option<usize>,
     /// Tangent space, with green pointing down in the texture.
     pub normal_map: Option<usize>,
     /// Multiplies the diffuse map where that one's alpha is 0.
     pub detail_map: Option<usize>,
     pub detail_scale: f32,
+    /// Finer bumps on top of the normal map, tiled by the uv.
+    pub detail_normal_map: Option<usize>,
+    pub detail_normal_scale: Vec2,
+    /// Red and blue say how much the surface mirrors, and green is the gloss. Blue scales the coat.
+    pub shine_map: Option<usize>,
     pub layers: Option<Layers>,
-    pub ambient: f32,
-    pub diffuse: f32,
-    pub specular: f32,
-    pub shininess: f32,
+    /// Multiplies the colour of the textures.
+    pub color: f32,
+    /// 1 for metal, 0 for all else. Strongly coloured parts of a metal are taken to be painted.
+    pub metallic: f32,
+    /// Multiplies the colour where the surface is metal.
+    pub metal_gain: f32,
+    /// From 0, a mirror, to 1.
+    pub roughness: f32,
+    /// What a surface that is no metal mirrors when seen from the front. 0.04 for most things.
+    pub reflectance: f32,
+    /// How much clear lacquer there is over the surface.
+    pub coat: f32,
+    pub coat_roughness: f32,
+    /// The part of the light that comes through from the other side, as with leaves.
+    pub translucency: f32,
+    /// Not 0 for a picture of many small leaves, which are lit as if they pointed in all directions.
+    /// The size of the plant, which does not shade itself.
+    pub leaves: f32,
+    /// Mirrors fully, even where it is clear. For blended surfaces.
+    pub glass: bool,
+    /// Light that a white part gives off by itself. A white wall in the sun at noon has about 1.
     pub emissive: f32,
 }
 
@@ -146,7 +170,7 @@ pub enum Projection {
 
 impl Material {
     /// All textures in the order of the shader's bindings.
-    pub(crate) fn maps(&self) -> [Option<usize>; 8] {
+    pub(crate) fn maps(&self) -> [Option<usize>; 10] {
         let (mask, [r, g, b, a]) = self
             .layers
             .map_or((None, [None; 4]), |l| (Some(l.mask), l.maps));
@@ -154,35 +178,64 @@ impl Material {
             diffuse_map,
             normal_map,
             detail_map,
+            shine_map,
+            detail_normal_map,
             ..
         } = *self;
-        [diffuse_map, normal_map, detail_map, mask, r, g, b, a]
+        [
+            diffuse_map,
+            normal_map,
+            detail_map,
+            mask,
+            r,
+            g,
+            b,
+            a,
+            shine_map,
+            detail_normal_map,
+        ]
     }
+}
+
+impl Material {
+    /// White, matt and opaque.
+    pub const WHITE: Self = Self {
+        surface: Surface::Opaque,
+        alpha_ref: 0.5,
+        diffuse_map: None,
+        normal_map: None,
+        detail_map: None,
+        detail_scale: 1.0,
+        detail_normal_map: None,
+        detail_normal_scale: Vec2::ONE,
+        shine_map: None,
+        layers: None,
+        color: 1.0,
+        metallic: 0.0,
+        metal_gain: 1.0,
+        roughness: 0.8,
+        reflectance: 0.04,
+        coat: 0.0,
+        coat_roughness: 0.1,
+        translucency: 0.0,
+        leaves: 0.0,
+        glass: false,
+        emissive: 0.0,
+    };
 }
 
 impl Default for Material {
     fn default() -> Self {
-        Self {
-            surface: Surface::Opaque,
-            alpha_ref: 0.5,
-            diffuse_map: None,
-            normal_map: None,
-            detail_map: None,
-            detail_scale: 1.0,
-            layers: None,
-            ambient: 0.4,
-            diffuse: 0.6,
-            specular: 0.0,
-            shininess: 10.0,
-            emissive: 0.0,
-        }
+        Self::WHITE
     }
 }
 
-/// Colours are used as stored, without conversion to linear light.
 #[derive(Clone, Debug)]
 pub struct Texture<'a> {
+    /// Never one of the sRGB formats.
     pub format: vk::Format,
+    /// Red, green and blue are an sRGB colour, not numbers.
+    pub color: bool,
     pub width: u32,
     pub height: u32,
     /// Mip levels, largest first, tightly packed.
@@ -194,7 +247,7 @@ impl Texture<'_> {
     pub fn level_size(format: vk::Format, width: u32, height: u32) -> Option<usize> {
         let blocks = width.div_ceil(4) as usize * height.div_ceil(4) as usize;
         match format {
-            vk::Format::R8G8B8A8_UNORM | vk::Format::B8G8R8A8_UNORM => {
+            vk::Format::R8G8B8A8_UNORM | vk::Format::B8G8R8A8_UNORM | vk::Format::R16G16_SFLOAT => {
                 Some(width as usize * height as usize * 4)
             }
             vk::Format::BC1_RGBA_UNORM_BLOCK | vk::Format::BC4_UNORM_BLOCK => Some(blocks * 8),
@@ -203,6 +256,23 @@ impl Texture<'_> {
             | vk::Format::BC5_UNORM_BLOCK
             | vk::Format::BC7_UNORM_BLOCK => Some(blocks * 16),
             _ => None,
+        }
+    }
+
+    /// The format in which shaders read the texture.
+    pub(crate) fn view_format(&self) -> vk::Format {
+        if !self.color {
+            return self.format;
+        }
+        match self.format {
+            vk::Format::R8G8B8A8_UNORM => vk::Format::R8G8B8A8_SRGB,
+            vk::Format::B8G8R8A8_UNORM => vk::Format::B8G8R8A8_SRGB,
+            vk::Format::BC1_RGBA_UNORM_BLOCK => vk::Format::BC1_RGBA_SRGB_BLOCK,
+            vk::Format::BC2_UNORM_BLOCK => vk::Format::BC2_SRGB_BLOCK,
+            vk::Format::BC3_UNORM_BLOCK => vk::Format::BC3_SRGB_BLOCK,
+            vk::Format::BC7_UNORM_BLOCK => vk::Format::BC7_SRGB_BLOCK,
+            // There is no such variant for one and two channels.
+            other => other,
         }
     }
 }
@@ -231,27 +301,40 @@ impl Camera {
     }
 }
 
-/// Light colours are factors for texture colours and may be above 1.
-#[derive(Clone, Copy, Debug)]
+/// Where light comes from. All of it follows from the place of the sun.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
     /// Towards the sun.
     pub sun_direction: Vec3,
-    pub sun: Vec3,
-    /// Ambient light on surfaces that face up and down.
-    pub sky: Vec3,
-    pub ground: Vec3,
-    /// Colour where nothing is drawn.
-    pub background: Vec3,
+    /// A factor for the direct light of the sun. Neither the sky nor the exposure change
+    /// with it.
+    pub sun: f32,
+    pub sky: Sky,
+    /// Makes the picture brighter, in steps that double the light. At 0, it is
+    /// about right for a track by day.
+    pub exposure: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sky {
+    /// No clouds. The haze is the part of the light that gets lost in each metre of air at the ground.
+    Clear { haze: f32 },
+    /// The same light from everywhere, and no haze. For tests.
+    Even(Vec3),
+}
+
+impl Sky {
+    /// A summer's day on which one can see for 25 km.
+    pub const SUMMER: Self = Self::Clear { haze: 1.5e-4 };
 }
 
 impl Default for Light {
     fn default() -> Self {
         Self {
             sun_direction: Vec3::new(0.4, 0.6, 0.3),
-            sun: Vec3::new(1.5, 1.43, 1.3),
-            sky: Vec3::new(0.95, 1.0, 1.1),
-            ground: Vec3::new(0.6, 0.58, 0.55),
-            background: Vec3::new(0.55, 0.7, 0.88),
+            sun: 1.0,
+            sky: Sky::SUMMER,
+            exposure: 0.0,
         }
     }
 }
