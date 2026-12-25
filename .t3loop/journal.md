@@ -65,8 +65,9 @@ the user in the next summary. M7 goes on branch `m7-light-materials`, which exis
 ## Iteration 2 of the loop "Renderer improvements" (2026-12-25)
 Worked on: T-052 to T-059
 Outcome: continue
-Notes: M7 is built on branch `m7-light-materials` (D-026, D-027, D-028). Open: the user's verdict on the look and the
-merge (T-059), and still the benchmark numbers (T-051).
+Notes: M7 is built on branch `m7-light-materials` (D-026, D-027, D-028). The user accepted the
+look and merged PR #7. The benchmark (T-051) comes later, as the user is away from the PC: remind them at T-071.
+M8 goes on branch `m8-trackside`, which exists. Start with T-060.
 - `renderer.rs` is now thin: `view.rs` draws one picture, `environment.rs` has sky and probes.
 - Pictures of all steps are in `out/m7/`, those before in `out/m6/msaa/`. `out/reference/` is new, M6's are in
   `out/reference-m6/`. `scripts/views.sh` has three more views: inside the car, and two at a low sun.

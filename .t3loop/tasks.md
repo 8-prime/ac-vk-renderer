@@ -58,7 +58,7 @@
 - [x] T-049 Test a synthetic scene with 10 million triangles through all passes
 - [x] T-050 Add the benchmark: fixed camera paths, GPU timestamps per pass, a short text report
   - Native Linux and Windows, no AC needed at run time beyond its files. One documented command.
-- [!] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target (blocked: waiting for the user's numbers; does not block M7)
+- [!] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target (blocked: the user is away from the PC and will run it later; blocks nothing before T-071)
   - Asked in iteration 1 of this loop. `scripts/build-bench.sh` makes `out/bench/acvk-bench.exe`.
 
 ## M7: Light, sky and materials
@@ -73,7 +73,7 @@
 - [x] T-056 Add prefiltered cubemaps for sky and surroundings, placed along the track
 - [x] T-057 Add screen-space ambient occlusion from the pre-pass, with a quality setting
 - [x] T-058 Add tests for energy: a white object in even light, and a grey card in sun and shade
-- [~] T-059 Tune the views at noon and low sun, show the user, and replace the references
+- [x] T-059 Tune the views at noon and low sun, show the user, and replace the references
 
 ## M8: 3D trackside objects
 - [ ] T-060 Write the fetch script and `docs/assets.md` for CC0 assets (D-021)
