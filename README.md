@@ -52,6 +52,7 @@ app, not with AC. The rest is a plan. "Source-checked" means read in upstream so
 Needs Rust with the `x86_64-pc-windows-gnu` target, mingw-w64, `glslc`, Mesa's lavapipe,
 the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is needed.
 
+    scripts/setup-assets.sh  # CC0 textures of bark and leaves, see docs/assets.md
     scripts/setup-wine.sh    # pinned Wine, DXVK and prefix in ~/.local/share/ac-vk
     scripts/test-wine.sh     # end-to-end tests under Xvfb, Wine, DXVK and lavapipe
     cargo test --workspace   # everything that does not need Wine
@@ -90,6 +91,7 @@ Environment variables for the hook DLL:
 | `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with a car on a track. `triangle`: with a test picture. Without it, the DLL only watches. |
 | `ACVK_TRACK`, `ACVK_CAR` | Directories of the track and car for `scene`.             |
 | `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
+| `ACVK_ASSETS`      | Directory of the textures of `scripts/setup-assets.sh`, as a Windows path. Default: `assets` beside the program. |
 | `ACVK_REFLECTIONS` | `sky`: surfaces reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
@@ -110,10 +112,13 @@ More documentation:
 
 - [docs/renderer.md](docs/renderer.md): how a frame is drawn, and the benchmark
 - [docs/materials.md](docs/materials.md): how AC's shaders are mapped to ours, and what is left out
+- [docs/assets.md](docs/assets.md): downloaded and generated assets, and rules for tracks
 - [docs/state.md](docs/state.md): the layout of the shared memory
 - [docs/real-ac.md](docs/real-ac.md): what to do next to run this in AC
 
 ## Assets
+
+`scripts/setup-assets.sh` downloads CC0 textures. All else comes from AC.
 
 Paths below `assets/ac/` mirror the AC install:
 

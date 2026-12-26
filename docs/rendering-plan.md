@@ -1,7 +1,7 @@
 # Rendering plan
 
 Background for milestones 6 to 10. Decisions are in `.t3loop/decisions.md` (D-017 to D-022).
-Milestones 6 and 7 are built, see [renderer.md](renderer.md). "Measured" means with the throwaway prototype on lavapipe and the CPU.
+Milestones 6 to 8 are built, see [renderer.md](renderer.md). "Measured" means with the throwaway prototype on lavapipe and the CPU.
 
 ## Frame
 
@@ -48,6 +48,9 @@ Second-hand, as no studio published a full description.
   painted on. They have a normal map, `txMaps` and a metal detail texture, which M5 mostly ignores.
 
 ## CC0 asset candidates
+
+What is used is in [assets.md](assets.md). Trees are generated: the scans have millions of triangles, and none is a
+species that fits.
 
 Seen in December 2026. Check the licence page again at download (D-021).
 

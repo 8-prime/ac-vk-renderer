@@ -76,25 +76,30 @@
 - [x] T-059 Tune the views at noon and low sun, show the user, and replace the references
 
 ## M8: 3D trackside objects
-- [ ] T-060 Write the fetch script and `docs/assets.md` for CC0 assets (D-021)
-- [ ] T-061 Choose tree models for the species and show the user pictures, licences and sizes
+- [x] T-060 Write the fetch script and `docs/assets.md` for CC0 assets (D-021)
+- [x] T-061 Choose tree models for the species and show the user pictures, licences and sizes
+  - Outcome: all species are generated (D-029). Only bark and leaf textures are downloaded.
   - Candidates and gaps: `docs/rendering-plan.md`. Broadleaf trees are the open problem.
-- [ ] T-062 Write the converter from downloaded models to our format, with levels of detail
+- [x] T-062 Write the converter from downloaded models to our format, with levels of detail
+  - Not needed, see D-029.
   - The originals have up to 17 million triangles.
-- [ ] T-063 Build the broadleaf species that no model covers with our own generator
+- [x] T-063 Build the broadleaf species that no model covers with our own generator
   - Prototype in `out/prototype/src/tree.rs`. Its faults: round crowns, large and yellow leaves.
-- [ ] T-064 Move the tree extraction from the prototype into `content`, with tests
+- [x] T-064 Move the tree extraction from the prototype into `content`, with tests
   - Finds position, height, width and species of 842 trees in Magione. Other tracks: rules file.
-- [ ] T-065 Draw the trees with wind, light through leaves and shadows from every cascade
-- [ ] T-066 Hide the changes between levels of detail, and check with a drive-by video
-- [ ] T-067 Replace the cards of the distant hill forests
+- [x] T-065 Draw the trees with wind, light through leaves and shadows from every cascade
+- [x] T-066 Hide the changes between levels of detail, and check with a drive-by video
+- [x] T-067 Replace the cards of the distant hill forests
+  - Done in 3D: 36,254 trees made of large leaves. No impostors.
   - Simple 3D trees first. Lit impostors only if 3D costs too much; show the user before using them.
-- [ ] T-068 Draw grass blades near the camera and blend them into the ground further away
-- [ ] T-069 Replace guardrails with a modelled segment along the original line
+- [x] T-068 Draw grass blades near the camera and blend them into the ground further away
+- [x] T-069 Replace guardrails with a modelled segment along the original line
   - The rails are the `guardrails` material, in 12 near and 12 far meshes, plus other steel parts.
     Collisions belong to AC: keep the face of the rail within 2 cm of the original.
 - [ ] T-070 Apply the same to fences and tyre walls if T-069 worked well
-- [ ] T-071 Ask the user for a benchmark run with trees and grass, and tune to the target
+  - Deferred, not part of M8's criteria. T-069 worked, but took its own code for each part. Do it after M9 if
+    the user misses it; fences shimmer, which T-077 looks at anyway.
+- [!] T-071 Ask the user for a benchmark run with trees and grass, and tune to the target (blocked: needs a run on the user's PC)
 
 ## M9: Shadows, occlusion and anti-aliasing
 - [ ] T-072 Soften shadows with distance from the caster, and add contact shadows

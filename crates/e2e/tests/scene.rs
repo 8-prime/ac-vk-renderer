@@ -5,6 +5,7 @@ mod offscreen;
 
 use std::path::{Path, PathBuf};
 
+use acvk_content::plants::Pictures;
 use acvk_content::world::World;
 use acvk_e2e::{App, Image, ui, windows_path};
 use acvk_renderer::Settings;
@@ -36,12 +37,17 @@ impl Assets {
     }
 
     /// Variables for the DLL.
-    fn settings(&self) -> [(&'static str, String); 3] {
-        [
+    fn settings(&self) -> Vec<(&'static str, String)> {
+        let mut settings = vec![
             ("ACVK_TRACK", windows_path(&self.track)),
             ("ACVK_CAR", windows_path(&self.car)),
             ("ACVK_SKIN", SKIN.into()),
-        ]
+        ];
+        // The DLL would look for them beside the app, as Wine has no home directory of ours.
+        if let Some(directory) = Pictures::load().directory() {
+            settings.push(("ACVK_ASSETS", windows_path(directory)));
+        }
+        settings
     }
 }
 
@@ -109,6 +115,7 @@ fn car_and_camera_follow_the_app() {
         let mut last: Option<Image> = None;
         for &frame in frames {
             let view = world.view(&drive::state(frame));
+            native.renderer.set_wind(view.wind);
             let picture = native.render(&view.camera, &view.light, &view.instances);
             let rgb = picture.pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]);
             let expected = Image {

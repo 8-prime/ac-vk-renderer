@@ -1,25 +1,5 @@
 # Journal
 
-## Iteration 4 (2026-12-24)
-Worked on: T-013, T-014, T-015, T-016
-Outcome: continue
-Notes: M4 is done on branch `m4-draw-filter` (D-013), as a PR waiting for the user's merge. Check that
-`main` has it before starting M5.
-- `ACVK_HOOK_SHOW=triangle` now replaces only the scene. `ACVK_HOOK_FILTER=off` gives M3's
-  behaviour, which the tests in `overlay.rs` use to see our image alone.
-- `overlay::draw` is the one place that draws our image; for T-024 replace `Triangle` in its
-  `Target`. It runs inside the app's first UI draw, with the filter's lock held.
-- Hooked functions that are called from inside a hook go straight to the original (`outermost`).
-- The app's `--direct`, `--no-ui` and `--late-scene` exist for the filter tests. The last one is the
-  only proof that draws are dropped and not just covered; disabling the drop makes it fail.
-- Not exercised: `DrawAuto`, MSAA resolves, command lists. The hand-written patterns in
-  `filter.rs` are guesses about games, not recordings of AC.
-- Open flake: `the_window_shows_the_triangle` failed once in a full run with "Invalid window handle
-  (0x80070578)". Window creation failed in the hook's temporary window and in the app's own code,
-  with no hook installed yet. Not reproduced in about 520 launches. Suspected, not shown: Wine's
-  desktop closing between two tests. If it returns, try keeping one Wine window open in
-  `test-wine.sh`. The full suite passed when run again.
-
 ## Iteration 5 (2026-12-24)
 Worked on: T-017 to T-027
 Outcome: continue
@@ -75,3 +55,18 @@ M8 goes on branch `m8-trackside`, which exists. Start with T-060.
 - On lavapipe a frame that captures reflections takes seconds; the fence timeout is 60 s now.
 - The grass cards stand out from the ground more than before. T-068 replaces them; not worth polishing.
 - `Material::translucency` is meant for M8's real leaves, `leaves` only for AC's cards.
+
+## Iteration 3 of the loop "Renderer improvements" (2026-12-26)
+Worked on: T-060 to T-069
+Outcome: continue
+Notes: M8 is built on branch `m8-trackside` (D-029, D-030, D-031), as a PR waiting for the user's review. T-070 is
+deferred. T-071 and T-051 need the user's benchmark run.
+- `docs/assets.md` has the assets and the rules for tracks, `docs/renderer.md` how plants are drawn.
+- Magione: 902 trees (the prototype found 842), 36,254 far trees, 480,129 tufts of grass.
+- Rail test: rays from AC's crests hit our face within 2 cm in 96 % of cases. The rest is at 109 ends and corners,
+  where ours are painted or bent. Some ends look untidy where two rails meet.
+- Pictures are in `out/m8/`, `out/m8/drive.mp4` is the drive. `out/reference/car-on-track.png` is new; M7's are in
+  `out/reference-m7/`.
+- Two models in one renderer get different blades, as the random numbers depend on the place in the seed buffer.
+- `scripts/test-wine.sh` takes 11 minutes now, 7 of them in `scene.rs`: the debug DLL loads Magione slowly there.
+- Loading Magione takes about 12 s in a release build. M9's cache on disk could hold the trees and rails too.

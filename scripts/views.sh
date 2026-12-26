@@ -7,11 +7,13 @@ out="${1:?usage: $0 <directory> [options]}"
 shift
 content=assets/ac/content
 mkdir -p "$out"
-cargo build --quiet -p acvk-content --example render
+cargo build --quiet --release -p acvk-content --example render
+# ONLY="wall rail" draws some of them.
 view() {
     local name="$1"
+    [[ " ${ONLY:-$name} " == *" $name "* ]] || return 0
     shift
-    target/debug/examples/render "$out/$name.png" --track "$content/tracks/magione" "$@" >"$out/$name.txt"
+    target/release/examples/render "$out/$name.png" --track "$content/tracks/magione" "$@" >"$out/$name.txt"
 }
 view trackside --eye 45,8,60 --target 100,10,75 --sun -0.3,0.6,0.7 "$@"
 view paddock --eye 57,14,62 --target 50,4,120 --fov 50 --sun 0.6,0.5,0.3 "$@"

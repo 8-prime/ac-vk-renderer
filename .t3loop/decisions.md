@@ -252,3 +252,28 @@ Context: Reflections need the surroundings, and the track is too long for one pl
 Decision: Up to 63 cubes of 128 pixels, captured in the background, blended by distance without
 correcting for the place of the surface. Sky alone where there is no line. The sun's disc is left out of them.
 Consequences: About 67 MB. Near things are out of place in a reflection, until M10 adds a live cube for the car.
+
+## D-029: All trees come from our own generator
+Date: 2026-12-26
+Status: accepted
+Context: T-062 planned to convert CC0 scans. They have 1.8 to 17 million triangles, and none is a species that
+fits Magione's broadleaf trees.
+Decision: `plants/` in `content` grows five kinds of trees from a few numbers each, with real leaves. Only bark and
+leaf textures are downloaded (`docs/assets.md`). Several trees of a kind are shared by all places.
+Consequences: No converter. A new species is a table of numbers. Trees are less detailed than scans close up.
+
+## D-030: Leaves and grass are drawn without vertices, with a smooth level of detail
+Date: 2026-12-26
+Status: accepted
+Context: Steps between levels of detail pop, and vertices for each leaf cost memory.
+Decision: The vertex shader builds leaves and blades from lists in random order. A view draws the first part of
+a list, by distance, and makes the rest larger. The last ones shrink to nothing before they are left out.
+Consequences: Nothing pops, and no mesh shaders are needed. The cost follows from `Settings::leaf_size` and
+`grass_reach`, which are the knobs for T-071.
+
+## D-031: A file of rules per track
+Date: 2026-12-26
+Status: accepted
+Context: Only a person can say what species a picture shows, and which steel parts are guardrails.
+Decision: `crates/content/tracks/<track>.ini`, built into the program. Grass is found by its shader on any track.
+Consequences: Without a file, trees and rails stay as AC has them.

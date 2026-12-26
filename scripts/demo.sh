@@ -10,6 +10,9 @@ for directory in "$content/tracks/magione" "$content/cars/abarth500"; do
 done
 export ACVK_HOOK_SHOW=scene
 export ACVK_TRACK="$content/tracks/magione" ACVK_CAR="$content/cars/abarth500"
+# Wine has no home directory of ours. Its drive Z: is the root.
+assets="${ACVK_HOME:-$HOME/.local/share/ac-vk}/assets"
+[ -d "$assets" ] && export ACVK_ASSETS="${ACVK_ASSETS-Z:$assets}"
 export ACVK_SKIN="${ACVK_SKIN-0_white_scorpion}"
 scripts/run-app.sh --hook --drive --frames 121 \
     --capture out/demo --capture-frames 0,30,60,90,120 "$@"
