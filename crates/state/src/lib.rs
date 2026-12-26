@@ -32,7 +32,8 @@ pub struct State {
     pub sequence: u32,
     /// The game's own frame number, for logs and tests.
     pub frame: u32,
-    pub reserved: u32,
+    /// Seconds since any moment, for the wind. It must stop when the game does.
+    pub time: f32,
     pub camera: Camera,
     pub car: Car,
 }
@@ -93,7 +94,7 @@ pub fn load(words: &[AtomicU32]) -> Option<State> {
         }
         fence(Ordering::Acquire);
         if before.is_multiple_of(2) && words[1].load(Ordering::Relaxed) == before {
-            let finite = values[4..].iter().all(|v| f32::from_bits(*v).is_finite());
+            let finite = values[3..].iter().all(|v| f32::from_bits(*v).is_finite());
             // `State` has only 4-byte fields that allow any bits.
             let state: State = unsafe { std::mem::transmute(values) };
             return (state.version == VERSION && finite).then_some(state);
@@ -112,7 +113,7 @@ mod tests {
             version: VERSION,
             sequence: 0,
             frame: value as u32,
-            reserved: 0,
+            time: value,
             camera: Camera {
                 eye: [value; 3],
                 forward: [value; 3],

@@ -48,7 +48,7 @@ Exit criteria:
 - A benchmark command prints GPU times per pass. The user has run it on the RTX 4070 Super.
 
 ## M7: Light, sky and materials
-Status: active
+Status: done
 Exit criteria:
 - Light is linear and HDR, with exposure and tone mapping. Sun, sky, haze and ambient light come
   from one sky model and agree with each other at noon and at a low sun.
@@ -58,7 +58,7 @@ Exit criteria:
 - The user accepted the new pictures, which replace the references.
 
 ## M8: 3D trackside objects
-Status: planned
+Status: active
 Exit criteria:
 - All of Magione's 842 trackside trees are 3D models with leaves, wind and light through the leaves.
   None is a card or a picture of a tree, at any distance.

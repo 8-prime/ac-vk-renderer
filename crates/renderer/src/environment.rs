@@ -18,7 +18,7 @@ use crate::model::upload_texture;
 use crate::passes::{Passes, Use};
 use crate::pipeline::compute_pipeline;
 use crate::renderer::{Occlusion, Output, Settings};
-use crate::scene::{Camera, Light, Sky, Texture};
+use crate::scene::{Camera, Light, Sky, Texture, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
 use crate::view::{Layouts, Lighting, SceneView, spirv};
 use crate::{Commands, Device, Image, ImageDesc, Result};
@@ -401,6 +401,8 @@ impl Environment {
                 samples: 1,
                 shadow_size: 1024,
                 lod_error: 1.0,
+                leaf_size: 3.0,
+                grass_reach: 40.0,
                 occlusion_culling: false,
                 occlusion: Occlusion::Off,
                 probe_sides: 0,
@@ -569,7 +571,7 @@ impl Environment {
             for &(probe, side) in &self.jobs {
                 let probe = &self.probes[probe];
                 let camera = side_camera(probe.place, side);
-                view.upload(passes, &camera, &lighting, &fixed)?;
+                view.upload(passes, &camera, &lighting, &Wind::default(), &fixed)?;
                 view.draw(passes, &lighting);
                 passes.barrier(&[Use::Compute(view.light()), sharp]);
                 let step = self.steps.sharp[0][side as usize];

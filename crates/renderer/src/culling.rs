@@ -171,6 +171,8 @@ impl Culling {
         Addresses {
             meshes: 0,
             materials: 0,
+            leaves: 0,
+            seeds: 0,
             objects: self.buffers.objects.address,
             transforms: self.buffers.transforms.address,
             selected: self.buffers.selected.address,

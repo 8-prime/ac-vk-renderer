@@ -7,8 +7,8 @@ const uint MAX_LODS = 8;
 const uint MAX_CASCADES = 4;
 // Objects are culled in blocks of this size.
 const uint BLOCK = 64;
-// Opaque, alpha test, blend.
-const uint BUCKETS = 3;
+// Opaque, alpha test, foliage, blend.
+const uint BUCKETS = 4;
 const uint NO_MESH = ~0u;
 const uint MAX_PROBES = 63;
 const uint PROBE_GRID = 32;
@@ -29,7 +29,44 @@ struct Mesh {
     vec2 distances;
     uint lod_count;
     uint casts_shadows;
+    // What it consists of. The rest is for foliage only, see `Foliage` in scene.rs.
+    uint kind;
+    // The first of its leaves or seeds.
+    uint first;
+    // 1 if the leaves have no seeds.
+    uint seeds;
+    // Leaves or blades of each seed.
+    uint items;
+    vec3 tint;
+    float size;
+    vec2 pictures;
+    float width;
+    float unused;
     Lod lods[MAX_LODS];
+};
+
+const uint TRIANGLES = 0;
+const uint LEAVES = 1;
+const uint TREES = 2;
+const uint GRASS = 3;
+
+struct Leaf {
+    vec3 position;
+    uint picture;
+    vec3 along;
+    uint sway;
+    vec3 up;
+    float fold;
+};
+
+struct Seed {
+    vec3 position;
+    float height;
+    vec3 normal;
+    float turned;
+    vec2 uv;
+    uint source;
+    uint unused;
 };
 
 struct Material {
@@ -68,6 +105,8 @@ const uint SHINE_MAP = 16;
 const uint DETAIL_NORMAL_MAP = 32;
 // Reflects as if it was solid, however clear it is.
 const uint GLASS = 64;
+// Leaves and grass, whose colour the vertex shader has changed.
+const uint FOLIAGE = 128;
 
 // A mesh of a model in the world.
 struct Object {
@@ -118,6 +157,8 @@ struct View {
 
 layout(buffer_reference, std430) readonly buffer Meshes { Mesh at[]; };
 layout(buffer_reference, std430) readonly buffer Materials { Material at[]; };
+layout(buffer_reference, std430) readonly buffer Leaves { Leaf at[]; };
+layout(buffer_reference, std430) readonly buffer Seeds { Seed at[]; };
 layout(buffer_reference, std430) readonly buffer Objects { Object at[]; };
 layout(buffer_reference, std430) readonly buffer Transforms { Transform at[]; };
 // For each selection and object: 0, or the level of detail plus 1.
@@ -145,8 +186,12 @@ layout(buffer_reference, std430) readonly buffer Frame {
     vec4 ground;
     // The loss of light in haze per metre, and 1 / the height over which haze thins out.
     vec4 haze;
+    // Its velocity, and the time in w.
+    vec4 wind;
     Meshes meshes;
     Materials materials;
+    Leaves leaves;
+    Seeds seeds;
     Objects objects;
     Transforms transforms;
     Selected selected;
@@ -155,16 +200,20 @@ layout(buffer_reference, std430) readonly buffer Frame {
     Draws draws;
     // The first block of each bucket, and the number of all blocks.
     uint first_block[BUCKETS + 1];
-    // Of the picture, in pixels.
-    uvec2 size;
     // 0 if there is no pyramid of an earlier frame.
     uint has_pyramid;
+    // Of the picture, in pixels.
+    uvec2 size;
     uint cascades;
-    // In pixels.
+    uint has_occlusion;
+    // In pixels, as the next one. No leaf is drawn smaller than that.
+    float leaf_size;
     float lod_error;
+    // In metres.
+    float grass_reach;
     float exposure;
     float near;
-    uint has_occlusion;
+    uint unused;
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // For each cell of a grid over the ground: the closest probes, a byte each, 255 for none.

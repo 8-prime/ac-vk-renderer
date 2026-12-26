@@ -127,7 +127,7 @@ fn state(world: &World, line: &AiLine, view: View, frame: usize, frames: usize) 
         version: VERSION,
         sequence: 0,
         frame: frame as u32,
-        reserved: 0,
+        time: frame as f32 / 60.0,
         camera: Camera {
             eye: body.transform_point3(eye).to_array(),
             forward: body.transform_vector3(target - eye).to_array(),
@@ -176,6 +176,7 @@ impl Bench {
             let state = state(world, &self.line, view, frame, self.frames);
             let recording = Instant::now();
             let scene = world.view(&state);
+            renderer.set_wind(scene.wind);
             commands.submit(|c| {
                 let instances = &scene.instances;
                 renderer.record(c, image, &scene.camera, &scene.light, instances, false)
@@ -204,6 +205,7 @@ impl Bench {
         let mut time = 0.0;
         for _ in 0..count {
             renderer.catch_up(1);
+            renderer.set_wind(scene.wind);
             commands.submit(|c| {
                 let instances = &scene.instances;
                 renderer.record(c, &image, &scene.camera, &scene.light, instances, false)
@@ -229,6 +231,7 @@ impl Bench {
         let mut commands = Commands::new(&self.device)?;
         let state = state(world, &self.line, view, frame, self.frames);
         let scene = world.view(&state);
+        renderer.set_wind(scene.wind);
         commands.submit(|c| {
             let instances = &scene.instances;
             renderer.record(c, &image, &scene.camera, &scene.light, instances, false)

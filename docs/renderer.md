@@ -37,11 +37,23 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   everything. They move in whole texels. A point uses the finest map that has it.
 - **Levels of detail** (`crates/content/src/lod.rs`): the simplest version that is off by less than half a
   pixel, or half a texel of a shadow map. Only opaque meshes get them.
+- **Plants** (`foliage.glsl`, `foliage.vert`): a leaf or blade of grass has no vertices of its own. The shader
+  makes them from a list of leaves, or of seeds for tufts and distant trees. The lists are in random order
+  with inner leaves last, so far away only the first part is drawn, and each leaf is larger. A leaf shrinks
+  to nothing before it is left out, so nothing pops. `Settings::leaf_size` is the size in pixels from which
+  all are drawn, `Settings::grass_reach` the distance at which grass ends. Leaves let sunlight through.
+- **Wind** (`SceneRenderer::set_wind`) bends whole trees, then branches, then leaves. `Sway` says how much.
 - **Cut-outs** use alpha to coverage. The scene pass then draws where the depth is the same.
 - Depth is reversed: 1 is near, 0 is infinitely far.
 
 `Settings` has the number of samples, the size of the shadow maps, the error of levels of detail, the quality of
-occlusion and how many sides of cubes are captured per frame.
+occlusion, the detail of plants, and how many sides of cubes are captured per frame.
+
+## Tests of plants
+
+`crates/renderer/tests/foliage.rs` checks that far plants cover the same area with fewer leaves, that small steps
+of the camera change little, and that wind moves the tips but not the feet.
+`crates/content/src/models.rs` checks the trees and rails of Magione.
 
 ## Tests of light
 
@@ -64,7 +76,8 @@ Two faults of the software driver shape the code. Both are commented where they 
 
 ## Benchmark
 
-`scripts/build-bench.sh` makes `out/bench/acvk-bench.exe` and a Linux program. They need AC's files, but
+`scripts/build-bench.sh` makes `out/bench/acvk-bench.exe` and a Linux program. They need AC's files and the
+`assets` directory beside them, but
 not AC running. `acvk-bench.exe --help` lists the options. It drives the Abarth 500 along AC's own line on
 Magione, with a camera behind the car and one inside, and writes `acvk-bench.txt` and two pictures. Reflections are
 captured before, and their time is reported apart.

@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "scene.glsl"
+#include "foliage.glsl"
 
 // Writes the draws of one block of one selection.
 layout(local_size_x = 64) in;
@@ -22,7 +23,14 @@ void main() {
     for (uint i = 0; i < local; i++) {
         place += uint(chosen[i] != 0);
     }
-    Mesh mesh = frame.meshes.at[frame.objects.at[index].mesh];
+    Object object = frame.objects.at[index];
+    Mesh mesh = frame.meshes.at[object.mesh];
     Lod lod = mesh.lods[chosen[local] - 1];
+    if (mesh.kind != TRIANGLES) {
+        // The first selections are those of the views. The others belong to the camera.
+        uint view_index = selection <= MAX_CASCADES ? selection : 0;
+        uint items = drawn_items(mesh, frame.transforms.at[object.transform], view_index);
+        lod.index_count = lod.index_count / (mesh.items * mesh.seeds) * items;
+    }
     frame.draws.at[place] = Draw(lod.index_count, 1, lod.first_index, mesh.first_vertex, index);
 }

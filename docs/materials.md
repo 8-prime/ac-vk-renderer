@@ -53,7 +53,7 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 | Rubber  | `ksTyres`, `gomma`, `tyre`                               | rough, dark reflections                 |
 | Asphalt | `ksMultilayer_fresnel_nm`, `asphalt`                     | rough, shines at flat angles            |
 | Ground  | other `ksMultilayer*`                                    | matt                                    |
-| Foliage | `ksTree`, `ksGrass`, cut-outs with `tree` or `grass`     | lit as leaves that point everywhere     |
+| Foliage | what is left of `ksTree`, `ksGrass`, cut-outs with `tree` or `grass`     | lit as leaves that point everywhere     |
 | Cloth   | `ksFlags`, `tessuto`, `cintura`, `tappeto`               | matt, and flags let light through       |
 | Other   | everything else                                          | plastic; metallic if `fresnelC` >= 0.15 |
 
@@ -66,6 +66,7 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 - `txNormal` is a tangent-space normal map with green pointing down in the texture. It is ignored
   for `*_damage*` shaders, where it holds the dents of a damaged car. `txNormalDetail` and `txDetailNM`
   add finer bumps.
+- Trees, grass and guardrails are replaced by models where [assets.md](assets.md) says so.
 - Shadows, sky and reflections are described in [renderer.md](renderer.md).
 
 ## Left out
@@ -74,7 +75,7 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 - `sunSpecular`, `txVariation` of the grass.
 - Damage, dirt, tyre and brake disc blur, glow. The `RIM_BLUR_*` nodes are inactive in the files.
 - Skinning. The two skinned meshes, the gear lever's boot, stay in their bind pose.
-- Movement of flags, trees and grass.
+- Movement of flags.
 - `depthMode`: blended surfaces never write depth, others always do.
 
 ## Known differences

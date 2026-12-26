@@ -15,6 +15,108 @@ pub struct Vertex {
     pub uv: Vec2,
     /// Points along +u. Used with normal maps only.
     pub tangent: Vec3,
+    pub sway: Sway,
+}
+
+/// How the wind moves a point. All zeros for things that stand still.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sway {
+    /// 255 for the tips of the outermost twigs, 0 for the foot of the trunk.
+    pub amount: u8,
+    /// Parts with the same value move together.
+    pub phase: u8,
+    /// How much of the light from around is blocked by the rest of the plant.
+    pub shade: u8,
+    pub unused: u8,
+}
+
+/// A leaf, or a small twig with needles. It is a flat shape with 6 corners, folded along its middle, and
+/// seen from both sides.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Leaf {
+    /// Where it is attached.
+    pub position: Vec3,
+    /// Which part of the texture it shows, see `Foliage::pictures`.
+    pub picture: u32,
+    /// Towards its tip. The length is that of the leaf.
+    pub along: Vec3,
+    pub sway: Sway,
+    /// Of its upper side, at a right angle to `along` and of length 1.
+    pub up: Vec3,
+    /// How far its sides are lifted, as a part of its width.
+    pub fold: f32,
+}
+
+/// Where a tuft of grass or a whole distant tree stands.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seed {
+    pub position: Vec3,
+    /// Of grass blades, or the factor for the size of a tree's leaves and places.
+    pub height: f32,
+    /// Of the ground.
+    pub normal: Vec3,
+    /// For trees, in radians. For grass, how far the blades stand from the middle.
+    pub turned: f32,
+    /// The point of the ground's texture where the tuft stands. Grass has the ground's colour.
+    pub uv: Vec2,
+    /// The ground's material for grass, or the first of a tree's leaves in `ModelData::leaves`.
+    pub source: u32,
+    pub unused: u32,
+}
+
+/// Many small things of one kind, which are drawn without vertices. Far away, fewer of them are drawn and
+/// those are larger, which changes smoothly with the distance.
+#[derive(Clone, Debug)]
+pub struct Foliage {
+    pub node: usize,
+    pub material: usize,
+    pub kind: FoliageKind,
+    /// Everything is within these corners, also in the wind.
+    pub corners: (Vec3, Vec3),
+    /// Length of a leaf, or width of a blade, in metres.
+    pub size: f32,
+    /// Width of a leaf as a part of its length.
+    pub width: f32,
+    /// The texture has so many pictures of leaves side by side, and one below the other.
+    pub pictures: (u32, u32),
+    /// Multiplies the colour of the texture.
+    pub tint: Vec3,
+    pub cast_shadows: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum FoliageKind {
+    /// Each of these leaves of `ModelData::leaves` once. Any first part of them must look like the whole. The last
+    /// ones should be those that are the hardest to see, inside of the crown.
+    Leaves(Range<u32>),
+    /// Whole trees at these places of `ModelData::seeds`, with so many leaves each. `Foliage::size` and the
+    /// leaves are for a tree of 1 m.
+    Trees { seeds: Range<u32>, leaves: u32 },
+    /// Grass blades around these places.
+    Grass { seeds: Range<u32>, blades: u32 },
+}
+
+impl FoliageKind {
+    /// The number of leaves or blades.
+    pub fn count(&self) -> usize {
+        match self {
+            Self::Leaves(leaves) => leaves.len(),
+            Self::Trees { seeds, leaves } => seeds.len() * *leaves as usize,
+            Self::Grass { seeds, blades } => seeds.len() * *blades as usize,
+        }
+    }
+}
+
+/// Moves plants.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wind {
+    /// In metres per second. Its y is ignored.
+    pub velocity: Vec3,
+    /// In seconds, from any start.
+    pub time: f32,
 }
 
 /// Meshes that share their buffers, with their materials and a tree of nodes that moves them.
@@ -28,10 +130,13 @@ pub struct ModelData<'a> {
     pub nodes: Vec<Node>,
     pub materials: Vec<Material>,
     pub textures: Vec<Texture<'a>>,
+    pub foliage: Vec<Foliage>,
+    pub leaves: Vec<Leaf>,
+    pub seeds: Vec<Seed>,
 }
 
 impl ModelData<'_> {
-    /// Of all meshes, without their simpler versions.
+    /// Of all meshes, without their simpler versions and without foliage.
     pub fn triangles(&self) -> usize {
         let counts = self.meshes.iter().map(|mesh| mesh.index_count as usize / 3);
         counts.sum()
@@ -145,6 +250,8 @@ pub struct Material {
     /// Not 0 for a picture of many small leaves, which are lit as if they pointed in all directions.
     /// The size of the plant, which does not shade itself.
     pub leaves: f32,
+    /// For the leaves and blades of `Foliage`.
+    pub foliage: bool,
     /// Mirrors fully, even where it is clear. For blended surfaces.
     pub glass: bool,
     /// Light that a white part gives off by itself. A white wall in the sun at noon has about 1.
@@ -219,6 +326,7 @@ impl Material {
         coat_roughness: 0.1,
         translucency: 0.0,
         leaves: 0.0,
+        foliage: false,
         glass: false,
         emissive: 0.0,
     };

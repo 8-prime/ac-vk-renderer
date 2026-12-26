@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use acvk_content::kn5::{Kind, Kn5};
 use acvk_content::models::Files;
-use acvk_content::world::World;
+use acvk_content::plants::Pictures;
+use acvk_content::world::{Track, World};
 use acvk_renderer::scene::{Camera, Light};
 use acvk_renderer::{Instance, Model};
 use acvk_state::{Car, State};
@@ -167,11 +168,15 @@ fn car_on_track() {
     let Some(assets) = common::assets() else {
         return;
     };
+    // The reference has them.
+    if Pictures::load().directory().is_none() {
+        eprintln!("skipped: run scripts/setup-assets.sh");
+        return;
+    }
     let mut offscreen = Offscreen::new(960, 540);
-    let track_files = Files::track(&track(&assets)).unwrap();
-    let ground = load(&offscreen, &track_files);
+    let (ground, _) = Track::load(&offscreen.renderer, &track(&assets)).unwrap();
     let model = load(&offscreen, &Files::car(&car(&assets), Some(SKIN)).unwrap());
-    let (ground_transforms, transforms) = (ground.transforms(), model.transforms());
+    let transforms = model.transforms();
 
     let start = hotlap_start(&track(&assets));
     let root = Mat4::from_translation(start) * Mat4::from_rotation_y(211_f32.to_radians());
@@ -184,27 +189,28 @@ fn car_on_track() {
         transforms: &transforms,
         fixed: false,
     };
-    let empty = still(&ground, &ground_transforms);
+    let empty = ground.instances();
+    let full: Vec<_> = empty.iter().copied().chain([car]).collect();
     let camera = Camera::look_at(
         start + Vec3::new(4.5, 1.5, -4.8),
         start + Vec3::new(0., 0.6, 0.),
         0.8,
     );
-    let picture = offscreen.render(&camera, &light, &[empty, car]);
+    let picture = offscreen.render(&camera, &light, &full);
     compare(&picture, "car-on-track");
     let camera = Camera {
         near: 1.,
         ..Camera::look_at(Vec3::new(0., 120., -250.), Vec3::ZERO, 1.)
     };
-    compare(&offscreen.render(&camera, &light, &[empty]), "track");
+    compare(&offscreen.render(&camera, &light, &empty), "track");
 
     // From above: the car's shadow falls away from the sun, on asphalt, which is grey.
     let camera = Camera {
         up: Vec3::Z,
         ..Camera::look_at(start + Vec3::Y * 30., start, 0.4)
     };
-    let without = offscreen.render(&camera, &light, &[empty]);
-    let with = offscreen.render(&camera, &light, &[empty, car]);
+    let without = offscreen.render(&camera, &light, &empty);
+    let with = offscreen.render(&camera, &light, &full);
     // Next to the start.
     let [r, g, b] = without.pixel(480, 330);
     assert!(
@@ -261,10 +267,10 @@ fn the_state_places_car_and_camera() {
     let renderer = &mut offscreen.renderer;
     let (track, car) = (track(&assets), car(&assets));
     let (mut world, log) = World::load(renderer, &track, &car, Some(SKIN)).unwrap();
-    assert_eq!(log.len(), 3, "{log:?}");
-    let ground = load(&offscreen, &Files::track(&track).unwrap());
+    assert!(log.iter().any(|line| line.starts_with("car: ")), "{log:?}");
+    let (ground, _) = Track::load(&offscreen.renderer, &track).unwrap();
     let model = load(&offscreen, &Files::car(&car, Some(SKIN)).unwrap());
-    let (ground_transforms, mut transforms) = (ground.transforms(), model.transforms());
+    let mut transforms = model.transforms();
 
     let at = Vec3::new(-20., 5., -28.);
     let body = Mat4::from_translation(at) * Mat4::from_rotation_y(2.5);
@@ -276,7 +282,7 @@ fn the_state_places_car_and_camera() {
         version: acvk_state::VERSION,
         sequence: 0,
         frame: 0,
-        reserved: 0,
+        time: 0.0,
         camera: acvk_state::Camera {
             eye: (at + Vec3::new(5., 1.5, 0.)).to_array(),
             forward: [-5., -1., 0.],
@@ -299,7 +305,8 @@ fn the_state_places_car_and_camera() {
             transforms,
             fixed: false,
         };
-        offscreen.render(&camera, &light, &[still(&ground, &ground_transforms), car])
+        let instances: Vec<_> = ground.instances().into_iter().chain([car]).collect();
+        offscreen.render(&camera, &light, &instances)
     };
     let plain = expected(&mut offscreen, &transforms);
     assert!(

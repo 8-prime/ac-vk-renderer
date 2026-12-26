@@ -21,6 +21,8 @@ layout(location = 1) in vec3 vertex_normal;
 layout(location = 2) in vec2 uv;
 layout(location = 3) in vec3 vertex_tangent;
 layout(location = 4) flat in uint material_index;
+// A factor for the colour, and how much of the surroundings a plant leaves open.
+layout(location = 5) in vec4 tint;
 
 layout(location = 0) out vec4 result;
 
@@ -245,6 +247,7 @@ void main() {
     float strong = (highest - lowest) / max(highest, 1e-3);
     float metallic = material.metallic * (1.0 - smoothstep(0.45, 0.75, strong));
     color.rgb = clamp(color.rgb * material.albedo * mix(1.0, material.metal_gain, metallic), 0.0, 1.0);
+    color.rgb = clamp(color.rgb * tint.rgb, 0.0, 1.0);
     s.color = color.rgb * (1.0 - metallic);
     s.reflectance = mix(vec3(material.reflectance * mix(0.4, 1.0, reflects)), color.rgb, metallic);
 
@@ -257,6 +260,11 @@ void main() {
     if (HAS_OCCLUSION && frame.has_occlusion != 0) {
         occlusion = texelFetch(occlusion_map, ivec2(gl_FragCoord.xy), 0).r;
     }
+    if ((material.flags & FOLIAGE) != 0) {
+        // Leaves are not walls: light comes through between them.
+        occlusion = mix(1.0, occlusion, 0.5);
+    }
+    occlusion *= tint.a;
     Shine light = shine(s, to_sun, frame.sun.rgb * lit, occlusion);
     light.matt += s.color * material.emissive;
 

@@ -26,6 +26,7 @@ fn sphere(data: &mut ModelData, center: Vec3, radius: f32, rings: u32) -> (u32, 
                 normal,
                 uv: Vec2::new(u, v),
                 tangent: Vec3::ZERO,
+                sway: Default::default(),
             });
         }
     }
@@ -81,6 +82,7 @@ fn block(low: Vec3, high: Vec3, material: Material) -> ModelData<'static> {
                     normal,
                     uv: Vec2::ZERO,
                     tangent: right,
+                    sway: Default::default(),
                 });
             }
             data.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));

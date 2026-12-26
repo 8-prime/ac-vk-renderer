@@ -352,6 +352,7 @@ impl<'a> Reader<'a> {
                 normal: Vec3::new(nx, ny, nz),
                 uv: Vec2::new(u, v),
                 tangent: Vec3::new(tx, ty, tz),
+                sway: Default::default(),
             })
         })?;
         let indices = self.list(2, |r| r.array().map(u16::from_le_bytes))?;

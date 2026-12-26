@@ -9,7 +9,7 @@ use crate::culling::Statistics;
 use crate::environment::Environment;
 use crate::frame::{Instance, MAX_PROBES};
 use crate::passes::{Passes, Timer};
-use crate::scene::{Camera, Light};
+use crate::scene::{Camera, Light, Wind};
 use crate::storage::Storage;
 use crate::view::SceneView;
 use crate::{Device, Image, Result};
@@ -23,6 +23,10 @@ pub struct Settings {
     pub shadow_size: u32,
     /// How many pixels a simpler version of a mesh may be off.
     pub lod_error: f32,
+    /// Leaves are not drawn smaller than so many pixels. Far away, fewer and larger ones take their place.
+    pub leaf_size: f32,
+    /// How far from the camera there are blades of grass, in metres.
+    pub grass_reach: f32,
     /// Leave out what is hidden behind other things. Only tests turn this off.
     pub occlusion_culling: bool,
     pub occlusion: Occlusion,
@@ -53,6 +57,8 @@ impl Default for Settings {
             samples: 4,
             shadow_size: 4096,
             lod_error: 0.5,
+            leaf_size: 5.0,
+            grass_reach: 100.0,
             occlusion_culling: true,
             occlusion: Occlusion::Fine,
             probe_sides: 1,
@@ -70,6 +76,7 @@ pub struct SceneRenderer {
     view: SceneView,
     environment: Environment,
     timer: Timer,
+    wind: Wind,
 }
 
 impl SceneRenderer {
@@ -91,6 +98,7 @@ impl SceneRenderer {
             view: SceneView::new(device, &storage, layouts, format, extent, settings)?,
             environment,
             timer: Timer::new(device)?,
+            wind: Wind::default(),
             storage,
         })
     }
@@ -98,6 +106,11 @@ impl SceneRenderer {
     /// For images of another size from now on. Waits until the GPU is idle.
     pub fn resize(&mut self, extent: vk::Extent2D) -> Result<()> {
         self.view.resize(extent)
+    }
+
+    /// From the next frame on. There is none at first.
+    pub fn set_wind(&mut self, wind: Wind) {
+        self.wind = wind;
     }
 
     /// The most places that `set_probes` takes.
@@ -163,7 +176,7 @@ impl SceneRenderer {
         let lighting = self.environment.lighting(light);
         let frame = self
             .view
-            .upload(&mut passes, camera, &lighting, instances)?;
+            .upload(&mut passes, camera, &lighting, &self.wind, instances)?;
         self.environment
             .record(&mut passes, frame, light, instances)?;
         let lighting = self.environment.lighting(light);

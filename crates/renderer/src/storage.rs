@@ -10,7 +10,7 @@ use glam::{Vec2, Vec3};
 
 use crate::buffer::{Buffer, Plain, bytes};
 use crate::device::Owned;
-use crate::scene::{Texture, Vertex};
+use crate::scene::{Leaf, Seed, Texture, Vertex};
 use crate::{Commands, Device, Image, Result};
 
 /// Levels of detail of a mesh.
@@ -40,6 +40,16 @@ pub(crate) struct GpuMesh {
     pub distances: Vec2,
     pub lod_count: u32,
     pub casts_shadows: u32,
+    /// The rest is for foliage. All zeros else.
+    pub kind: u32,
+    pub first: u32,
+    pub seeds: u32,
+    pub items: u32,
+    pub tint: Vec3,
+    pub size: f32,
+    pub pictures: Vec2,
+    pub width: f32,
+    pub unused: f32,
     pub lods: [GpuLod; MAX_LODS],
 }
 
@@ -70,6 +80,8 @@ pub(crate) struct GpuMaterial {
 unsafe impl Plain for GpuMesh {}
 unsafe impl Plain for GpuMaterial {}
 unsafe impl Plain for Vertex {}
+unsafe impl Plain for Leaf {}
+unsafe impl Plain for Seed {}
 
 pub(crate) struct Storage {
     device: Arc<Device>,
@@ -87,6 +99,10 @@ pub(crate) struct Arrays {
     pub indices: Array<u32>,
     pub meshes: Array<GpuMesh>,
     pub materials: Array<GpuMaterial>,
+    pub leaves: Array<Leaf>,
+    pub seeds: Array<Seed>,
+    /// Where the indices of `Pattern::ALL` start, once there is foliage.
+    patterns: Option<u32>,
     textures: Ranges,
 }
 
@@ -97,6 +113,8 @@ pub(crate) struct Parts {
     pub indices: Range<u32>,
     pub meshes: Range<u32>,
     pub materials: Range<u32>,
+    pub leaves: Range<u32>,
+    pub seeds: Range<u32>,
     pub textures: Range<u32>,
 }
 
@@ -121,7 +139,7 @@ impl Storage {
             .binding(0)
             .descriptor_type(kind)
             .descriptor_count(MAX_TEXTURES)
-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
+            .stage_flags(vk::ShaderStageFlags::FRAGMENT | vk::ShaderStageFlags::VERTEX)];
         // New models may add textures while a frame with others is drawn.
         let flags = [vk::DescriptorBindingFlags::PARTIALLY_BOUND
             | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND
@@ -156,6 +174,9 @@ impl Storage {
                 indices: Array::new(device, vk::BufferUsageFlags::INDEX_BUFFER, 1 << 18)?,
                 meshes: Array::new(device, storage, 1 << 10)?,
                 materials: Array::new(device, storage, 1 << 8)?,
+                leaves: Array::new(device, storage, 1 << 8)?,
+                seeds: Array::new(device, storage, 1 << 8)?,
+                patterns: None,
                 textures: Ranges::new(MAX_TEXTURES),
             }),
         };
@@ -217,7 +238,65 @@ impl Storage {
         arrays.indices.ranges.free(parts.indices.clone());
         arrays.meshes.ranges.free(parts.meshes.clone());
         arrays.materials.ranges.free(parts.materials.clone());
+        arrays.leaves.ranges.free(parts.leaves.clone());
+        arrays.seeds.ranges.free(parts.seeds.clone());
         arrays.textures.free(parts.textures.clone());
+    }
+}
+
+/// The triangles between the corners that foliage.vert makes up, repeated for each leaf or blade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pattern {
+    Leaf,
+    SimpleLeaf,
+    Blade,
+    SimpleBlade,
+}
+
+impl Pattern {
+    /// The most leaves or blades that one mesh may have.
+    pub const ITEMS: u32 = 1 << 16;
+    const ALL: [Self; 4] = [Self::Leaf, Self::SimpleLeaf, Self::Blade, Self::SimpleBlade];
+
+    /// The corners of each item, and the triangles between them.
+    fn shape(self) -> (u32, &'static [u32]) {
+        match self {
+            Self::Leaf => (6, &[0, 2, 4, 0, 4, 5, 0, 5, 3, 0, 3, 1]),
+            Self::SimpleLeaf => (6, &[0, 2, 5, 0, 5, 1]),
+            Self::Blade => (7, &[0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6]),
+            Self::SimpleBlade => (7, &[0, 1, 6]),
+        }
+    }
+
+    pub fn indices_per_item(self) -> u32 {
+        self.shape().1.len() as u32
+    }
+}
+
+impl Arrays {
+    /// The place of the pattern's first index.
+    pub fn pattern(
+        &mut self,
+        device: &Arc<Device>,
+        commands: &mut Commands,
+        pattern: Pattern,
+    ) -> Result<u32> {
+        let first = match self.patterns {
+            Some(first) => first,
+            None => {
+                let all = Pattern::ALL.iter().flat_map(|pattern| {
+                    let (corners, shape) = pattern.shape();
+                    (0..Pattern::ITEMS)
+                        .flat_map(move |item| shape.iter().map(move |i| item * corners + i))
+                });
+                let all: Vec<u32> = all.collect();
+                let place = self.indices.add(device, commands, &all)?;
+                *self.patterns.insert(place.start)
+            }
+        };
+        let before = Pattern::ALL.iter().take_while(|other| **other != pattern);
+        let before: u32 = before.map(|other| other.indices_per_item()).sum();
+        Ok(first + before * Pattern::ITEMS)
     }
 }
 
