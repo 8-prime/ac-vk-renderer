@@ -122,5 +122,6 @@
   - Test with 100 lights. AC's track files may not say where lights are; if so, use the rules file.
 - [x] T-083 Add night sky and exposure for dark scenes
   - Also bloom, and the sky's computation in a thread, as a moving sun costs tens of milliseconds per step.
-- [ ] T-084 Check the whole look through the DLL in the test app, and update README and docs
-- [ ] T-085 Ask the user for the final benchmark run and to accept the final views
+- [x] T-084 Check the whole look through the DLL in the test app, and update README and docs
+- [~] T-085 Ask the user for the final benchmark run and to accept the final views
+  - Asked in iteration 5, with the PR of milestone 10. The same run answers T-051 and T-071.

@@ -77,3 +77,14 @@ merge. That merge is the last open point of the definition of done; then report 
   run. After an intended change, look at the new pictures and use `ACVK_BLESS=1`.
 - `kn5_info --details` and `render` (examples of `acvk-content`) are the tools to inspect models.
 - The test flake noted in iteration 4 did not occur.
+
+## Iteration 6 (2026-12-25)
+Worked on: planning with the user, no tasks
+Outcome: continue
+Notes: M5 is merged and the first loop's goal is met. This is a new goal with milestones 6-10. No code
+was changed. Start with T-041 on branch `m6-foundation`, and commit these files first.
+- Read `docs/rendering-plan.md` for the frame design, measurements, asset candidates and views.
+- Bug found in the current renderer, not fixed: hills beyond the shadow box are black (T-047).
+- Pictures from planning are in `out/flatness/`, the code that made them in `out/prototype/`. Both are
+  ignored by git and exist only on this server.
+- Still open for the user: resolution, frame rate and VR. `goal.md` has provisional values.

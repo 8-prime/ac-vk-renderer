@@ -370,7 +370,9 @@ void add_lamps(inout Shine result, Surface s, float outdoors, float occlusion, v
                 mirrored += s.coat * sun_highlight(s.coat_normal, s.to_eye, to_lamp, vec3(s.coat_reflectance),
                     max(s.coat_roughness, 0.09));
             }
-            result.mirrored += mirrored * light * lit * (1.0 - 0.75 * s.grass);
+            // Leaves shade each other, which no shadow map of most lamps knows. Else trees would look frosted.
+            float open = s.leaves || s.translucency > 0.0 ? 0.15 : 1.0 - 0.75 * s.grass;
+            result.mirrored += mirrored * light * lit * open;
         }
     }
 }
