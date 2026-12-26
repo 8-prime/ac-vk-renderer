@@ -174,7 +174,12 @@ fn create(
         .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
         .color_write_mask(rgb);
     let formats: Vec<_> = desc.color.into_iter().chain(desc.more_color).collect();
-    let attachments = vec![attachment; formats.len()];
+    let mut attachments = vec![attachment; formats.len()];
+    if formats.len() > 1 {
+        // A second target is no colour and needs all channels. Both must have the same mask, and with two of them,
+        // nobody reads the first one's alpha.
+        attachments.fill(attachment.color_write_mask(vk::ColorComponentFlags::RGBA));
+    }
     let mut blend = vk::PipelineColorBlendStateCreateInfo::default();
     if desc.color.is_some() {
         blend = blend.attachments(&attachments);

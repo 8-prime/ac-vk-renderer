@@ -43,6 +43,10 @@ pub struct Settings {
     /// Each frame draws the pictures of so many of the car's mirrors that are in view. 0 leaves them with the
     /// reflections that all things have.
     pub mirrors: u32,
+    /// Wet roads mirror what the picture shows, and not only the closest captured places.
+    pub screen_reflections: bool,
+    /// The part of the light that spreads around bright things, as in any lens.
+    pub glow: f32,
     pub output: Output,
 }
 
@@ -76,6 +80,8 @@ impl Default for Settings {
             probe_sides: 1,
             car_sides: 2,
             mirrors: 1,
+            screen_reflections: true,
+            glow: 0.04,
             output: Output::Scene,
         }
     }
@@ -126,6 +132,11 @@ impl SceneRenderer {
     /// From the next frame on. There is none at first.
     pub fn set_wind(&mut self, wind: Wind) {
         self.wind = wind;
+    }
+
+    /// From the next frame on. 0 is a dry track, at 0.5 it is damp, and at 1 much of it has puddles.
+    pub fn set_wetness(&mut self, wetness: f32) {
+        self.environment.wetness = wetness.clamp(0.0, 1.0);
     }
 
     /// The most places that `set_probes` takes.

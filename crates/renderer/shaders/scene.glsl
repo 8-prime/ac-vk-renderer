@@ -92,7 +92,8 @@ struct Material {
     float alpha_ref;
     float detail_scale;
     uint flags;
-    float unused;
+    // How much water it soaks up, from 0 to 1. 0 for things that rain does not change.
+    float porosity;
     vec2 layer_scales[4];
     vec2 detail_normal_scale;
     // Diffuse, normal, detail, layer mask, the four layers, gloss and reflection, detail normal.
@@ -266,6 +267,9 @@ layout(buffer_reference, std430) readonly buffer Frame {
     uint lamp_count;
     // How bright stars are.
     float stars;
+    // The part of the light that spreads around bright things.
+    float glow;
+    uint unused[3];
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // How much of the sky they see, and how bright the things around them are.

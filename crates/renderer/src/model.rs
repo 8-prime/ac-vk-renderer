@@ -309,7 +309,7 @@ fn gpu_material(material: &Material, first_texture: u32) -> GpuMaterial {
         coat_roughness: material.coat_roughness,
         translucency: material.translucency,
         leaves: material.leaves,
-        unused: 0.0,
+        porosity: material.porosity,
         emissive: material.emissive,
         alpha_ref: material.alpha_ref,
         detail_scale: material.detail_scale,

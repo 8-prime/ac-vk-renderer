@@ -117,7 +117,7 @@
 - [x] T-079 Render a live cubemap around the car, a few faces per frame, and reflect it in paint and glass
   - `SceneView` and the sides of probes in `environment.rs` do most of this already.
 - [x] T-080 Render the mirrors
-- [ ] T-081 Add damp and wet roads with puddles, and screen-space reflections that fall back to cubemaps
+- [x] T-081 Add damp and wet roads with puddles, and screen-space reflections that fall back to cubemaps
 - [ ] T-082 Cull lights in clusters, and add headlights, tail lights and track lights
   - Test with 100 lights. AC's track files may not say where lights are; if so, use the rules file.
 - [ ] T-083 Add night sky and exposure for dark scenes

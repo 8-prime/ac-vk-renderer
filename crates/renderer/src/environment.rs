@@ -63,6 +63,7 @@ pub(crate) struct Environment {
     live: Option<LiveCube>,
     car_sides: u32,
     mirrors: Mirrors,
+    pub wetness: f32,
     sides_per_frame: u32,
     catch_up: usize,
     /// The probe that is being captured, and its next side.
@@ -83,6 +84,8 @@ pub(crate) const SMALL_VIEW: Settings = Settings {
     probe_sides: 0,
     car_sides: 0,
     mirrors: 0,
+    screen_reflections: false,
+    glow: 0.0,
     temporal: false,
     output: Output::Scene,
 };
@@ -90,8 +93,8 @@ pub(crate) const SMALL_VIEW: Settings = Settings {
 struct Probe {
     place: Vec3,
     cube: Image,
-    /// The light that it was captured in.
-    light: Option<Light>,
+    /// What it was captured in.
+    seen: Option<Conditions>,
 }
 
 impl ProbeTable {
@@ -134,8 +137,23 @@ impl ProbeTable {
     }
 }
 
+/// What pictures of the surroundings depend on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Conditions {
+    /// Without the exposure.
+    pub light: Light,
+    pub wetness: f32,
+}
+
+impl Conditions {
+    /// How different everything looks: how far apart the suns are, in degrees, or a similar number for the rest.
+    pub fn difference(&self, other: &Self) -> f32 {
+        moved(&self.light, &other.light) + (self.wetness - other.wetness).abs() * 60.0
+    }
+}
+
 /// How far apart two suns are, in degrees. Any other difference counts as a new day.
-pub(crate) fn moved(a: &Light, b: &Light) -> f32 {
+fn moved(a: &Light, b: &Light) -> f32 {
     if (a.sun, a.sky) != (b.sun, b.sky) {
         return 180.0;
     }
@@ -230,8 +248,8 @@ impl Environment {
             (combined, 1, fragment | compute),
             (combined, 1, fragment | compute),
             (combined, cubes, fragment | compute),
-            (vk::DescriptorType::SAMPLER, 1, compute),
-            (combined, 4, fragment),
+            (vk::DescriptorType::SAMPLER, 1, fragment | compute),
+            (combined, 4, fragment | compute),
             (combined, 1, fragment),
             (combined, MAX_MIRRORS as u32, fragment),
         ];
@@ -319,6 +337,7 @@ impl Environment {
             live: None,
             car_sides,
             mirrors: Mirrors::new(mirrors),
+            wetness: 0.0,
             sides_per_frame,
             catch_up: 0,
             current: None,
@@ -351,7 +370,7 @@ impl Environment {
         // Light it, and capture all reflections again.
         self.known = None;
         for probe in &mut self.probes {
-            probe.light = None;
+            probe.seen = None;
         }
         self.current = None;
         self.table = ProbeTable::EMPTY;
@@ -399,7 +418,7 @@ impl Environment {
             self.probes.push(Probe {
                 place: *place,
                 cube,
-                light: None,
+                seen: None,
             });
         }
         Ok(())
@@ -426,7 +445,7 @@ impl Environment {
     }
 
     pub fn missing_probes(&self) -> usize {
-        self.probes.iter().filter(|p| p.light.is_none()).count()
+        self.probes.iter().filter(|p| p.seen.is_none()).count()
     }
 
     /// Decides what `record` does in this frame. Must come before `lighting`.
@@ -463,8 +482,12 @@ impl Environment {
         if self.sky_is_new {
             self.volume.relight(&self.sky, self.sky.sun * light.sun)?;
         }
-        self.choose_jobs(&light, lens.eye);
-        self.prepare_live(&light, instances)?;
+        let now = Conditions {
+            light,
+            wetness: self.wetness,
+        };
+        self.choose_jobs(&now, lens.eye);
+        self.prepare_live(&now, instances)?;
         self.prepare_mirrors(lens, height, instances)
     }
 
@@ -483,7 +506,7 @@ impl Environment {
     }
 
     /// Finds out which sides of the cube around the first thing that moves are drawn.
-    fn prepare_live(&mut self, light: &Light, instances: &[Instance]) -> Result<()> {
+    fn prepare_live(&mut self, now: &Conditions, instances: &[Instance]) -> Result<()> {
         let mut moving = instances.iter().filter(|instance| !instance.fixed);
         let place = moving.find_map(moving_box);
         let place = place.filter(|_| self.car_sides > 0);
@@ -514,25 +537,22 @@ impl Environment {
         if let Some(live) = &mut self.live {
             live.prepare(
                 place.map(|(middle, _)| middle.w_axis.truncate()),
-                light,
+                now,
                 self.car_sides,
             );
         }
         Ok(())
     }
 
-    fn choose_jobs(&mut self, light: &Light, eye: Vec3) {
+    fn choose_jobs(&mut self, now: &Conditions, eye: Vec3) {
         /// A probe is captured again when the sun has moved so far, in degrees.
         const OLD: f32 = 1.0;
         /// And from here on it is not used until then.
         const WRONG: f32 = 10.0;
         let mut changed = false;
         for probe in &mut self.probes {
-            if probe
-                .light
-                .is_some_and(|known| moved(&known, light) > WRONG)
-            {
-                probe.light = None;
+            if probe.seen.is_some_and(|seen| seen.difference(now) > WRONG) {
+                probe.seen = None;
                 changed = true;
             }
         }
@@ -540,10 +560,11 @@ impl Environment {
         let catch_up = std::mem::take(&mut self.catch_up) as u32 * SIDES;
         for _ in 0..catch_up.max(self.sides_per_frame) {
             let next = self.current.take().or_else(|| {
-                let old = self.probes.iter().enumerate().filter(|(_, probe)| {
-                    probe.light.is_none_or(|known| moved(&known, light) > OLD)
-                });
-                let order = |probe: &Probe| (probe.light.is_some(), probe.place.distance(eye));
+                let old =
+                    self.probes.iter().enumerate().filter(|(_, probe)| {
+                        probe.seen.is_none_or(|seen| seen.difference(now) > OLD)
+                    });
+                let order = |probe: &Probe| (probe.seen.is_some(), probe.place.distance(eye));
                 let first =
                     old.min_by(|(_, a), (_, b)| order(a).partial_cmp(&order(b)).expect("no NaN"));
                 first.map(|(i, _)| (i, 0))
@@ -555,7 +576,7 @@ impl Environment {
             if side + 1 < SIDES {
                 self.current = Some((probe, side + 1));
             } else {
-                self.probes[probe].light = Some(*light);
+                self.probes[probe].seen = Some(*now);
                 changed = true;
             }
         }
@@ -563,7 +584,7 @@ impl Environment {
             let places: Vec<_> = self
                 .probes
                 .iter()
-                .map(|probe| (probe.place, probe.light.is_some()))
+                .map(|probe| (probe.place, probe.seen.is_some()))
                 .collect();
             self.table = ProbeTable::new(&places);
         }
@@ -585,6 +606,7 @@ impl Environment {
             sun_disc: true,
             hide_moving: false,
             live: self.live.as_ref().map_or(Vec4::ZERO, LiveCube::place),
+            wetness: self.wetness,
             mirrors: self.mirrors.pictures(),
             to_car: self.mirrors.to_car(),
             set: self.set,

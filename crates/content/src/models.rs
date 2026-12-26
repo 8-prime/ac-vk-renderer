@@ -16,6 +16,7 @@ use crate::{Result, dds, ini, lod, materials};
 
 /// Files that models are made from. Must live as long as the models' data, which borrows from it.
 pub struct Files {
+    is_car: bool,
     kn5: Vec<(Vec<u8>, Mat4)>,
     /// Replace textures of the same name. Names are in lower case.
     textures: HashMap<String, Vec<u8>>,
@@ -53,6 +54,7 @@ impl Files {
             }
         }
         Ok(Self {
+            is_car: true,
             kn5: vec![(read(&model)?, Mat4::IDENTITY)],
             textures,
             trees: Vec::new(),
@@ -68,6 +70,7 @@ impl Files {
         }
         let name = directory.file_name().unwrap_or_default().to_string_lossy();
         Ok(Self {
+            is_car: false,
             kn5,
             textures: HashMap::new(),
             trees: cards::rules(&name.to_lowercase()),
@@ -80,6 +83,11 @@ impl Files {
         let mut builder = Builder::default();
         for (data, transform) in &self.kn5 {
             builder.add(&Kn5::parse(data)?, *transform, &self.textures);
+        }
+        if self.is_car {
+            // Inside of it is dry, and drops on the paint are something else.
+            let materials = builder.model.materials.iter_mut();
+            materials.for_each(|material| material.porosity = 0.0);
         }
         lod::add(&mut builder.model);
         Ok((builder.model, builder.remarks))

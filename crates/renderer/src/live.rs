@@ -6,11 +6,11 @@ use std::ops::Range;
 use glam::{Vec3, Vec4};
 
 use crate::cubes::{CubeMaker, SIDES, side_camera};
-use crate::environment::moved;
+use crate::environment::Conditions;
 use crate::frame::Instance;
 use crate::lens::Lens;
 use crate::passes::Passes;
-use crate::scene::{Light, Wind};
+use crate::scene::Wind;
 use crate::view::{Lighting, SceneView};
 use crate::{Image, Result};
 
@@ -18,8 +18,8 @@ pub(crate) struct LiveCube {
     pub maker: CubeMaker,
     pub view: SceneView,
     pub cube: Image,
-    /// Where it was captured last, and the light then. `None` if some sides are too old.
-    pub known: Option<(Vec3, Light)>,
+    /// Where it was captured last, and in what. `None` if some sides are too old.
+    pub known: Option<(Vec3, Conditions)>,
     /// The side whose turn it is.
     pub next: u32,
     /// For this frame, counted beyond the last side.
@@ -31,7 +31,7 @@ impl LiveCube {
     pub const SIZE: u32 = 256;
 
     /// Chooses the sides for this frame. `place` is the middle of the car, if there is one.
-    pub fn prepare(&mut self, place: Option<Vec3>, light: &Light, sides: u32) {
+    pub fn prepare(&mut self, place: Option<Vec3>, now: &Conditions, sides: u32) {
         /// From here on, the old sides are of no use: metres, and degrees of the sun.
         const JUMP: (f32, f32) = (5.0, 5.0);
         let Some(place) = place else {
@@ -39,13 +39,13 @@ impl LiveCube {
             self.jobs = 0..0;
             return;
         };
-        let fresh = self.known.is_some_and(|(last, last_light)| {
-            place.distance(last) < JUMP.0 && moved(&last_light, light) < JUMP.1
+        let fresh = self.known.is_some_and(|(last, seen)| {
+            place.distance(last) < JUMP.0 && seen.difference(now) < JUMP.1
         });
         let count = if fresh { sides.min(SIDES) } else { SIDES };
         self.jobs = self.next..self.next + count;
         self.next = (self.next + count) % SIDES;
-        self.known = Some((place, *light));
+        self.known = Some((place, *now));
     }
 
     /// For `Lighting::live`.

@@ -31,6 +31,7 @@ fn main() -> Result<()> {
     let (mut fov, mut heading, mut size) = (45.0_f32, 0.0_f32, (1280, 720));
     let mut light = Light::default();
     let mut probes = 4;
+    let mut wetness = 0.0;
     let mut wind = Wind::default();
     let mut settings = Settings::default();
     while let Some(name) = args.next() {
@@ -79,6 +80,10 @@ fn main() -> Result<()> {
             "--grass-reach" => settings.grass_reach = value.parse()?,
             // How many sides of the car's surroundings are captured per frame. 0 turns that off.
             "--car-sides" => settings.car_sides = value.parse()?,
+            // From 0 to 1.
+            "--wet" => wetness = value.parse()?,
+            "--screen-reflections" => settings.screen_reflections = value.parse()?,
+            "--glow" => settings.glow = value.parse()?,
             "--mirrors" => settings.mirrors = value.parse()?,
             "--samples" => settings.samples = value.parse()?,
             "--shadow-size" => settings.shadow_size = value.parse()?,
@@ -156,6 +161,7 @@ fn main() -> Result<()> {
         renderer.catch_up(probes);
     }
     renderer.set_wind(wind);
+    renderer.set_wetness(wetness);
     let camera = Camera::look_at(eye, target, fov.to_radians());
     let mut commands = Commands::new(&device)?;
     let start = Instant::now();

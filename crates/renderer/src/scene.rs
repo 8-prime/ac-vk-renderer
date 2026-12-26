@@ -257,6 +257,8 @@ pub struct Material {
     /// Shows a picture of its own of what is behind the car, as if the driver had adjusted it. Only on models that
     /// move, elsewhere it is a surface like any other.
     pub mirror: bool,
+    /// How much water the surface soaks up, from 0 to 1. Rain changes nothing where it is 0.
+    pub porosity: f32,
     /// Light that a white part gives off by itself. A white wall in the sun at noon has about 1.
     pub emissive: f32,
 }
@@ -332,6 +334,7 @@ impl Material {
         foliage: false,
         glass: false,
         mirror: false,
+        porosity: 0.0,
         emissive: 0.0,
     };
 }
