@@ -58,7 +58,7 @@
 - [x] T-049 Test a synthetic scene with 10 million triangles through all passes
 - [x] T-050 Add the benchmark: fixed camera paths, GPU timestamps per pass, a short text report
   - Native Linux and Windows, no AC needed at run time beyond its files. One documented command.
-- [!] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target (blocked: the user is away from the PC and will run it later; blocks nothing before T-071)
+- [x] T-051 Ask the user for a run on the RTX 4070 Super, and to confirm the performance target
   - Asked in iteration 1 of this loop. `scripts/build-bench.sh` makes `out/bench/acvk-bench.exe`.
 
 ## M7: Light, sky and materials
@@ -99,7 +99,8 @@
 - [ ] T-070 Apply the same to fences and tyre walls if T-069 worked well
   - Deferred, not part of M8's criteria. T-069 worked, but took its own code for each part. Do it after M9 if
     the user misses it; fences shimmer, which T-077 looks at anyway.
-- [!] T-071 Ask the user for a benchmark run with trees and grass, and tune to the target (blocked: needs a run on the user's PC)
+- [x] T-071 Ask the user for a benchmark run with trees and grass, and tune to the target
+  - Measured, see D-040. The target is missed; the tuning moved to M11.
 
 ## M9: Shadows, occlusion and anti-aliasing
 - [x] T-072 Soften shadows with distance from the caster, and add contact shadows
@@ -123,5 +124,23 @@
 - [x] T-083 Add night sky and exposure for dark scenes
   - Also bloom, and the sky's computation in a thread, as a moving sun costs tens of milliseconds per step.
 - [x] T-084 Check the whole look through the DLL in the test app, and update README and docs
-- [~] T-085 Ask the user for the final benchmark run and to accept the final views
+- [x] T-085 Ask the user for the final benchmark run and to accept the final views
   - Asked in iteration 5, with the PR of milestone 10. The same run answers T-051 and T-071.
+  - Views accepted and PR #10 merged. The numbers are not accepted as final (D-040), see M11.
+
+## M11: Performance
+Times are means on the RTX 4070 Super (D-040). Do not estimate GPU speed from lavapipe. If it is unclear which
+change helps, give the user variants to run. Turning off mirrors and live reflections is not enough: the
+chase view would still take 10.3 ms.
+- [ ] T-087 Make the scene pass cheaper (6.1 ms chase, 4.0 cockpit; the largest cost)
+- [ ] T-088 Make ambient occlusion cheaper (1.9 ms; the fast setting takes 0.8)
+  - Show the user both before changing the default.
+- [ ] T-089 Make the car's live reflections and the mirrors cheaper (1.5 + 0.8 ms)
+- [ ] T-090 Make the water pass cheaper in the chase view (5.0 ms, against 0.6 in the cockpit)
+- [ ] T-091 Remove the mirror peaks at night in the chase view (mean 3.1 ms, 95 % 10.1, worst 19.6)
+- [ ] T-092 Make shadows at night cheaper (mean 1.1 ms, 95 % 3.2)
+- [ ] T-093 Let the benchmark run only chosen settings, and correct its help: a full run takes about 5 minutes, not one
+- [ ] T-094 Find the cause of white flecks on the car's paint and glass in the dark
+  - Seen by the user in real AC with the sun below the horizon, brake lights on and track lamps off.
+    Their picture: `out/m11/flecks-real-ac.png`. Reproduce it offscreen; real AC stays a non-goal.
+- [ ] T-095 Ask the user for a new benchmark run

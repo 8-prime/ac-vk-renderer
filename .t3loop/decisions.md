@@ -344,3 +344,31 @@ Status: accepted
 Context: The DLL must know sun, wetness and lamps of the game.
 Decision: Three fields at the end of the record (`docs/state.md`), and version 2.
 Consequences: A writer of version 1 is ignored.
+
+## D-040: The performance target is confirmed, and missed so far
+Date: 2026-12-26
+Status: accepted
+Context: The user ran the benchmark of M10 on the RTX 4070 Super: native Linux build, driver 620.85.02, 2560x1440, 1200 frames
+per run. Total GPU time in ms:
+
+| Run | Chase mean / 95 % | Cockpit mean / 95 % |
+|---|---|---|
+| normal | 12.8 / 15.4 | 10.4 / 12.0 |
+| 1 sample per pixel | 10.0 / 13.3 | 8.3 / 10.2 |
+| fast occlusion | 12.4 / 15.5 | 9.5 / 11.2 |
+| temporal | 14.0 / 17.0 | 11.9 / 13.9 |
+| half-size shadow maps | 11.9 / 14.4 | 10.0 / 11.7 |
+| wet | 18.3 / 22.0 | 11.2 / 13.1 |
+| wet night, all lamps | 23.7 / 33.1 | 12.4 / 16.6 |
+| no mirrors or live reflections | 10.3 / 12.6 | 8.4 / 10.0 |
+
+Decision: At 2560x1440 with 4x MSAA and default settings, in the chase and the cockpit view, the mean is at most 8.3 ms on a dry day,
+and at most 11.1 ms when wet and on a wet night. The user does not accept the numbers above as final.
+Consequences: M11 is added for performance. M6 and M10 are done all the same, as their benchmark has been run.
+
+## D-041: Temporal anti-aliasing stays off by default
+Date: 2026-12-26
+Status: accepted
+Context: Asked since M9 (D-033). In the run of D-040 it adds 1.2 ms in the chase view and 1.5 ms in the cockpit.
+Decision: The user keeps it off by default.
+Consequences: Look at it again once the target of D-040 is met.

@@ -71,8 +71,14 @@ the user can reach the PC: remind them at the end of M10. M10 goes on branch `m1
 ## Iteration 5 of the loop "Renderer improvements" (2026-12-26)
 Worked on: T-079 to T-085
 Outcome: continue
-Notes: M10 is built on branch `m10-reflections-night` (D-035 to D-039). What is left needs the user: the review of the PR and the
-benchmark on the RTX 4070 Super (T-051, T-071, T-085), which now also measures a wet track and a night.
+Notes: M10 is built on branch `m10-reflections-night` (D-035 to D-039). The user accepted the look, merged PR #10 and ran the benchmark
+on the RTX 4070 Super. The target is confirmed but missed (D-040), so the user added M11. It goes on branch `m11-performance`, which
+exists. Nothing of M11 is started. T-093 first makes later runs of the user shorter.
+- The full report `acvk-bench.txt` did not arrive in this container. D-040 and M11's tasks have all numbers we got; ask for the
+  file if times of other passes are needed.
+- Another thread runs the DLL in real AC on the user's PC, not committed yet, on its own branch. It changes `crates/hook` (`context.rs`,
+  `dll.rs`, `filter.rs`, `lib.rs`, `log.rs`, `swapchain.rs`, new `proxy.rs`), `README.md` and `docs/real-ac.md`. Avoid these files where possible.
+- Known and not in M11: some bushes look greyish under lamps on a wet night. The cause is not found.
 - `docs/renderer.md` describes the car's live cube, mirrors, water, lamps, night and glow, with their known gaps.
 - `scene.frag` is now `surface.glsl`, included by `scene.frag` and `scene_water.frag`. `mirrors.rs`, `live.rs`, `lamps.rs`, `lens.rs` and `cubes.rs`
   are new in the renderer, `lamps.rs` in `content`.
