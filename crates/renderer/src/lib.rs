@@ -10,6 +10,7 @@ mod device;
 mod environment;
 mod frame;
 mod image;
+mod lamps;
 mod lens;
 mod live;
 mod mirrors;

@@ -67,6 +67,9 @@ pub fn state(frame: u32) -> State {
             wheels,
             rolled: [driven / WHEELS[0].y; 4],
         },
+        sun: [0.0; 3],
+        wetness: 0.0,
+        lights: 0,
     }
 }
 

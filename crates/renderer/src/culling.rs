@@ -192,6 +192,9 @@ impl Culling {
             totals: self.buffers.totals.address,
             draws: self.buffers.draws.address,
             bricks: 0,
+            lamps: 0,
+            lamp_cells: 0,
+            unused: 0,
         }
     }
 

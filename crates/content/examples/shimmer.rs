@@ -216,7 +216,7 @@ fn main() -> Result<()> {
     for (name, settings, size) in all.chain(variants.map(|(n, s)| (n, s, extent))) {
         let mut drawer = Drawer::new(&device, size, settings)?;
         let (track, _) = Track::load(&mut drawer.renderer, Path::new(&track))?;
-        let instances = track.instances();
+        let instances = track.instances(false);
         for (view, (view_name, eye, target, fov)) in VIEWS.into_iter().enumerate() {
             let mut pictures = Vec::new();
             if only.as_ref().is_none_or(|only| only == view_name) {

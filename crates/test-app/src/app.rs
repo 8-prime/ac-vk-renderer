@@ -42,7 +42,12 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
         }
 
         if let Some(state) = &mut state {
-            state.write(&drive::state(frame));
+            state.write(&acvk_state::State {
+                sun: options.sun,
+                wetness: options.wetness,
+                lights: options.lights,
+                ..drive::state(frame)
+            });
         }
         let scene = content::scene(frame, size);
         gpu.draw_scene(&scene, options.direct, true)?;

@@ -9,6 +9,7 @@ use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 
 use crate::kn5::{Blend, Kind, Kn5, Material, Mesh, Node};
+use crate::lamps::{self, MastRule};
 use crate::plants::cards::{self, Card, PlacedTree, TreeRule};
 use crate::plants::{Pictures, forest, grass};
 use crate::rails::{self, RailRule, Strip, Version};
@@ -23,6 +24,7 @@ pub struct Files {
     /// Which of the pictures of trees on a track we know.
     trees: Vec<TreeRule>,
     rails: Vec<RailRule>,
+    masts: Vec<MastRule>,
 }
 
 /// A track with plants of its own.
@@ -30,6 +32,9 @@ pub struct TrackData<'a> {
     /// With grass and distant forests.
     pub model: ModelData<'a>,
     pub(crate) trees: Vec<PlacedTree>,
+    /// Where cars stand in the pits.
+    pub(crate) pits: Vec<Vec3>,
+    pub(crate) masts: Vec<MastRule>,
     pub remarks: Vec<String>,
 }
 
@@ -59,6 +64,7 @@ impl Files {
             textures,
             trees: Vec::new(),
             rails: Vec::new(),
+            masts: Vec::new(),
         })
     }
 
@@ -75,12 +81,16 @@ impl Files {
             textures: HashMap::new(),
             trees: cards::rules(&name.to_lowercase()),
             rails: rails::rules(&name.to_lowercase()),
+            masts: lamps::rules(&name.to_lowercase()),
         })
     }
 
     /// Returns the model and remarks about things that are missing or were left out.
     pub fn model(&self) -> Result<(ModelData<'_>, Vec<String>)> {
-        let mut builder = Builder::default();
+        let mut builder = Builder {
+            is_car: self.is_car,
+            ..Default::default()
+        };
         for (data, transform) in &self.kn5 {
             builder.add(&Kn5::parse(data)?, *transform, &self.textures);
         }
@@ -112,6 +122,7 @@ impl Files {
             mut model,
             mut remarks,
             cards,
+            pits,
             ..
         } = builder;
         let cards = cards.expect("set above");
@@ -136,6 +147,8 @@ impl Files {
         Ok(TrackData {
             model,
             trees,
+            pits,
+            masts: self.masts.clone(),
             remarks,
         })
     }
@@ -194,6 +207,10 @@ struct Builder<'a> {
     cards: Option<Cards<'a>>,
     /// What the materials of the current file are.
     replaced: Vec<Replaced>,
+    is_car: bool,
+    /// Materials that shine, made from others.
+    lenses: HashMap<(usize, scene::Lens), usize>,
+    pits: Vec<Vec3>,
 }
 
 struct Cards<'a> {
@@ -261,6 +278,13 @@ impl<'a> Builder<'a> {
     }
 
     fn node(&mut self, node: &Node, parent: usize, first_material: usize) {
+        if node.name.starts_with("AC_PIT_")
+            && let Kind::Transform(transform) = &node.kind
+        {
+            let place = transform.w_axis.truncate();
+            self.pits
+                .push(self.to_world(parent).transform_point3(place));
+        }
         if !node.active || MARKERS.iter().any(|marker| node.name.starts_with(marker)) {
             return;
         }
@@ -275,7 +299,7 @@ impl<'a> Builder<'a> {
             }
             Kind::Mesh(mesh) => {
                 if mesh.visible && mesh.renderable && !mesh.indices.is_empty() {
-                    self.mesh(mesh, parent, first_material);
+                    self.mesh(&node.name, mesh, parent, first_material);
                 }
                 parent
             }
@@ -285,15 +309,37 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn mesh(&mut self, mesh: &Mesh, node: usize, first_material: usize) {
+    fn to_world(&self, node: usize) -> Mat4 {
+        let mut to_world = Mat4::IDENTITY;
+        let mut at = Some(node);
+        while let Some(node) = at {
+            to_world = self.model.nodes[node].transform * to_world;
+            at = self.model.nodes[node].parent;
+        }
+        to_world
+    }
+
+    /// The material that a mesh has, or one like it if the mesh is a lamp.
+    fn material_of(&mut self, name: &str, material: usize) -> usize {
+        let lens = lamps::lens(name).filter(|_| self.is_car);
+        let Some(lens) = lens else {
+            return material;
+        };
+        let materials = &mut self.model.materials;
+        *self.lenses.entry((material, lens)).or_insert_with(|| {
+            materials.push(scene::Material {
+                lens: Some(lens),
+                ..materials[material]
+            });
+            materials.len() - 1
+        })
+    }
+
+    fn mesh(&mut self, name: &str, mesh: &Mesh, node: usize, first_material: usize) {
+        let to_world = self.to_world(node);
+        let material = self.material_of(name, first_material + mesh.material);
         let model = &mut self.model;
         if let Some(cards) = &mut self.cards {
-            let mut to_world = Mat4::IDENTITY;
-            let mut at = Some(node);
-            while let Some(node) = at {
-                to_world = model.nodes[node].transform * to_world;
-                at = model.nodes[node].parent;
-            }
             let to_world = |place| to_world.transform_point3(place);
             match self.replaced[mesh.material] {
                 Replaced::Grass => {
@@ -320,7 +366,7 @@ impl<'a> Builder<'a> {
         }
         model.meshes.push(scene::Mesh {
             node,
-            material: first_material + mesh.material,
+            material,
             first_index: model.indices.len() as u32,
             index_count: mesh.indices.len() as u32,
             first_vertex: model.vertices.len() as u32,

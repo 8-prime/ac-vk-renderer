@@ -112,6 +112,9 @@ const uint GLASS = 64;
 const uint FOLIAGE = 128;
 // May have a picture of its own, see `Mirror`.
 const uint MIRROR = 256;
+// The first of one flag for each kind of lamp's glass.
+const uint LENS = 512;
+const uint LENSES = 5;
 
 // A mesh of a model in the world.
 struct Object {
@@ -180,6 +183,27 @@ struct View {
     float reach;
 };
 
+// See `Lamp` in scene.rs.
+struct Lamp {
+    // w is its reach.
+    vec4 position;
+    // w is the cosine of the angle from which on it is dark, or 2 for a car's low beam.
+    vec4 direction;
+    // w is the cosine of the angle up to which it is bright.
+    vec4 color;
+    // x is 1 if it shines below a roof.
+    vec4 more;
+};
+
+// The view is divided into cells: tiles of the picture, and slices of growing depth.
+const uvec3 LAMP_CELLS = uvec3(16, 9, 24);
+// Each cell has a bit for each lamp.
+const uint LAMP_WORDS = 8;
+// Slices for each doubling of the depth. The first one reaches up to 1 m.
+const float LAMP_SLICES = 2.5;
+
+layout(buffer_reference, std430) readonly buffer Lamps { Lamp at[]; };
+layout(buffer_reference, std430) buffer LampCells { uint at[]; };
 layout(buffer_reference, std430) readonly buffer Meshes { Mesh at[]; };
 layout(buffer_reference, std430) readonly buffer Materials { Material at[]; };
 layout(buffer_reference, std430) readonly buffer Leaves { Leaf at[]; };
@@ -241,6 +265,9 @@ layout(buffer_reference, std430) readonly buffer Frame {
     Totals totals;
     Draws draws;
     Bricks bricks;
+    Lamps lamps;
+    LampCells lamp_cells;
+    uvec2 unused;
     // The first block of each bucket, and the number of all blocks.
     uint first_block[BUCKETS + 1];
     // 0 if there is no pyramid of an earlier frame.
@@ -269,7 +296,10 @@ layout(buffer_reference, std430) readonly buffer Frame {
     float stars;
     // The part of the light that spreads around bright things.
     float glow;
-    uint unused[3];
+    // How many of the first lamps throw shadows, in the place of the sun's shadow maps.
+    uint shadowed_lamps;
+    // How much each kind of lamp's glass shines, and then the factor for things that always shine.
+    float lenses[8];
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // How much of the sky they see, and how bright the things around them are.

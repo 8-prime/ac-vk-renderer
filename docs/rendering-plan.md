@@ -1,7 +1,7 @@
 # Rendering plan
 
 Background for milestones 6 to 10. Decisions are in `.t3loop/decisions.md` (D-017 to D-022).
-Milestones 6 to 9 are built, see [renderer.md](renderer.md). "Measured" means with the throwaway prototype on lavapipe and the CPU.
+Milestones 6 to 10 are built, see [renderer.md](renderer.md). "Measured" means with the throwaway prototype on lavapipe and the CPU.
 
 ## Frame
 
@@ -85,6 +85,11 @@ leaf textures. Guardrails must be modelled by us; they are simple shapes.
 | rail-end | 118,6.1,208.5     | 122.5,5.45,214.1 | 45 | -0.3,0.5,0.6    | end of a guardrail, grass |
 | stand    | 138,7,238         | 153,6.5,262     | 60  | -0.3,0.5,0.6    | shade under a grandstand, fence |
 | garage   | -24,6.2,-3        | -28,5.5,1.5     | 50  | -0.3,0.5,0.6    | car under the roof of the pits |
+| wet      | -18.5,6.3,-23.6   | -19.6,5.6,-27   | 45  | 0.3,0.09,0.5    | puddles, `--wet 1`, skin black_red |
+| mirrors  | -20.05,6.12,-28.41 | -19.74,6.2,-27.85 | 70 | -0.3,0.5,0.6 | the car's mirrors |
+| night    | -26.2,6.5,-32.8   | -20,5.6,-28     | 45  | 0.3,-0.4,0.5    | all lamps |
+| night-wet | -18.5,6.3,-23.6  | -19.6,5.6,-27   | 45  | 0.3,-0.4,0.5    | car and track lamps, `--wet 1` |
+| headlights | -20.05,6.2,-28.41 | -13,5.8,-24.4 | 62  | 0.3,-0.4,0.5    | driver's view, only the car's lamps |
 
 Pictures made with the prototype are in `out/flatness/`: `a` to `c` for the first three views,
 `trees3d*` and `guardrail-*`. Their light was traced on the CPU, so they show a direction, not a result.

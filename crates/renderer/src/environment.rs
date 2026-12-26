@@ -5,6 +5,7 @@
 //! frame, and starts again when the sun has moved.
 
 use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
 
 use ash::vk;
 use glam::{Vec2, Vec3, Vec4};
@@ -20,10 +21,10 @@ use crate::mirrors::{MAX_MIRRORS, Mirrors};
 use crate::model::upload_texture;
 use crate::passes::{Passes, Use};
 use crate::renderer::{Occlusion, Output, Settings};
-use crate::scene::{Light, Sky, Texture, Wind};
+use crate::scene::{Lamp, Lamps, Light, Sky, Texture, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
 use crate::view::{Layouts, Lighting, SceneView, ViewPipelines};
-use crate::volume::{GpuVolume, LightVolume};
+use crate::volume::{GpuVolume, LightVolume, Relit};
 use crate::{Commands, Device, Image, ImageDesc, Result};
 
 /// Width and height of a side of a cube.
@@ -44,6 +45,8 @@ pub(crate) struct Environment {
 
     /// What the sky was computed for.
     known: Option<Light>,
+    /// Another sky, which a thread is computing.
+    coming: Option<Coming>,
     sky: SkyLight,
     sky_table: Image,
     sky_upload: Buffer,
@@ -64,6 +67,8 @@ pub(crate) struct Environment {
     car_sides: u32,
     mirrors: Mirrors,
     pub wetness: f32,
+    lamps: Lamps,
+    lamp_changes: u32,
     sides_per_frame: u32,
     catch_up: usize,
     /// The probe that is being captured, and its next side.
@@ -89,6 +94,11 @@ pub(crate) const SMALL_VIEW: Settings = Settings {
     temporal: false,
     output: Output::Scene,
 };
+
+struct Coming {
+    light: Light,
+    thread: JoinHandle<(SkyLight, Relit)>,
+}
 
 struct Probe {
     place: Vec3,
@@ -143,12 +153,19 @@ pub(crate) struct Conditions {
     /// Without the exposure.
     pub light: Light,
     pub wetness: f32,
+    /// Counts the changes of the track's lamps.
+    pub lamps: u32,
 }
 
 impl Conditions {
     /// How different everything looks: how far apart the suns are, in degrees, or a similar number for the rest.
     pub fn difference(&self, other: &Self) -> f32 {
-        moved(&self.light, &other.light) + (self.wetness - other.wetness).abs() * 60.0
+        let lamps = if self.lamps == other.lamps {
+            0.0
+        } else {
+            180.0
+        };
+        moved(&self.light, &other.light) + (self.wetness - other.wetness).abs() * 60.0 + lamps
     }
 }
 
@@ -158,6 +175,22 @@ fn moved(a: &Light, b: &Light) -> f32 {
         return 180.0;
     }
     a.sun_direction.angle_between(b.sun_direction).to_degrees()
+}
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        // Its code may be unloaded with the program's other parts.
+        self.wait_for_sky();
+    }
+}
+
+fn compute_sky(light: &Light, volume: &LightVolume) -> (SkyLight, Relit) {
+    let sky = match light.sky {
+        Sky::Clear { haze } => SkyLight::clear(light.sun_direction, haze),
+        Sky::Even(even) => SkyLight::even(light.sun_direction, even),
+    };
+    let relit = Relit::new(volume, &sky, sky.sun * light.sun);
+    (sky, relit)
 }
 
 /// Bytes of 16-bit floats.
@@ -338,6 +371,9 @@ impl Environment {
             car_sides,
             mirrors: Mirrors::new(mirrors),
             wetness: 0.0,
+            lamps: Lamps::default(),
+            lamp_changes: 0,
+            coming: None,
             sides_per_frame,
             catch_up: 0,
             current: None,
@@ -366,6 +402,8 @@ impl Environment {
     /// The GPU must be idle.
     pub fn set_volume(&mut self, volume: LightVolume) -> Result<()> {
         self.volume = GpuVolume::new(&self.device, volume)?;
+        // It may be for the old volume.
+        self.wait_for_sky();
         self.write_volume();
         // Light it, and capture all reflections again.
         self.known = None;
@@ -458,33 +496,39 @@ impl Environment {
     ) -> Result<()> {
         /// The sky is computed again when the sun has moved so far, in degrees.
         const SKY_STEP: f32 = 0.1;
+        /// And from here on, the old one is not good enough to wait for the new one.
+        const SKY_JUMP: f32 = 1.5;
         let light = Light {
             sun_direction: light.sun_direction.normalize_or(Vec3::Y),
             // It does not change the light.
             exposure: 0.0,
             ..*light
         };
-        if self
-            .known
-            .is_none_or(|known| moved(&known, &light) > SKY_STEP)
-        {
-            self.sky = match light.sky {
-                Sky::Clear { haze } => SkyLight::clear(light.sun_direction, haze),
-                Sky::Even(even) => SkyLight::even(light.sun_direction, even),
-            };
-            self.known = Some(light);
-            self.sky_is_new = true;
-            // The sky needs the images in which a probe was half done.
-            self.current = None;
-        }
-        self.sky.to_sun = light.sun_direction;
         self.volume.advance();
-        if self.sky_is_new {
-            self.volume.relight(&self.sky, self.sky.sun * light.sun)?;
+        // How far the sun is from where the sky was computed for.
+        let off = self.known.map_or(f32::MAX, |known| moved(&known, &light));
+        if off > SKY_JUMP {
+            self.wait_for_sky();
+            let (sky, relit) = compute_sky(&light, &self.volume.volume());
+            self.take_sky(light, sky, relit)?;
+        } else if let Some(coming) = self.coming.take_if(|coming| coming.thread.is_finished()) {
+            let done = coming.thread.join();
+            let (sky, relit) = done.map_err(|_| "the thread for the sky has failed")?;
+            self.take_sky(coming.light, sky, relit)?;
+        } else if off > SKY_STEP && self.coming.is_none() {
+            let volume = self.volume.volume();
+            self.coming = Some(Coming {
+                light,
+                thread: std::thread::spawn(move || compute_sky(&light, &volume)),
+            });
         }
+        // The sky changes slowly, but shadows would jump.
+        let to_sun = light.sun_direction;
+        self.sky.to_sun = if self.sky.is_moon { -to_sun } else { to_sun };
         let now = Conditions {
             light,
             wetness: self.wetness,
+            lamps: self.lamp_changes,
         };
         self.choose_jobs(&now, lens.eye);
         self.prepare_live(&now, instances)?;
@@ -542,6 +586,35 @@ impl Environment {
             );
         }
         Ok(())
+    }
+
+    /// Drops what the thread computes.
+    fn wait_for_sky(&mut self) {
+        if let Some(coming) = self.coming.take() {
+            drop(coming.thread.join());
+        }
+    }
+
+    fn take_sky(&mut self, light: Light, sky: SkyLight, relit: Relit) -> Result<()> {
+        self.sky = sky;
+        self.known = Some(light);
+        self.sky_is_new = true;
+        self.volume.set_light(relit)?;
+        // The sky needs the images in which a probe was half done.
+        self.current = None;
+        Ok(())
+    }
+
+    /// From the next frame on.
+    pub fn set_lamps(&mut self, lamps: Lamps) {
+        let fixed = |lamps: &Lamps| -> Vec<Lamp> {
+            let fixed = lamps.lamps.iter().filter(|lamp| lamp.fixed);
+            fixed.copied().collect()
+        };
+        if fixed(&self.lamps) != fixed(&lamps) {
+            self.lamp_changes += 1;
+        }
+        self.lamps = lamps;
     }
 
     fn choose_jobs(&mut self, now: &Conditions, eye: Vec3) {
@@ -606,6 +679,8 @@ impl Environment {
             sun_disc: true,
             hide_moving: false,
             live: self.live.as_ref().map_or(Vec4::ZERO, LiveCube::place),
+            lamps: &self.lamps,
+            fixed_lamps: false,
             wetness: self.wetness,
             mirrors: self.mirrors.pictures(),
             to_car: self.mirrors.to_car(),
@@ -660,6 +735,7 @@ impl Environment {
             // Reflections in reflections show the sky alone.
             let lighting = Lighting {
                 probes: &ProbeTable::EMPTY,
+                fixed_lamps: true,
                 live: Vec4::ZERO,
                 sun_disc: false,
                 ..self.lighting(light)

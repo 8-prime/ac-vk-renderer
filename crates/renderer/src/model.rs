@@ -24,6 +24,8 @@ const DETAIL_NORMAL_MAP: u32 = 32;
 const GLASS: u32 = 64;
 const IS_FOLIAGE: u32 = 128;
 const MIRROR: u32 = 256;
+/// The first of one flag for each `Lens`.
+const LENS: u32 = 512;
 // The kinds of meshes.
 const LEAVES: u32 = 1;
 const TREES: u32 = 2;
@@ -298,6 +300,9 @@ fn gpu_material(material: &Material, first_texture: u32) -> GpuMaterial {
         (MIRROR, material.mirror),
     ] {
         flags |= if set { flag } else { 0 };
+    }
+    if let Some(lens) = material.lens {
+        flags |= LENS << lens as u32;
     }
     GpuMaterial {
         albedo: material.color,

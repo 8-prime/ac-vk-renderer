@@ -282,10 +282,105 @@ struct Shine {
     vec3 mirrored;
 };
 
-Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, Arriving light) {
+// Which part of a lamp's light reaches the point past other things.
+float lamp_shadow(uint number, vec3 n, float turn) {
+    View map = frame.views[1 + number];
+    vec4 at = map.matrix * vec4(position, 1.0);
+    if (at.w <= 0.0) {
+        return 1.0;
+    }
+    // Off the surface, by some texels at that distance.
+    float texel = map.texel * at.w;
+    at = map.matrix * vec4(position + n * texel * 2.0, 1.0);
+    vec3 place = at.xyz / at.w;
+    if (any(greaterThan(abs(place.xy), vec2(0.99))) || place.z > 1.0) {
+        return 1.0;
+    }
+    // The lamp is no point, so edges get softer with the distance.
+    float radius = 2.5 / float(textureSize(shadow_map, 0).x);
+    float lit = 0.0;
+    for (int i = 0; i < 10; i++) {
+        vec2 uv = place.xy * 0.5 + 0.5 + on_disc(i, 10, turn) * radius;
+        lit += textureGrad(shadow_map, vec4(uv, number, place.z), vec2(0.0), vec2(0.0));
+    }
+    return lit / 10.0;
+}
+
+// The light of a lamp on a surface at the point that faces it, if nothing is in the way.
+vec3 lamp_light(Lamp lamp, vec3 to_lamp, float far) {
+    float part = far / lamp.position.w;
+    part *= part;
+    float fade = clamp(1.0 - part * part, 0.0, 1.0);
+    // Closer than that, a lamp is no point.
+    float strength = fade * fade / max(far * far, 0.04);
+    float cosine = dot(-to_lamp, lamp.direction.xyz);
+    if (lamp.direction.w <= 1.0) {
+        strength *= smoothstep(lamp.direction.w, lamp.color.w, cosine);
+    } else {
+        // A low beam: dark above its middle, brightest just below that, and wide.
+        vec3 axis = lamp.direction.xyz;
+        vec3 side = normalize(cross(axis, vec3(0.0, 1.0, 0.0)));
+        vec3 above = cross(side, axis);
+        vec2 angle = vec2(dot(-to_lamp, side), dot(-to_lamp, above)) / max(cosine, 1e-3);
+        float beam = 0.75 * exp(-angle.x * angle.x * 14.0) * exp(min(angle.y, 0.0) * 9.0)
+            + 0.25 * exp(-angle.x * angle.x * 2.5) * exp(min(angle.y, 0.0) * 3.5);
+        strength *= cosine > 0.0 ? beam * (0.015 + 0.985 * smoothstep(0.012, -0.012, angle.y)) : 0.0;
+    }
+    return lamp.color.rgb * strength;
+}
+
+// What a surface sends to the eye of the light of all lamps. `outdoors` is 0 below a roof, and `parts` are those of
+// `even_parts` for the surface and its coat.
+void add_lamps(inout Shine result, Surface s, float outdoors, float occlusion, vec3 rest, float coat_passes) {
+    uvec2 tile = uvec2(gl_FragCoord.xy / vec2(frame.size) * vec2(LAMP_CELLS.xy));
+    float depth = frame.near / gl_FragCoord.z;
+    uint slice = depth < 1.0 ? 0 : min(1 + uint(log2(depth) * LAMP_SLICES), LAMP_CELLS.z - 1);
+    uint first = ((slice * LAMP_CELLS.y + min(tile.y, LAMP_CELLS.y - 1)) * LAMP_CELLS.x
+        + min(tile.x, LAMP_CELLS.x - 1)) * LAMP_WORDS;
+    float turn = pixel_pattern(gl_FragCoord.xy);
+    for (uint word = 0; word * 32 < frame.lamp_count; word++) {
+        uint bits = frame.lamp_cells.at[first + word];
+        while (bits != 0) {
+            uint number = word * 32 + findLSB(bits);
+            bits &= bits - 1;
+            Lamp lamp = frame.lamps.at[number];
+            vec3 way = lamp.position.xyz - position;
+            float far = length(way);
+            vec3 to_lamp = way / max(far, 1e-4);
+            vec3 light = lamp_light(lamp, to_lamp, far);
+            if (max(max(light.r, light.g), light.b) * frame.exposure < 1e-4) {
+                continue;
+            }
+            light *= lamp.more.x != 0.0 ? 1.0 : outdoors;
+            float facing = dot(s.n, to_lamp);
+            float from_front = max(facing, 0.0) * (1.0 - s.translucency) + max(-facing, 0.0) * s.translucency;
+            if (s.leaves) {
+                from_front = 0.5;
+            }
+            from_front = mix(from_front, light_on_grass(s.to_eye, to_lamp, s.translucency), s.grass);
+            float lit = 1.0;
+            if (number < frame.shadowed_lamps && (from_front > 0.0 || s.coat > 0.0)) {
+                lit = lamp_shadow(number, s.coat_normal, turn);
+            }
+            // The ground sends some of it back, so nothing is fully black.
+            float around = 0.05 * occlusion;
+            result.matt += s.color * rest * coat_passes / PI * light * (from_front * lit + around);
+            vec3 mirrored = sun_highlight(s.n, s.to_eye, to_lamp, s.reflectance, s.roughness) * coat_passes;
+            if (s.coat > 0.0) {
+                mirrored += s.coat * sun_highlight(s.coat_normal, s.to_eye, to_lamp, vec3(s.coat_reflectance),
+                    max(s.coat_roughness, 0.09));
+            }
+            result.mirrored += mirrored * light * lit * (1.0 - 0.75 * s.grass);
+        }
+    }
+}
+
+Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, float outdoors, Arriving light) {
     float nv = clamp(dot(s.n, s.to_eye), 0.0, 1.0);
     vec3 once, often, rest;
     even_parts(s.reflectance, nv, s.roughness, once, often, rest);
+    vec3 matt_part = rest;
+    float coat_passes = 1.0;
 
     // Light that was reflected once by the surroundings brightens the dark parts, in their colour.
     vec3 open = max(vec3(occlusion), pow(vec3(occlusion), 1.0 / (1.0 + 0.8 * s.color)));
@@ -326,6 +421,10 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, Arriving light) {
             vec3(s.coat_reflectance), s.coat_roughness) * sun;
         result.matt *= passes;
         result.mirrored = result.mirrored * passes + s.coat * coat;
+        coat_passes = passes;
+    }
+    if (frame.lamp_count > 0) {
+        add_lamps(result, s, outdoors, occlusion, matt_part, coat_passes);
     }
     return result;
 }
@@ -533,8 +632,15 @@ void main() {
     occlusion = (material.flags & FOLIAGE) != 0 ? occlusion * tint.a : min(occlusion, tint.a);
     // Also for blended surfaces, as marks on the road are in the shade of a car like the road itself.
     occlusion = min(occlusion, past_blockers(position, surface_normal));
-    Shine light = shine(s, to_sun, frame.sun.rgb * lit, occlusion, arriving);
-    light.matt += s.color * material.emissive;
+    // Few lamps throw shadows. What the others must not reach is inside of things, or below a roof.
+    float outdoors = smoothstep(0.05, 0.4, part_of_sky(arriving.open, vec3(0.0, 1.0, 0.0)));
+    outdoors *= (material.flags & FOLIAGE) != 0 ? 1.0 : clamp(tint.a * 1.6 - 0.1, 0.0, 1.0);
+    Shine light = shine(s, to_sun, frame.sun.rgb * lit, occlusion, outdoors, arriving);
+    float shines = material.emissive * frame.lenses[LENSES];
+    for (uint i = 0; i < LENSES; i++) {
+        shines += (material.flags & (LENS << i)) != 0 ? frame.lenses[i] : 0.0;
+    }
+    light.matt += color.rgb * shines;
 
     // Blended surfaces add their light to what is behind them. Glass always mirrors fully.
     float alpha = OPAQUE ? 1.0 : color.a;

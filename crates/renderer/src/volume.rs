@@ -341,7 +341,7 @@ impl Atlas {
 /// A volume in GPU memory. Without one, everything is on an open field.
 pub(crate) struct GpuVolume {
     device: Arc<Device>,
-    volume: LightVolume,
+    volume: Arc<LightVolume>,
     light: Vec<Light>,
     open: Image,
     /// For red, green and blue.
@@ -410,7 +410,7 @@ impl GpuVolume {
         commands.wait()?;
         Ok(Self {
             device: device.clone(),
-            volume,
+            volume: Arc::new(volume),
             light: Vec::new(),
             open,
             colors,
@@ -439,28 +439,16 @@ impl GpuVolume {
         self.volume.at(&self.light, place)
     }
 
-    /// Computes the light for a sky, on the CPU. `upload` sends it to the GPU.
-    pub fn relight(&mut self, sky: &SkyLight, sun: Vec3) -> Result<()> {
-        self.light = self.volume.lit(sky, sun);
-        let count = self.volume.brick_count();
-        let atlas = Atlas::new(LightVolume::LIGHT_EDGE, LIGHT_ROW, count);
-        let texels = atlas.texels();
-        let mut data = vec![[0_u16; 4]; 3 * texels];
-        for (i, point) in self.volume.points.iter().enumerate() {
-            let points = LightVolume::LIGHT_POINTS;
-            let at = atlas.index(LIGHT_ROW, i / points, i % points);
-            let light = &self.light[*point as usize];
-            for color in 0..3 {
-                data[color * texels + at] = light.map(|part| half_float(part[color]));
-            }
-        }
-        let bytes: Vec<u8> = data
-            .as_flattened()
-            .iter()
-            .flat_map(|x| x.to_ne_bytes())
-            .collect();
+    /// What `Relit::new` needs, maybe in another thread.
+    pub fn volume(&self) -> Arc<LightVolume> {
+        self.volume.clone()
+    }
+
+    /// Takes over new light for the same volume. `upload` sends it to the GPU.
+    pub fn set_light(&mut self, relit: Relit) -> Result<()> {
+        self.light = relit.light;
         self.uploads
-            .push((0, Buffer::staging(&self.device, &bytes)?));
+            .push((0, Buffer::staging(&self.device, &relit.texels)?));
         Ok(())
     }
 
@@ -486,6 +474,37 @@ impl GpuVolume {
             copy(&self.device, passes.commands, buffer.raw, i * size, image);
         }
         passes.barrier(&[Use::Fragment(r), Use::Fragment(g), Use::Fragment(b)]);
+    }
+}
+
+/// The light of a volume for one sky.
+pub(crate) struct Relit {
+    light: Vec<Light>,
+    /// For the images of the three colours, one after the other.
+    texels: Vec<u8>,
+}
+
+impl Relit {
+    /// `sun` is the light on a surface that faces it. Takes some milliseconds.
+    pub fn new(volume: &LightVolume, sky: &SkyLight, sun: Vec3) -> Self {
+        let all = volume.lit(sky, sun);
+        let count = volume.brick_count();
+        let atlas = Atlas::new(LightVolume::LIGHT_EDGE, LIGHT_ROW, count);
+        let texels = atlas.texels();
+        let mut data = vec![[0_u16; 4]; 3 * texels];
+        for (i, point) in volume.points.iter().enumerate() {
+            let points = LightVolume::LIGHT_POINTS;
+            let at = atlas.index(LIGHT_ROW, i / points, i % points);
+            let light = &all[*point as usize];
+            for color in 0..3 {
+                data[color * texels + at] = light.map(|part| half_float(part[color]));
+            }
+        }
+        let texels = data.as_flattened().iter();
+        Self {
+            light: all,
+            texels: texels.flat_map(|x| x.to_ne_bytes()).collect(),
+        }
     }
 }
 

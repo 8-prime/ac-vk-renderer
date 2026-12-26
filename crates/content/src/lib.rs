@@ -5,6 +5,7 @@ pub mod bake;
 pub mod dds;
 pub mod ini;
 pub mod kn5;
+pub mod lamps;
 pub mod lod;
 mod materials;
 pub mod models;

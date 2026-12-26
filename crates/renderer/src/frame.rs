@@ -132,7 +132,8 @@ pub(crate) struct FrameData {
     pub lamp_count: u32,
     pub stars: f32,
     pub glow: f32,
-    pub unused: [u32; 3],
+    pub shadowed_lamps: u32,
+    pub lenses: [f32; 8],
     pub probes: ProbeTable,
 }
 
@@ -165,6 +166,10 @@ pub(crate) struct Addresses {
     pub draws: vk::DeviceAddress,
     /// Of the light volume.
     pub bricks: vk::DeviceAddress,
+    /// See lamps.rs.
+    pub lamps: vk::DeviceAddress,
+    pub lamp_cells: vk::DeviceAddress,
+    pub unused: vk::DeviceAddress,
 }
 
 // A size without padding, which also proves that there is none between the members.
@@ -175,8 +180,8 @@ const _: () = assert!(
             + 28 * 16
             + size_of::<[GpuMirror; MAX_MIRRORS]>()
             + size_of::<[Blocker; MAX_BLOCKERS]>()
-            + 11 * 8
-            + (BUCKETS + 1 + 21) * 4
+            + 14 * 8
+            + (BUCKETS + 1 + 27) * 4
             + size_of::<ProbeTable>()
 );
 unsafe impl Plain for FrameData {}

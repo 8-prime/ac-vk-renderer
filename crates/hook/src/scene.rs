@@ -43,7 +43,9 @@ pub fn configure() -> Result<()> {
     let mut settings = Settings::default();
     match env::var("ACVK_REFLECTIONS").as_deref() {
         Err(_) | Ok("") => {}
-        Ok("sky") => settings.probe_sides = 0,
+        Ok("sky") => {
+            (settings.probe_sides, settings.car_sides, settings.mirrors) = (0, 0, 0);
+        }
         Ok(other) => return Err(format!("ACVK_REFLECTIONS: {other:?} is not sky").into()),
     }
     settings.temporal = env::var("ACVK_TEMPORAL").is_ok_and(|value| value == "1");
@@ -123,6 +125,8 @@ impl Scene {
     pub fn record(&mut self, commands: vk::CommandBuffer, image: &Image) -> Result<()> {
         let view = self.world.view(&self.state);
         self.renderer.set_wind(view.wind);
+        self.renderer.set_wetness(view.wetness);
+        self.renderer.set_lamps(view.lamps.clone());
         self.renderer.record(
             commands,
             image,

@@ -189,7 +189,7 @@ fn car_on_track() {
         transforms: &transforms,
         fixed: false,
     };
-    let empty = ground.instances();
+    let empty = ground.instances(false);
     let full: Vec<_> = empty.iter().copied().chain([car]).collect();
     let camera = Camera::look_at(
         start + Vec3::new(4.5, 1.5, -4.8),
@@ -294,6 +294,9 @@ fn the_state_places_car_and_camera() {
             wheels: std::array::from_fn(|i| wheel(i).to_cols_array()),
             rolled: [0.; 4],
         },
+        sun: [0.; 3],
+        wetness: 0.,
+        lights: 0,
     };
     let view = world.view(&state);
     let (camera, light) = (view.camera, view.light);
@@ -305,7 +308,7 @@ fn the_state_places_car_and_camera() {
             transforms,
             fixed: false,
         };
-        let instances: Vec<_> = ground.instances().into_iter().chain([car]).collect();
+        let instances: Vec<_> = ground.instances(false).into_iter().chain([car]).collect();
         offscreen.render(&camera, &light, &instances)
     };
     let plain = expected(&mut offscreen, &transforms);

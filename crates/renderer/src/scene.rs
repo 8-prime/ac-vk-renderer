@@ -261,6 +261,8 @@ pub struct Material {
     pub porosity: f32,
     /// Light that a white part gives off by itself. A white wall in the sun at noon has about 1.
     pub emissive: f32,
+    /// Also gives off as much as `Lamps::lenses` says for this.
+    pub lens: Option<Lens>,
 }
 
 /// Four tiled textures that multiply the diffuse map, each weighted by a channel of the mask.
@@ -336,6 +338,7 @@ impl Material {
         mirror: false,
         porosity: 0.0,
         emissive: 0.0,
+        lens: None,
     };
 }
 
@@ -416,10 +419,56 @@ impl Camera {
     }
 }
 
+/// A lamp. Its light is given as that on a surface at a distance of 1 m that faces it. The sun at noon has about 4,
+/// so an illuminance of 1 lux is about 4e-5.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    pub position: Vec3,
+    /// The middle of its light. Need not have length 1.
+    pub direction: Vec3,
+    pub color: Vec3,
+    /// Its light ends at this distance, in metres.
+    pub reach: f32,
+    pub beam: Beam,
+    /// Things throw shadows in its light, if it is one of the closest such lamps, and only at night.
+    pub shadows: bool,
+    /// Belongs to the track, so that captured reflections may show its light.
+    pub fixed: bool,
+    /// It shines below a roof. The light of others does not get there.
+    pub indoors: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Beam {
+    /// A cone: the angles from its middle, in radians, up to which it is fully bright and from which on it is dark.
+    Cone { bright: f32, dark: f32 },
+    /// The low beam of a car: wide, and dark above its middle.
+    Low,
+}
+
+/// Parts of a model that shine when lamps are on, see `Material::lens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lens {
+    Headlight,
+    TailLight,
+    BrakeLight,
+    /// Of a lamp beside the track.
+    Floodlight,
+    /// Displays and buttons in a car.
+    Dashboard,
+}
+
+/// All lamps, and how much each kind of `Lens` shines, in the order of the enum.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lamps {
+    pub lamps: Vec<Lamp>,
+    pub lenses: [f32; 5],
+}
+
 /// Where light comes from. All of it follows from the place of the sun.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
-    /// Towards the sun.
+    /// Towards the sun. When it is below the horizon, a full moon stands on the opposite side.
     pub sun_direction: Vec3,
     /// A factor for the direct light of the sun. Neither the sky nor the exposure change
     /// with it.

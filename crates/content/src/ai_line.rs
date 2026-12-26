@@ -9,12 +9,15 @@ use crate::Result;
 pub struct AiLine {
     /// Each with its distance from the start along the line. Both grow from point to point.
     points: Vec<(f32, Vec3)>,
+    /// How far the edges of the track are from each point, to the left and to the right. Empty if the file does not
+    /// say.
+    sides: Vec<(f32, f32)>,
 }
 
 impl AiLine {
     /// The file starts with four integers: the version, the number of points, and two that are 0.
-    /// Then come the points: x, y, z and the distance as floats, and the index. The rest, which
-    /// has speeds and the width of the track, is not read.
+    /// Then come the points: x, y, z and the distance as floats, and the index. Then the number of points again, and 18
+    /// floats for each. Of these, we know that the sixth and the seventh are the distances to the edges.
     pub fn parse(data: &[u8]) -> Result<Self> {
         const HEADER: usize = 16;
         const POINT: usize = 20;
@@ -44,13 +47,30 @@ impl AiLine {
         if points.len() < 2 {
             return Err("fewer than 2 points".into());
         }
-        Ok(Self { points })
+        let start = HEADER + count * POINT;
+        let sides = (0..count).map(|i| {
+            const MORE: usize = 72;
+            let float = |j: usize| number(start + 4 + i * MORE + j * 4).map(f32::from_le_bytes);
+            let sides = (float(5).ok()?, float(6).ok()?);
+            let real = |side: f32| (0.0..100.0).contains(&side);
+            (real(sides.0) && real(sides.1)).then_some(sides)
+        });
+        let sides = sides.collect::<Option<_>>().unwrap_or_default();
+        Ok(Self { points, sides })
     }
 
     /// Of one lap.
     pub fn length(&self) -> f32 {
         let [first, last] = [self.points[0], self.points[self.points.len() - 1]];
         last.0 + last.1.distance(first.1)
+    }
+
+    /// How far the track's left and right edges are from the line. A guess if the file does not say.
+    pub fn sides(&self, distance: f32) -> (f32, f32) {
+        let distance = distance.rem_euclid(self.length());
+        let next = self.points.partition_point(|(d, _)| *d <= distance);
+        let known = self.sides.get(next.max(1) - 1);
+        known.copied().unwrap_or((6.0, 6.0))
     }
 
     /// The place so many metres after the start. Goes on into the next lap.

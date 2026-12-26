@@ -31,6 +31,7 @@ script puts them. Without them, leaves and bark have plain colours, and all else
 - **Trees** (`crates/content/src/plants/`): five kinds, named after their shape: `round`, `layered` and `slim`
   broadleaf trees, `poplar` and `spruce`. Trunk, branches, twigs and every leaf are geometry.
 - **Grass**: tufts of blades. Their colour comes from the ground below them.
+- **Masts with lamps** (`crates/content/src/lamps.rs`): beside the track, if its rules ask for them.
 - **Guardrails** (`crates/content/src/rails.rs`): beams that overlap, bolts, spacers and posts.
 
 `cargo run --release -p acvk-content --example plants` draws the trees alone.
@@ -51,5 +52,12 @@ rules, as its shader, `ksGrass`, is only used for that.
     MATERIAL=guardrails
     NEAR=0, 100                            ; camera distances of the detailed meshes in the KN5 file
     FAR=97, 350                            ; and of the simple ones
+
+    [MASTS_0]                              ; lamps on masts, only there while the track's lights are on
+    SPACING=42                             ; metres from mast to mast along AC's line
+    BESIDE=5, 16                           ; how far from the track's edge. The first free place counts.
+    HEIGHT=12
+
+Garages need no rules: there is a lamp below each roof close to a place in the pits (`AC_PIT_...`).
 
 Only cards that cross on one axis are taken for a tree. Anything else of these materials stays.

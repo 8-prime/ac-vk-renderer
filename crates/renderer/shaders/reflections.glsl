@@ -163,5 +163,5 @@ void main() {
     Arriving light = arriving_light(place + n * 0.5);
     vec3 cube = reflected_light(place, reflect(-to_eye, n), roughness, light);
     vec3 left = through_haze(vec3(1.0), place) - through_haze(vec3(0.0), place);
-    imageStore(target, at, vec4(clamp(sum.rgb - cube * sum.a, vec3(-1000.0), vec3(1000.0)) , strength * left.g));
+    imageStore(target, at, vec4(clamp(sum.rgb - cube * sum.a, vec3(-60000.0), vec3(60000.0)), strength * left.g));
 }

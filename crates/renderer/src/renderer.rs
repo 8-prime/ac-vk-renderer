@@ -10,7 +10,7 @@ use crate::environment::Environment;
 use crate::frame::{Instance, MAX_PROBES};
 use crate::lens::Lens;
 use crate::passes::{Passes, Timer};
-use crate::scene::{Camera, Light, Wind};
+use crate::scene::{Camera, Lamps, Light, Wind};
 use crate::storage::Storage;
 use crate::view::{SceneView, ViewPipelines};
 use crate::volume::LightVolume;
@@ -137,6 +137,12 @@ impl SceneRenderer {
     /// From the next frame on. 0 is a dry track, at 0.5 it is damp, and at 1 much of it has puddles.
     pub fn set_wetness(&mut self, wetness: f32) {
         self.environment.wetness = wetness.clamp(0.0, 1.0);
+    }
+
+    /// All lamps from the next frame on. There are none at first. More than 256 close to the camera are too many: then
+    /// the farthest are left out.
+    pub fn set_lamps(&mut self, lamps: Lamps) {
+        self.environment.set_lamps(lamps);
     }
 
     /// The most places that `set_probes` takes.

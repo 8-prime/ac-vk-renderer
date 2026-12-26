@@ -1,0 +1,60 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+
+// Finds which lamps may reach each cell of the view.
+layout(local_size_x = 8, local_size_y = 9, local_size_z = 8) in;
+
+float slice_start(uint slice) {
+    return slice == 0 ? 0.0 : exp2(float(slice - 1) / LAMP_SLICES);
+}
+
+void main() {
+    uvec3 cell = gl_GlobalInvocationID;
+    if (any(greaterThanEqual(cell, LAMP_CELLS))) {
+        return;
+    }
+    vec3 right = normalize(frame.right.xyz);
+    vec3 up = normalize(frame.up.xyz);
+    vec3 forward = cross(up, right);
+    // The cell's box, along the axes of the view.
+    vec2 middle = vec2(dot(frame.forward.xyz, right), dot(frame.forward.xyz, up));
+    vec2 half_size = vec2(length(frame.right.xyz), length(frame.up.xyz));
+    vec2 tiles = vec2(LAMP_CELLS.xy);
+    vec2 from = vec2(cell.xy) / tiles * 2.0 - 1.0;
+    vec2 to = vec2(cell.xy + 1) / tiles * 2.0 - 1.0;
+    // Rows go down in the picture.
+    vec2 low = middle + half_size * vec2(from.x, -to.y);
+    vec2 high = middle + half_size * vec2(to.x, -from.y);
+    float near = slice_start(cell.z);
+    float far = cell.z + 1 == LAMP_CELLS.z ? 1e5 : slice_start(cell.z + 1);
+    vec3 box_low = vec3(min(low * near, low * far), near);
+    vec3 box_high = vec3(max(high * near, high * far), far);
+
+    uint first = ((cell.z * LAMP_CELLS.y + cell.y) * LAMP_CELLS.x + cell.x) * LAMP_WORDS;
+    for (uint word = 0; word < LAMP_WORDS; word++) {
+        uint bits = 0;
+        for (uint bit = 0; bit < 32 && word * 32 + bit < frame.lamp_count; bit++) {
+            Lamp lamp = frame.lamps.at[word * 32 + bit];
+            vec3 way = lamp.position.xyz - frame.eye.xyz;
+            vec3 at = vec3(dot(way, right), dot(way, up), dot(way, forward));
+            vec3 off = at - clamp(at, box_low, box_high);
+            bool reached = dot(off, off) < lamp.position.w * lamp.position.w;
+            if (reached && lamp.direction.w <= 1.0 && lamp.direction.w > 0.0 && far < 1e5) {
+                // The ball around the cell against the cone. After B. Wronski, "Cull that cone!" (2017).
+                vec3 ball = 0.5 * (box_low + box_high);
+                float radius = 0.5 * length(box_high - box_low);
+                vec3 axis = vec3(dot(lamp.direction.xyz, right), dot(lamp.direction.xyz, up),
+                    dot(lamp.direction.xyz, forward));
+                vec3 to_ball = ball - at;
+                float along = dot(to_ball, axis);
+                float cosine = lamp.direction.w;
+                float sine = sqrt(1.0 - cosine * cosine);
+                float beside = sqrt(max(dot(to_ball, to_ball) - along * along, 0.0));
+                reached = cosine * beside - sine * along <= radius && along > -radius;
+            }
+            bits |= uint(reached) << bit;
+        }
+        frame.lamp_cells.at[first + word] = bits;
+    }
+}

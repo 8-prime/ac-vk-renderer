@@ -305,3 +305,42 @@ Decision: The user wants the tooling in the repository: `scripts/truth.sh`, `scr
 downloaded to `out/tools/` and is not a dependency of the renderer.
 Consequences: Constants that stand for something too fine to compute can be fitted, as that of grass. Test them on a view that was not
 used for the fit. M10's reflections and lights should be checked with it too.
+
+## D-035: Mirrors are windows that we adjust
+Date: 2026-12-26
+Status: accepted
+Context: True reflections in the Abarth's own mirror glass show the roof and a door, as AC maps a rear camera onto it.
+Decision: Draw the scene through each mirror from the mirrored eye, as if the driver had adjusted the glass. The driver's eye is the last
+camera that was inside of the car. Outer mirrors are bent by a radius of 1.4 m.
+Consequences: Right for any camera, and no data per car is needed. A mirror costs a small view of the scene, one per frame by default.
+
+## D-036: Wet roads mirror the picture after all else is drawn
+Date: 2026-12-26
+Status: accepted
+Context: The scene is drawn forward with 4x MSAA, so reflections of the same frame are not there when the road is shaded.
+Decision: The road takes the cubes' reflections and writes where its water is. A later pass follows rays through the depth image and adds the
+difference. Puddles come from a noise in the world.
+Consequences: No lag of a frame, and everything falls back to the cubes. Costs a second target while it is wet, nothing while it is dry.
+
+## D-037: Lamps at night use the sun's shadow maps, and Magione gets masts
+Date: 2026-12-26
+Status: accepted
+Context: 100 lamps are asked for, and Magione has none. The sun's four shadow maps are idle at night.
+Decision: Lamps in clusters of the view with a bit for each lamp. The four closest get the maps. Masts beside the track come from the rules
+of the track (`MASTS_0`), and are only there while the track's lights are on.
+Consequences: Pictures by day are as before. At dusk, lamps have no shadows. Other tracks need rules for masts, but not for garages.
+
+## D-038: The night is brighter than in truth
+Date: 2026-12-26
+Status: accepted
+Context: A real moon would leave the picture black, and such light does not fit into 16-bit colours.
+Decision: A full moon opposite of the sun, ten times too bright, and a camera that shows more at night. All light has a factor up to 1024.
+Exposure follows from sun and lamps, still not from the picture.
+Consequences: No setting for the moon. The phase and place of the real one would need the date.
+
+## D-039: Version 2 of the shared memory
+Date: 2026-12-26
+Status: accepted
+Context: The DLL must know sun, wetness and lamps of the game.
+Decision: Three fields at the end of the record (`docs/state.md`), and version 2.
+Consequences: A writer of version 1 is ignored.

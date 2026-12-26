@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use acvk_renderer::scene::{Camera, Light, ModelData, Wind};
+use acvk_renderer::scene::{Camera, Lamp, Lamps, Light, ModelData, Wind};
 use acvk_renderer::{Instance, Model, SceneRenderer};
 use acvk_state::{Car, State, Transform};
 use glam::{Mat4, Vec3};
@@ -11,6 +11,7 @@ use glam::{Mat4, Vec3};
 use crate::Result;
 use crate::ai_line::AiLine;
 use crate::bake;
+use crate::lamps::{self, CarLamps};
 use crate::models::{Files, TrackData};
 use crate::plants::{Pictures, Random, Species, tree};
 
@@ -23,6 +24,9 @@ pub struct Track {
     transforms: Vec<Mat4>,
     /// Models of trees, and where each of them stands.
     trees: Vec<(Model, Vec<Mat4>)>,
+    /// Masts with lamps, and where they stand. They are only there while the lamps are on.
+    masts: Vec<(Model, Vec<Mat4>)>,
+    lamps: Vec<Lamp>,
 }
 
 /// How many different trees of a species there are.
@@ -97,22 +101,47 @@ impl Track {
         for (data, roots) in grown {
             trees.push((Model::new(renderer, &data)?, roots));
         }
+        let mut lamps = lamps::garage_lamps(&data.pits, &data.model);
+        let garages = lamps.len();
+        let mut masts = Vec::new();
+        if let Some(line) = read_line(directory) {
+            let trees: Vec<_> = data.trees.iter().map(|tree| tree.place).collect();
+            for rule in &data.masts {
+                let places = lamps::place_masts(rule, &line, &data.model, &trees);
+                let all = places.iter();
+                lamps.extend(all.flat_map(|place| lamps::mast_lamps(rule, place)));
+                masts.push((Model::new(renderer, &lamps::mast(rule))?, places));
+            }
+        }
+        log.push(format!(
+            "track: {} lamps on masts, {garages} in garages",
+            lamps.len() - garages
+        ));
         let track = Self {
             transforms: model.transforms(),
             model,
             trees,
+            masts,
+            lamps,
         };
         Ok((track, log))
     }
 
-    pub fn instances(&self) -> Vec<Instance<'_>> {
+    /// The lamps of the track.
+    pub fn lamps(&self) -> &[Lamp] {
+        &self.lamps
+    }
+
+    /// With the masts if the lamps are on.
+    pub fn instances(&self, lamps: bool) -> Vec<Instance<'_>> {
         let track = Instance {
             model: &self.model,
             root: Mat4::IDENTITY,
             transforms: &self.transforms,
             fixed: true,
         };
-        let trees = self.trees.iter().flat_map(|(model, roots)| {
+        let masts = self.masts.iter().filter(|_| lamps);
+        let trees = self.trees.iter().chain(masts).flat_map(|(model, roots)| {
             roots.iter().map(|root| Instance {
                 model,
                 root: *root,
@@ -134,11 +163,21 @@ fn describe(what: &str, data: &ModelData) -> String {
     )
 }
 
+/// How much each kind of a car's lamps shines when it is on, in the order of `Lens`. A white wall in the sun has 1.
+const LENSES: [f32; 5] = [2.5, 0.12, 0.7, 4.0, 2e-3];
+
+/// Which lamps are on, for [`Lamps::lenses`].
+pub fn lenses(headlights: bool, brakes: bool, track: bool) -> [f32; 5] {
+    let on = [headlights, headlights, brakes, track, headlights];
+    std::array::from_fn(|i| if on[i] { LENSES[i] } else { 0.0 })
+}
+
 pub struct World {
     track: Track,
     car: Model,
     car_transforms: Vec<Mat4>,
     wheels: [Wheel; 4],
+    car_lamps: CarLamps,
 }
 
 /// Nodes of the car's model.
@@ -155,6 +194,9 @@ pub struct View<'a> {
     pub light: Light,
     pub instances: Vec<Instance<'a>>,
     pub wind: Wind,
+    pub lamps: Lamps,
+    /// From 0 to 1.
+    pub wetness: f32,
 }
 
 /// Places along the line that the game's own drivers take, where a renderer should capture what
@@ -169,11 +211,15 @@ pub fn reflection_places(track: &Path) -> Vec<Vec3> {
     places
 }
 
+fn read_line(track: &Path) -> Option<AiLine> {
+    let line = std::fs::read(track.join("ai/fast_lane.ai"));
+    AiLine::parse(&line.ok()?).ok()
+}
+
 /// Places on the line of the game's own drivers, about as far from each other as asked for, but not more
 /// than `most`. None if the track has no such line.
 fn places_along(track: &Path, spacing: f32, most: usize) -> Vec<Vec3> {
-    let line = std::fs::read(track.join("ai/fast_lane.ai"));
-    let Some(line) = line.ok().and_then(|data| AiLine::parse(&data).ok()) else {
+    let Some(line) = read_line(track) else {
         return Vec::new();
     };
     let count = (line.length() / spacing) as usize;
@@ -202,6 +248,7 @@ impl World {
         log.push(describe("car", &data));
         log.extend(shade_car(car, &mut data));
         log.extend(remarks.iter().map(|remark| format!("car: {remark}")));
+        let car_lamps = CarLamps::find(&data);
         let car = Model::new(renderer, &data)?;
         let wheels = WHEELS.map(|wheel| {
             let nodes = |kinds: &[&str]| {
@@ -221,6 +268,7 @@ impl World {
             track,
             car,
             wheels,
+            car_lamps,
         };
         Ok((world, log))
     }
@@ -255,7 +303,14 @@ impl World {
                 self.car_transforms[*node] = rolling;
             }
         }
-        let mut instances = self.track.instances();
+        let on = |light: u32| state.lights & light != 0;
+        let (headlights, brakes) = (on(acvk_state::HEADLIGHTS), on(acvk_state::BRAKE_LIGHTS));
+        let track_lights = on(acvk_state::TRACK_LIGHTS);
+        let mut lamps = self.car_lamps.lamps(&body, headlights, brakes);
+        if track_lights {
+            lamps.extend_from_slice(self.track.lamps());
+        }
+        let mut instances = self.track.instances(track_lights);
         instances.push(Instance {
             model: &self.car,
             root: body,
@@ -271,7 +326,18 @@ impl World {
                 fov: camera.fov,
                 near: 0.1,
             },
-            light: Light::default(),
+            light: Light {
+                sun_direction: match Vec3::from(state.sun) {
+                    Vec3::ZERO => Light::default().sun_direction,
+                    sun => sun,
+                },
+                ..Default::default()
+            },
+            lamps: Lamps {
+                lamps,
+                lenses: lenses(headlights, brakes, track_lights),
+            },
+            wetness: state.wetness,
             instances,
             // A light breeze.
             wind: Wind {

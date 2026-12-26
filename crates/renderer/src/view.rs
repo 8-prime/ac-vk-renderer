@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use ash::vk;
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec4};
 
-use crate::atmosphere::{HAZE_HEIGHT, SkyLight, haze_loss};
+use crate::atmosphere::{HAZE_HEIGHT, SkyLight, brightness, haze_loss};
 use crate::buffer::bytes;
 use crate::cascades::cascades;
 use crate::culling::VISIBLE;
@@ -14,12 +14,13 @@ use crate::culling::{
 };
 use crate::device::Owned;
 use crate::frame::{BLEND, FrameData, Instance, MAX_CASCADES, Objects, ProbeTable, View};
+use crate::lamps::{Chosen, LampBuffers, lamp_pipeline, measured};
 use crate::lens::Lens;
 use crate::mirrors::GpuMirror;
 use crate::passes::{Passes, Use};
 use crate::pipeline::{Depth, PipelineDesc, compute_pipeline, pipeline, pipeline_layout};
 use crate::renderer::{Occlusion, Output, Settings};
-use crate::scene::{Light, Sky, Vertex, Wind};
+use crate::scene::{Lamps, Light, Sky, Vertex, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
 use crate::volume::VolumePlace;
 use crate::{Device, Image, ImageDesc, Result};
@@ -124,6 +125,9 @@ pub(crate) struct Lighting<'a> {
     pub light: &'a Light,
     pub sky: &'a SkyLight,
     pub probes: &'a ProbeTable,
+    pub lamps: &'a Lamps,
+    /// Without those that move.
+    pub fixed_lamps: bool,
     pub volume: VolumePlace,
     /// Reflections must not have the sun's disc, as its highlight is computed apart.
     pub sun_disc: bool,
@@ -147,6 +151,10 @@ pub(crate) struct SceneView {
     layouts: Arc<Layouts>,
     settings: Settings,
     pub culling: Culling,
+    lamp_pipeline: Arc<Owned<vk::Pipeline>>,
+    lamp_buffers: LampBuffers,
+    /// Those of the frame that was uploaded last.
+    lamps: Chosen,
     pipelines: Arc<Pipelines>,
     shadow: Image,
     shadow_sampler: Owned<vk::Sampler>,
@@ -177,6 +185,8 @@ struct Before {
 pub(crate) struct ViewPipelines {
     scene: Arc<Pipelines>,
     cull: Arc<CullPipelines>,
+    /// Finds the lamps of each part of the view.
+    lamps: Arc<Owned<vk::Pipeline>>,
 }
 
 impl ViewPipelines {
@@ -194,6 +204,7 @@ impl ViewPipelines {
         Ok(Self {
             scene: Arc::new(Pipelines::new(device, layout, format, settings)?),
             cull: Arc::new(CullPipelines::new(device, layout)?),
+            lamps: Arc::new(lamp_pipeline(device, layout)?),
         })
     }
 }
@@ -401,6 +412,9 @@ impl SceneView {
         Ok(Self {
             device: device.clone(),
             culling: Culling::new(device, &pipelines.cull)?,
+            lamp_pipeline: pipelines.lamps.clone(),
+            lamp_buffers: LampBuffers::new(device)?,
+            lamps: Chosen::default(),
             pipelines: pipelines.scene.clone(),
             storage: storage.clone(),
             layouts: layouts.clone(),
@@ -462,9 +476,22 @@ impl SceneView {
             self.add_last_transforms(&mut objects);
         }
         self.culling.prepare(&objects)?;
+        // At night, the sun's maps are free.
+        let sun = brightness(lighting.sky.sun) * lighting.light.sun / lighting.sky.boost;
+        let free = (sun < 2e-3).then_some(self.settings.shadow_size);
+        let lamps = &lighting.lamps.lamps;
+        let boost = lighting.sky.boost;
+        self.lamps = if lighting.fixed_lamps {
+            let fixed: Vec<_> = lamps.iter().copied().filter(|lamp| lamp.fixed).collect();
+            Chosen::new(&fixed, boost, lens, free)
+        } else {
+            Chosen::new(lamps, boost, lens, free)
+        };
         let frame = self.frame_data(lens, lighting, wind, &objects);
         self.matrix = frame.views[0].matrix;
         self.culling.upload(passes, &frame, &objects);
+        self.lamp_buffers
+            .upload(&self.device, passes, &self.lamps.lamps);
         if self.settings.temporal {
             let mut transforms = objects.transforms;
             transforms.truncate(transforms.len() / 2);
@@ -514,6 +541,13 @@ impl SceneView {
         self.bind(commands, lighting.set);
         let wet = self.pipelines.solid_wet.as_ref();
         let wet = wet.filter(|_| lighting.wetness > 0.0);
+
+        if !self.lamps.lamps.is_empty() {
+            let constants = [culling.constants(0)];
+            let pipeline = **self.lamp_pipeline;
+            self.lamp_buffers
+                .sort(&device, passes, layout, pipeline, bytes(&constants));
+        }
 
         let pyramid = Use::Compute(&targets.pyramid);
         if self.pyramid_matrix.is_some() {
@@ -866,7 +900,7 @@ impl SceneView {
         let Lighting { light, sky, .. } = *lighting;
         let extent = self.targets.extent;
         let half = lens.half();
-        let sun = light.sun_direction.normalize_or(Vec3::Y);
+        let sun = sky.to_sun;
         // In clip space, where the picture is 2 wide.
         let shift = self.shift() * 2.0 / Vec2::new(extent.width as f32, extent.height as f32);
         let motion_matrix = lens.matrix();
@@ -881,7 +915,18 @@ impl SceneView {
         };
         let size = self.settings.shadow_size;
         views[1..].copy_from_slice(&cascades(lens, sun, objects.corners, size));
+        for (view, shadow) in views[1..].iter_mut().zip(&self.lamps.shadows) {
+            *view = *shadow;
+        }
+        let shadowed_lamps = self.lamps.shadows.len() as u32;
+        let mut lenses = [0.0; 8];
+        for (to, from) in lenses.iter_mut().zip(lighting.lamps.lenses) {
+            *to = from * sky.boost;
+        }
+        lenses[lighting.lamps.lenses.len()] = sky.boost;
         let mut buffers = self.culling.addresses();
+        buffers.lamps = self.lamp_buffers.lamps.address;
+        buffers.lamp_cells = self.lamp_buffers.cells.address;
         let arrays = self.storage.arrays();
         buffers.meshes = arrays.meshes.buffer.address;
         buffers.materials = arrays.materials.buffer.address;
@@ -919,22 +964,28 @@ impl SceneView {
             mirror_count: lighting.mirrors.len() as u32,
             wetness: lighting.wetness,
             glow: self.settings.glow,
-            unused: [0; 3],
-            lamp_count: 0,
-            stars: 0.0,
+            lamp_count: self.lamps.lamps.len() as u32,
+            stars: sky.stars,
             blockers: objects.blockers,
             buffers,
             first_block: objects.first_block,
             size: [extent.width, extent.height],
             has_pyramid: self.pyramid_matrix.is_some().into(),
-            cascades: MAX_CASCADES as u32,
+            cascades: if shadowed_lamps > 0 {
+                0
+            } else {
+                MAX_CASCADES as u32
+            },
+            shadowed_lamps,
+            lenses,
             lod_error: self.settings.lod_error,
             leaf_size: self.settings.leaf_size,
             grass_reach: self.settings.grass_reach,
             temporal: self.settings.temporal.into(),
             has_history: before.is_some().into(),
             turn: (self.number % 1024) as f32 * 0.618_034 % 1.0,
-            exposure: sky.exposure() * 2_f32.powf(light.exposure),
+            exposure: sky.exposure(measured(&lighting.lamps.lamps, lens.eye))
+                * 2_f32.powf(light.exposure),
             near: lens.near,
             has_occlusion: self.pipelines.occlusion.is_some().into(),
             probes: *lighting.probes,

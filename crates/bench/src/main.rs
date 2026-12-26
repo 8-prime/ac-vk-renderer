@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 use acvk_bench::report::{Run, compare};
 use acvk_content::Result;
 use acvk_content::ai_line::AiLine;
-use acvk_content::world::World;
+use acvk_content::world::{View as Scene, World};
 use acvk_renderer::ash::vk;
 use acvk_renderer::{
     Commands, Device, DeviceOptions, Image, ImageDesc, Occlusion, SceneRenderer, Settings,
 };
-use acvk_state::{Camera, State, VERSION};
+use acvk_state::{Camera, HEADLIGHTS, State, TRACK_LIGHTS, VERSION};
 use glam::{Mat4, Vec3};
 
 const HELP: &str = "\
@@ -29,6 +29,8 @@ time, when it bakes the light of the track.
 --frames NUMBER      for each camera and setting. Default: 1200
 --pictures NUMBER    only save so many frames of the drive as pictures, without measuring
 --temporal YES-OR-NO   blend each of these pictures with the earlier ones. Default: no
+--night YES-OR-NO    save them at night, with all lamps on. Default: no
+--wet NUMBER         how wet the track is in them, from 0 to 1. Default: 0
 --reflections NUMBER  how many places along the track to capture them from. Default: all
 --output FILE        default: acvk-bench.txt. Pictures of the scene are saved next to it. Please
                      look at them: times of a wrong picture are worth nothing";
@@ -44,6 +46,20 @@ const STEP: f32 = 50.0 / 120.0;
 /// AC's line is so far above the road.
 const LINE_HEIGHT: f32 = 0.3;
 
+/// Of the track.
+#[derive(Clone, Copy)]
+struct Conditions {
+    night: bool,
+    wetness: f32,
+}
+
+impl Conditions {
+    const DRY_DAY: Self = Self {
+        night: false,
+        wetness: 0.0,
+    };
+}
+
 struct Options {
     ac: PathBuf,
     track: String,
@@ -52,6 +68,7 @@ struct Options {
     frames: usize,
     pictures: usize,
     temporal: bool,
+    conditions: Conditions,
     reflections: usize,
     output: PathBuf,
 }
@@ -65,6 +82,7 @@ fn options() -> Result<Option<Options>> {
         frames: 1200,
         pictures: 0,
         temporal: false,
+        conditions: Conditions::DRY_DAY,
         reflections: usize::MAX,
         output: "acvk-bench.txt".into(),
     };
@@ -86,6 +104,8 @@ fn options() -> Result<Option<Options>> {
             "--frames" => options.frames = value.parse::<usize>()?.max(1),
             "--pictures" => options.pictures = value.parse()?,
             "--temporal" => options.temporal = value == "yes",
+            "--night" => options.conditions.night = value == "yes",
+            "--wet" => options.conditions.wetness = value.parse()?,
             "--reflections" => options.reflections = value.parse()?,
             "--output" => options.output = value.into(),
             _ => return Err(format!("unknown option {name}. Try --help").into()),
@@ -115,7 +135,14 @@ enum View {
 }
 
 /// The state in a frame. Depends on nothing else, so that all runs draw the same.
-fn state(world: &World, line: &AiLine, view: View, frame: usize, frames: usize) -> State {
+fn state(
+    world: &World,
+    line: &AiLine,
+    conditions: Conditions,
+    view: View,
+    frame: usize,
+    frames: usize,
+) -> State {
     let parts = frames.div_ceil(PART);
     let start = line.length() * (frame / PART) as f32 / parts as f32;
     let distance = start + (frame % PART) as f32 * STEP;
@@ -140,7 +167,24 @@ fn state(world: &World, line: &AiLine, view: View, frame: usize, frames: usize) 
             fov: fov.to_radians(),
         },
         car: world.parked_car(body),
+        sun: if conditions.night {
+            [0.3, -0.4, 0.5]
+        } else {
+            [0.0; 3]
+        },
+        wetness: conditions.wetness,
+        lights: if conditions.night {
+            HEADLIGHTS | TRACK_LIGHTS
+        } else {
+            0
+        },
     }
+}
+
+fn set_conditions(renderer: &mut SceneRenderer, scene: &Scene) {
+    renderer.set_wind(scene.wind);
+    renderer.set_wetness(scene.wetness);
+    renderer.set_lamps(scene.lamps.clone());
 }
 
 struct Bench {
@@ -148,6 +192,7 @@ struct Bench {
     extent: vk::Extent2D,
     line: AiLine,
     frames: usize,
+    conditions: Conditions,
 }
 
 impl Bench {
@@ -178,10 +223,10 @@ impl Bench {
             }
             // The warm-up shows the last part of the path.
             let frame = (i + self.frames * WARM_UP - WARM_UP) % self.frames;
-            let state = state(world, &self.line, view, frame, self.frames);
+            let state = state(world, &self.line, self.conditions, view, frame, self.frames);
             let recording = Instant::now();
             let scene = world.view(&state);
-            renderer.set_wind(scene.wind);
+            set_conditions(renderer, &scene);
             commands.submit(|c| {
                 let instances = &scene.instances;
                 renderer.record(c, image, &scene.camera, &scene.light, instances, false)
@@ -205,12 +250,19 @@ impl Bench {
         let image = self.image()?;
         let mut commands = Commands::new(&self.device)?;
         let count = renderer.missing_probes().min(most);
-        let state = state(world, &self.line, View::Chase, 0, self.frames);
+        let state = state(
+            world,
+            &self.line,
+            self.conditions,
+            View::Chase,
+            0,
+            self.frames,
+        );
         let scene = world.view(&state);
         let mut time = 0.0;
         for _ in 0..count {
             renderer.catch_up(1);
-            renderer.set_wind(scene.wind);
+            set_conditions(renderer, &scene);
             commands.submit(|c| {
                 let instances = &scene.instances;
                 renderer.record(c, &image, &scene.camera, &scene.light, instances, false)
@@ -234,9 +286,9 @@ impl Bench {
     ) -> Result<()> {
         let image = self.image()?;
         let mut commands = Commands::new(&self.device)?;
-        let state = state(world, &self.line, view, frame, self.frames);
+        let state = state(world, &self.line, self.conditions, view, frame, self.frames);
         let scene = world.view(&state);
-        renderer.set_wind(scene.wind);
+        set_conditions(renderer, &scene);
         commands.submit(|c| {
             let instances = &scene.instances;
             renderer.record(c, &image, &scene.camera, &scene.light, instances, false)
@@ -274,7 +326,8 @@ fn main() -> Result<()> {
     let line = AiLine::parse(&line).map_err(|e| format!("{}: {e}", path.display()))?;
     let device = Device::new(&DeviceOptions::default())?;
     let (width, height) = options.size;
-    let bench = Bench {
+    let mut bench = Bench {
+        conditions: options.conditions,
         extent: vk::Extent2D { width, height },
         frames: options.frames,
         line,
@@ -345,7 +398,24 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut totals = Vec::new();
-    for (name, settings) in variants {
+    let dry = Conditions::DRY_DAY;
+    let wet = |night| Conditions {
+        night,
+        wetness: 1.0,
+    };
+    let variants = variants.map(|(name, settings)| (name, settings, dry));
+    let without = Settings {
+        mirrors: 0,
+        car_sides: 0,
+        ..normal
+    };
+    let more = [
+        ("wet", normal, wet(false)),
+        ("wet, at night with all lamps", normal, wet(true)),
+        ("no mirrors and live reflections", without, dry),
+    ];
+    for (name, settings, conditions) in variants.into_iter().chain(more) {
+        bench.conditions = conditions;
         println!("running: {name}");
         let start = Instant::now();
         let mut renderer =
