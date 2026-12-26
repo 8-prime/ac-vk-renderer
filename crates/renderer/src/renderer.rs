@@ -8,10 +8,11 @@ use glam::Vec3;
 use crate::culling::Statistics;
 use crate::environment::Environment;
 use crate::frame::{Instance, MAX_PROBES};
+use crate::lens::Lens;
 use crate::passes::{Passes, Timer};
-use crate::scene::{Camera, Light, Wind};
+use crate::scene::{Camera, Lamps, Light, Wind};
 use crate::storage::Storage;
-use crate::view::SceneView;
+use crate::view::{SceneView, ViewPipelines};
 use crate::volume::LightVolume;
 use crate::{Device, Image, Result};
 
@@ -36,6 +37,16 @@ pub struct Settings {
     pub temporal: bool,
     /// Each frame captures so many sides of the cubes that reflections come from, until all are done.
     pub probe_sides: u32,
+    /// Each frame draws so many of the 6 sides of what a car reflects of its surroundings. 0 leaves the car with
+    /// the reflections that all things have.
+    pub car_sides: u32,
+    /// Each frame draws the pictures of so many of the car's mirrors that are in view. 0 leaves them with the
+    /// reflections that all things have.
+    pub mirrors: u32,
+    /// Wet roads mirror what the picture shows, and not only the closest captured places.
+    pub screen_reflections: bool,
+    /// The part of the light that spreads around bright things, as in any lens.
+    pub glow: f32,
     pub output: Output,
 }
 
@@ -67,6 +78,10 @@ impl Default for Settings {
             occlusion: Occlusion::Fine,
             temporal: false,
             probe_sides: 1,
+            car_sides: 2,
+            mirrors: 1,
+            screen_reflections: true,
+            glow: 0.04,
             output: Output::Scene,
         }
     }
@@ -96,11 +111,12 @@ impl SceneRenderer {
         settings: Settings,
     ) -> Result<Self> {
         let storage = Storage::new(device)?;
-        let environment = Environment::new(device, &storage, settings.probe_sides)?;
+        let environment = Environment::new(device, &storage, &settings)?;
         let layouts = environment.layouts();
+        let pipelines = ViewPipelines::new(device, layouts, format, &settings)?;
         Ok(Self {
             device: device.clone(),
-            view: SceneView::new(device, &storage, layouts, format, extent, settings)?,
+            view: SceneView::new(device, &storage, layouts, &pipelines, extent, settings)?,
             environment,
             timer: Timer::new(device)?,
             wind: Wind::default(),
@@ -116,6 +132,17 @@ impl SceneRenderer {
     /// From the next frame on. There is none at first.
     pub fn set_wind(&mut self, wind: Wind) {
         self.wind = wind;
+    }
+
+    /// From the next frame on. 0 is a dry track, at 0.5 it is damp, and at 1 much of it has puddles.
+    pub fn set_wetness(&mut self, wetness: f32) {
+        self.environment.wetness = wetness.clamp(0.0, 1.0);
+    }
+
+    /// All lamps from the next frame on. There are none at first. More than 256 close to the camera are too many: then
+    /// the farthest are left out.
+    pub fn set_lamps(&mut self, lamps: Lamps) {
+        self.environment.set_lamps(lamps);
     }
 
     /// The most places that `set_probes` takes.
@@ -182,15 +209,18 @@ impl SceneRenderer {
             return Err("the image does not have the renderer's size".into());
         }
         let device = self.device.clone();
-        self.environment.prepare(light, camera.eye)?;
+        let aspect = image.extent.width as f32 / image.extent.height as f32;
+        let lens = Lens::of(camera, aspect);
+        self.environment
+            .prepare(light, &lens, image.extent.height, instances)?;
         self.timer.advance();
         let mut passes = Passes::new(&device, commands, &self.timer);
         let lighting = self.environment.lighting(light);
         let frame = self
             .view
-            .upload(&mut passes, camera, &lighting, &self.wind, instances)?;
+            .upload(&mut passes, &lens, &lighting, &self.wind, instances)?;
         self.environment
-            .record(&mut passes, frame, light, instances)?;
+            .record(&mut passes, frame, light, &self.wind, instances)?;
         let lighting = self.environment.lighting(light);
         self.view.draw(&mut passes, &lighting);
         self.view.output(&mut passes, image, shared);

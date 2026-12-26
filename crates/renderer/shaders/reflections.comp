@@ -1,0 +1,9 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "reflections.glsl"
+
+layout(set = 1, binding = 7) uniform texture2D depth_image;
+
+float depth_at(ivec2 at) {
+    return texelFetch(depth_image, at, 0).r;
+}

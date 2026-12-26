@@ -321,7 +321,14 @@ fn occlusion_takes_from_the_sky_only() {
 /// Things that move are left out.
 #[test]
 fn probes_show_the_surroundings() {
-    let mut offscreen = Offscreen::new(160, 160);
+    let mut offscreen = Offscreen::with_settings(
+        160,
+        160,
+        Settings {
+            car_sides: 0,
+            ..Default::default()
+        },
+    );
     let red = Material {
         color: 0.,
         emissive: 0.,
@@ -388,6 +395,141 @@ fn probes_show_the_surroundings() {
     assert_eq!(offscreen.renderer.missing_probes(), 0);
     assert!(fast.difference(&slow) < 0.001, "{}", fast.difference(&slow));
     drop((wall, other, mirror));
+    offscreen.finish();
+}
+
+/// A mirror that moves shows what is around it now, without itself, and in the right place although the cube is
+/// captured in its middle.
+#[test]
+fn moving_things_mirror_what_is_around_them() {
+    let settings = Settings {
+        car_sides: 1,
+        ..Default::default()
+    };
+    let mut offscreen = Offscreen::with_settings(160, 160, settings);
+    let black = Material {
+        color: 0.,
+        reflectance: 0.,
+        ..Default::default()
+    };
+    let wall = walls(
+        black,
+        &[
+            (Vec3::new(8., 0., 0.), Vec3::Z * 9., Vec3::Y * 9.),
+            (Vec3::new(8., 0., 0.), -Vec3::Z * 9., Vec3::Y * 9.),
+        ],
+    );
+    let mirror = ball(Material {
+        metallic: 1.,
+        roughness: 0.,
+        ..Default::default()
+    });
+    let [wall, mirror] = [wall, mirror].map(|data| Model::new(&offscreen.renderer, &data).unwrap());
+    let light = Light {
+        sun: 0.,
+        ..Default::default()
+    };
+    let radius = 80. / 0.25_f32.tan() / 5.;
+    let offset = (0.6 * radius) as u32;
+    let mut sides = |x: f32| {
+        let place = Vec3::X * x;
+        let camera = Camera::look_at(place + Vec3::Z * 5., place, 0.5);
+        let ball = Instance {
+            fixed: false,
+            ..at(&mirror, place)
+        };
+        let picture = offscreen.render(&camera, &light, &[at(&wall, Vec3::ZERO), ball]);
+        [80 + offset, 80 - offset].map(|x| picture.brightness(x, 70))
+    };
+    let [right, left] = sides(0.);
+    assert!(right < 25 && left > 50, "left of the wall: {right} {left}");
+    // It jumps, so all sides are captured at once.
+    let [right, left] = sides(16.);
+    assert!(right > 50 && left < 25, "right of the wall: {right} {left}");
+    // It moves back slowly. One side per frame is enough for that.
+    let mut last = [0; 2];
+    for i in 1..=16 {
+        last = sides(16. + i as f32);
+    }
+    let [right, left] = last;
+    assert!(right > 50 && left > 25, "far from the wall: {right} {left}");
+    drop((wall, mirror));
+    offscreen.finish();
+}
+
+/// The mirror of a car shows what is behind it: things on the left are on the left. The glass in the model points to
+/// the ground, as if nobody had adjusted it.
+#[test]
+fn mirrors_show_what_is_behind() {
+    let mut offscreen = Offscreen::new(200, 120);
+    let plain = |color, emissive| Material {
+        color,
+        reflectance: 0.,
+        emissive,
+        ..Default::default()
+    };
+    // The car looks along +z. Seen from it, +x is on the left. Both walls face it.
+    let half = |x: f32| (Vec3::new(x, 0., -12.), Vec3::X * 6., Vec3::Y * 12.);
+    let white = walls(plain(1., 1.), &[half(6.)]);
+    let black = walls(plain(0., 0.), &[half(-6.)]);
+    // Glass in front of a dark box, which gives the car its size.
+    let glass = (
+        Vec3::new(0., 1.3, 0.),
+        -Vec3::X * 0.1,
+        Vec3::new(0., 0.04, -0.02),
+    );
+    let mirror = walls(
+        Material {
+            mirror: true,
+            metallic: 1.,
+            roughness: 0.,
+            ..Default::default()
+        },
+        &[glass],
+    );
+    let seats = walls(
+        plain(0.1, 0.),
+        &[(Vec3::new(0., 0., -2.), -Vec3::X * 0.8, -Vec3::Z * 1.5)],
+    );
+    let mut car = seats;
+    let first_vertex = car.vertices.len() as u32;
+    let first_index = car.indices.len() as u32;
+    car.vertices.extend(&mirror.vertices);
+    car.indices.extend(&mirror.indices);
+    car.materials.extend(mirror.materials.clone());
+    car.meshes.push(Mesh {
+        material: 1,
+        first_vertex,
+        first_index,
+        ..mirror.meshes[0].clone()
+    });
+    // Up to the roof.
+    car.vertices[0].position.y = 1.5;
+    let [white, black, car] =
+        [white, black, car].map(|data| Model::new(&offscreen.renderer, &data).unwrap());
+    let eye = Vec3::new(0.3, 1.1, -0.5);
+    let camera = Camera::look_at(eye, glass.0, 0.25);
+    // Turned and somewhere else, as cars are.
+    let place = Mat4::from_translation(Vec3::new(30., 2., 7.)) * Mat4::from_rotation_y(0.7);
+    let camera = Camera {
+        eye: place.transform_point3(camera.eye),
+        forward: place.transform_vector3(camera.forward),
+        ..camera
+    };
+    let there = |model, fixed| Instance {
+        root: place,
+        fixed,
+        ..at(model, Vec3::ZERO)
+    };
+    let instances = [there(&white, true), there(&black, true), there(&car, false)];
+    let light = Light {
+        sun: 0.,
+        ..Default::default()
+    };
+    let picture = offscreen.render(&camera, &light, &instances);
+    let (left, right) = (picture.brightness(75, 60), picture.brightness(125, 60));
+    assert!(left > 150 && right < 30, "{left} left, {right} right");
+    drop((white, black, car));
     offscreen.finish();
 }
 

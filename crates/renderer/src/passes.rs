@@ -258,9 +258,9 @@ impl<'a> Passes<'a> {
         name: &'static str,
         record: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        self.grouped = true;
+        let within = std::mem::replace(&mut self.grouped, true);
         let result = record(self);
-        self.grouped = false;
+        self.grouped = within;
         self.end(name);
         result
     }

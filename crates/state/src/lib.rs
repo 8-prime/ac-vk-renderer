@@ -13,7 +13,13 @@ pub use mapping::{Reader, Writer};
 
 /// The name of the file mapping.
 pub const NAME: &str = "Local\\acvk-state";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+
+// The bits of `State::lights`.
+pub const HEADLIGHTS: u32 = 1;
+pub const BRAKE_LIGHTS: u32 = 2;
+/// Lamps beside the track and in the garages.
+pub const TRACK_LIGHTS: u32 = 4;
 
 /// Transforms are 16 numbers: the x, y and z axes and the position, each followed by 0, 0, 0
 /// and 1. The world is AC's: right-handed, in metres, with +y up.
@@ -36,6 +42,12 @@ pub struct State {
     pub time: f32,
     pub camera: Camera,
     pub car: Car,
+    /// Towards the sun, of any length. All zeros for a sun of our choice. Below the horizon, it is night.
+    pub sun: [f32; 3],
+    /// From 0, a dry track, to 1, with puddles.
+    pub wetness: f32,
+    /// Which lamps are on: `HEADLIGHTS` and so on.
+    pub lights: u32,
 }
 
 #[repr(C)]
@@ -125,6 +137,9 @@ mod tests {
                 wheels: [[value; 16]; 4],
                 rolled: [value; 4],
             },
+            sun: [value; 3],
+            wetness: value,
+            lights: value as u32,
         }
     }
 
@@ -134,7 +149,10 @@ mod tests {
 
     #[test]
     fn layout_is_as_documented() {
-        assert_eq!(size_of::<State>(), 392);
+        assert_eq!(size_of::<State>(), 412);
+        assert_eq!(std::mem::offset_of!(State, sun), 392);
+        assert_eq!(std::mem::offset_of!(State, wetness), 404);
+        assert_eq!(std::mem::offset_of!(State, lights), 408);
         assert_eq!(std::mem::offset_of!(State, camera), 16);
         assert_eq!(std::mem::offset_of!(State, car), 56);
         let car = std::mem::offset_of!(State, car);

@@ -15,6 +15,13 @@ use glam::{Vec2, Vec3, Vec4};
 /// balance: with it, a grey card in the sun at noon is grey.
 const SUN: Vec3 = Vec3::new(3.70, 4.00, 4.35);
 
+/// Of a full moon. In truth it has a tenth of that, but a picture that is so dark shows nothing.
+const MOON: Vec3 = Vec3::new(0.95e-4, 1.15e-4, 1.55e-4);
+/// From above, on a night without a moon: the glow of the air, and that of towns, which is stronger near the horizon.
+const NIGHT: Vec3 = Vec3::new(1.5e-6, 2.0e-6, 3.4e-6);
+/// The light of the brightest stars in a pixel.
+const STARS: f32 = 5e-4;
+
 const GROUND: f32 = 6360.0;
 const TOP: f32 = 6460.0;
 /// The eye and all that it sees are taken to be so high over the sea.
@@ -61,10 +68,17 @@ struct Atmosphere {
 /// The sky for one place of the sun.
 #[derive(Clone)]
 pub(crate) struct SkyLight {
-    /// Has the length 1.
+    /// Towards the sun or, if that gives more light, the moon. Has the length 1.
     pub to_sun: Vec3,
-    /// Of the sun, on a surface that faces it.
+    /// Of the sun or the moon, on a surface that faces it.
     pub sun: Vec3,
+    /// If `sun` is the moon.
+    pub is_moon: bool,
+    /// How bright stars are.
+    pub stars: f32,
+    /// All light here has this factor, and all other light needs it too. It keeps the numbers of a night large enough
+    /// for the 16 bits that images have.
+    pub boost: f32,
     /// Light from each direction above the horizon, see `SKY_SIZE`.
     pub table: Vec<Vec3>,
     /// Light from below the horizon.
@@ -215,7 +229,7 @@ impl Atmosphere {
         second / count / (Vec3::ONE - kept / count)
     }
 
-    /// The light from one direction above the horizon.
+    /// The light from one direction above the horizon, for a sun of strength 1.
     fn light_from(&self, direction: Vec3, to_sun: Vec3) -> Vec3 {
         const STEPS: usize = 32;
         let cosine = direction.dot(to_sun);
@@ -234,7 +248,7 @@ impl Atmosphere {
             light += through * covered(medium.loss, size) * (once + often);
             through *= exp(-medium.loss * size);
         }
-        light * SUN
+        light
     }
 }
 
@@ -320,18 +334,38 @@ impl SkyLight {
             &fresh
         };
 
-        let around = Vec2::new(to_sun.x, to_sun.z).normalize_or(Vec2::X);
-        let level = (1.0 - to_sun.y * to_sun.y).max(0.0).sqrt();
-        // The table is made for a sun over the x axis.
-        let sun = Vec3::new(level, to_sun.y, 0.0);
+        let sunlight = SUN * atmosphere.shade(EYE, to_sun.y);
+        // It is always full, and so on the opposite side.
+        let moonlight = MOON * atmosphere.shade(EYE, -to_sun.y);
+        let is_moon = brightness(moonlight) > brightness(sunlight);
+        let to_light = if is_moon { -to_sun } else { to_sun };
+        let around = Vec2::new(to_light.x, to_light.z).normalize_or(Vec2::X);
+        let level = (1.0 - to_light.y * to_light.y).max(0.0).sqrt();
+        // The table is made for a sun or moon over the x axis.
+        let light = Vec3::new(level, to_light.y, 0.0);
+        let sun = if is_moon { -light } else { light };
+        let night = to_sun.y < 0.1;
+        // As much as it gets darker, more or less.
+        let dark = ((0.1 - to_sun.y) / 0.25).clamp(0.0, 1.0);
+        let boost = 2_f32.powf(10.0 * dark * dark * (3.0 - 2.0 * dark));
         let table = table(SKY_SIZE, |x, y| {
             let (up, level) = (y * y * FRAC_PI_2).sin_cos();
             let (z, x) = (x * PI).sin_cos();
-            atmosphere.light_from(Vec3::new(x * level, up, z * level), sun)
+            let direction = Vec3::new(x * level, up, z * level);
+            let mut sum = atmosphere.light_from(direction, sun) * SUN;
+            if night {
+                sum += atmosphere.light_from(direction, -sun) * MOON;
+                sum += NIGHT * (1.0 + 2.5 * (1.0 - up).powi(4));
+            }
+            sum * boost
         });
         let mut sky = Self {
-            to_sun: Vec3::new(around.x * level, to_sun.y, around.y * level),
-            sun: SUN * atmosphere.shade(EYE, to_sun.y),
+            to_sun: Vec3::new(around.x * level, to_light.y, around.y * level),
+            sun: boost * if is_moon { moonlight } else { sunlight },
+            boost,
+            is_moon,
+            // They come out when the sun is well below the horizon.
+            stars: boost * STARS * ((-0.1 - to_sun.y) / 0.12).clamp(0.0, 1.0),
             table,
             ground: Vec3::ZERO,
             harmonics: [Vec3::ZERO; 9],
@@ -340,7 +374,7 @@ impl SkyLight {
         // The ground first gets the light of the sky alone, then the lower half shines too.
         sky.above = sky.project();
         sky.harmonics = sky.above;
-        let on_ground = sky.sun * to_sun.y.max(0.0) + sky.irradiance(Vec3::Y) * PI;
+        let on_ground = sky.sun * to_light.y.max(0.0) + sky.irradiance(Vec3::Y) * PI;
         sky.ground = GROUND_COLOR * on_ground / PI;
         sky.harmonics = sky.project();
         sky
@@ -352,6 +386,9 @@ impl SkyLight {
         let mut sky = Self {
             to_sun,
             sun: Vec3::splat(SUN.y),
+            is_moon: false,
+            stars: 0.0,
+            boost: 1.0,
             table: vec![light; SKY_SIZE[0] * SKY_SIZE[1]],
             ground: Vec3::ZERO,
             harmonics: [Vec3::ZERO; 9],
@@ -420,7 +457,8 @@ impl SkyLight {
 
     /// A factor for all light, as a camera would choose it: a grey card on the ground comes out a
     /// bit brighter than it is at noon, and somewhat darker when there is less light.
-    pub fn exposure(&self) -> f32 {
+    /// `lamps` is the light of lamps on the ground.
+    pub fn exposure(&self, lamps: f32) -> f32 {
         const NOON: f32 = 3.3;
         /// Tracks are darker than a grey card on average, and a camera would make up for it.
         const BRIGHTER: f32 = 1.75;
@@ -429,7 +467,13 @@ impl SkyLight {
         // Things that stand up get more of a low sun than the ground does.
         let facing = 0.35 + 0.65 * self.to_sun.y.max(0.0);
         let light = brightness(self.sun) * facing + brightness(self.irradiance(Vec3::Y)) * PI;
-        BRIGHTER * PI / NOON * (NOON / light.max(1e-3)).powf(ADAPTS)
+        let light = light / self.boost;
+        /// It never gets darker than that for the camera.
+        const DARKEST: f32 = 5e-5;
+        // People do not mind some noise at night, and want to see where they drive.
+        let night = 1.0 + 0.11 * self.boost.log2();
+        night * BRIGHTER * PI / NOON / self.boost
+            * (NOON / (light + lamps).max(DARKEST)).powf(ADAPTS)
     }
 }
 
@@ -506,6 +550,31 @@ mod tests {
     }
 
     #[test]
+    fn a_moon_shines_at_night() {
+        let mut last = f32::MAX;
+        // Until the moon is high, it only gets darker, and the camera makes up for a part of it.
+        for degrees in [60.0, 20.0, 5.0, 0.0, -4.0, -8.0] {
+            let sky = SkyLight::clear(sun(degrees), CLEAR);
+            let ground = brightness(sky.sun) * sky.to_sun.y.max(0.0)
+                + brightness(sky.irradiance(Vec3::Y)) * PI;
+            let ground = ground / sky.boost;
+            eprintln!(
+                "{degrees}: {ground} moon {} exposure {}",
+                sky.is_moon,
+                sky.exposure(0.0) * sky.boost
+            );
+            assert!(ground < last, "{degrees}");
+            assert!(sky.to_sun.y >= 0.0 || brightness(sky.sun) < 1e-2);
+            last = ground;
+        }
+        let night = SkyLight::clear(sun(-30.0), CLEAR);
+        assert!(night.is_moon && night.stars > 0.0 && night.to_sun.distance(-sun(-30.0)) < 1e-4);
+        assert!(!SkyLight::clear(sun(3.0), CLEAR).is_moon);
+        // Lamps make the camera less sensitive.
+        assert!(night.exposure(0.01) < 0.2 * night.exposure(0.0));
+    }
+
+    #[test]
     fn nothing_is_negative_or_infinite() {
         for haze in [0.0, 1e-5, CLEAR, 2e-3] {
             for degrees in [-20.0, -3.0, 0.0, 1.0, 90.0] {
@@ -514,7 +583,7 @@ mod tests {
                 for light in sky.table.iter().chain(&all) {
                     assert!(light.is_finite() && light.min_element() >= 0.0, "{light}");
                 }
-                assert!(sky.exposure().is_finite());
+                assert!(sky.exposure(0.0).is_finite());
             }
         }
     }

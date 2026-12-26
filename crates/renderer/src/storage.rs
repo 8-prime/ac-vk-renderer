@@ -70,7 +70,7 @@ pub(crate) struct GpuMaterial {
     pub alpha_ref: f32,
     pub detail_scale: f32,
     pub flags: u32,
-    pub unused: f32,
+    pub porosity: f32,
     pub layer_scales: [Vec2; 4],
     pub detail_normal_scale: Vec2,
     pub maps: [u32; 10],

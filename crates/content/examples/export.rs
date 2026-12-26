@@ -508,7 +508,7 @@ fn main() -> Result<()> {
         list(target),
         list(sun),
         list(sky.sun),
-        sky.exposure(),
+        sky.exposure(0.0),
         list(haze_loss(HAZE)),
         1e-3 / HAZE_HEIGHT,
         SKY.0,

@@ -4,6 +4,7 @@ use ash::vk;
 use glam::{Mat4, Vec3, Vec4};
 
 use crate::buffer::Plain;
+use crate::mirrors::{GpuMirror, MAX_MIRRORS};
 use crate::model::{Bounds, Model};
 
 /// Objects are culled in blocks of this size. Matches `BLOCK` in scene.glsl.
@@ -45,24 +46,30 @@ pub(crate) struct Blocker {
 
 impl Blocker {
     fn new(instance: &Instance) -> Option<Self> {
-        let to_model = instance
-            .model
-            .to_world(&Mat4::IDENTITY, instance.transforms);
-        let start = (Vec3::MAX, Vec3::MIN);
-        let corners = instance
-            .model
-            .meshes()
-            .filter(|(_, item)| item.bucket != BLEND);
-        let (low, high) = corners.fold(start, |(low, high), (_, item)| {
-            let Bounds { center, half_size } = item.bounds.transformed(&to_model[item.node]);
-            (low.min(center - half_size), high.max(center + half_size))
-        });
-        let middle = Mat4::from_translation((low + high) / 2.0);
-        (low.x < high.x).then(|| Self {
-            to_box: rows(&(instance.root * middle).inverse()),
-            half_size: ((high - low) / 2.0).extend(1.0),
+        let (middle, half_size) = moving_box(instance)?;
+        Some(Self {
+            to_box: rows(&middle.inverse()),
+            half_size: half_size.extend(1.0),
         })
     }
+}
+
+/// The box around a thing that moves: from its middle, with its own axes, to the world, and half of its size.
+pub(crate) fn moving_box(instance: &Instance) -> Option<(Mat4, Vec3)> {
+    // As in the file, so that turning wheels do not change it. Else shade and reflections would tremble.
+    let transforms = instance.model.transforms();
+    let to_model = instance.model.to_world(&Mat4::IDENTITY, &transforms);
+    let start = (Vec3::MAX, Vec3::MIN);
+    let corners = instance
+        .model
+        .meshes()
+        .filter(|(_, item)| item.bucket != BLEND);
+    let (low, high) = corners.fold(start, |(low, high), (_, item)| {
+        let Bounds { center, half_size } = item.bounds.transformed(&to_model[item.node]);
+        (low.min(center - half_size), high.max(center + half_size))
+    });
+    let middle = instance.root * Mat4::from_translation((low + high) / 2.0);
+    (low.x < high.x).then_some((middle, (high - low) / 2.0))
 }
 
 /// Matches `View` in scene.glsl.
@@ -102,6 +109,9 @@ pub(crate) struct FrameData {
     pub transforms_before: [u32; 4],
     pub volume_corner: Vec4,
     pub volume_cells: [u32; 4],
+    pub live: Vec4,
+    pub to_car: [Vec4; 3],
+    pub mirrors: [GpuMirror; MAX_MIRRORS],
     pub blockers: [Blocker; MAX_BLOCKERS],
     pub buffers: Addresses,
     pub first_block: [u32; BUCKETS + 1],
@@ -117,6 +127,13 @@ pub(crate) struct FrameData {
     pub temporal: u32,
     pub has_history: u32,
     pub turn: f32,
+    pub mirror_count: u32,
+    pub wetness: f32,
+    pub lamp_count: u32,
+    pub stars: f32,
+    pub glow: f32,
+    pub shadowed_lamps: u32,
+    pub lenses: [f32; 8],
     pub probes: ProbeTable,
 }
 
@@ -149,6 +166,10 @@ pub(crate) struct Addresses {
     pub draws: vk::DeviceAddress,
     /// Of the light volume.
     pub bricks: vk::DeviceAddress,
+    /// See lamps.rs.
+    pub lamps: vk::DeviceAddress,
+    pub lamp_cells: vk::DeviceAddress,
+    pub unused: vk::DeviceAddress,
 }
 
 // A size without padding, which also proves that there is none between the members.
@@ -156,10 +177,11 @@ const _: () = assert!(
     size_of::<FrameData>()
         == size_of::<[View; 1 + MAX_CASCADES]>()
             + 3 * 64
-            + 24 * 16
+            + 28 * 16
+            + size_of::<[GpuMirror; MAX_MIRRORS]>()
             + size_of::<[Blocker; MAX_BLOCKERS]>()
-            + 11 * 8
-            + (BUCKETS + 1 + 13) * 4
+            + 14 * 8
+            + (BUCKETS + 1 + 27) * 4
             + size_of::<ProbeTable>()
 );
 unsafe impl Plain for FrameData {}
@@ -170,6 +192,8 @@ unsafe impl Plain for FrameData {}
 pub(crate) struct Object {
     pub transform: u32,
     pub mesh: u32,
+    /// 1 if it is not seen, but throws shadows.
+    pub hidden: u32,
 }
 
 unsafe impl Plain for Object {}
@@ -179,6 +203,7 @@ impl Object {
     const NONE: Self = Self {
         transform: 0,
         mesh: u32::MAX,
+        hidden: 0,
     };
 }
 
@@ -198,7 +223,8 @@ pub(crate) struct Objects {
 
 impl Objects {
     /// In the order of the instances and their meshes, but blended surfaces from far to near.
-    pub fn collect(instances: &[Instance], eye: Vec3) -> Self {
+    /// With `hide_moving`, things that move only throw shadows.
+    pub fn collect(instances: &[Instance], eye: Vec3, hide_moving: bool) -> Self {
         let mut buckets: [Vec<Object>; BUCKETS] = Default::default();
         let mut blended = Vec::new();
         let mut transforms = Vec::new();
@@ -211,6 +237,7 @@ impl Objects {
                 let object = Object {
                     transform: (first + item.node) as u32,
                     mesh,
+                    hidden: u32::from(hide_moving && !instance.fixed),
                 };
                 let Bounds { center, half_size } = item.bounds.transformed(&to_world[item.node]);
                 corners.0 = corners.0.min(center - half_size);
@@ -249,6 +276,6 @@ impl Objects {
     }
 }
 
-fn rows(matrix: &Mat4) -> [Vec4; 3] {
+pub(crate) fn rows(matrix: &Mat4) -> [Vec4; 3] {
     [matrix.row(0), matrix.row(1), matrix.row(2)]
 }

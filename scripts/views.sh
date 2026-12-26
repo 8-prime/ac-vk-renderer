@@ -28,5 +28,16 @@ view inside --eye -20.1,6.15,-28.35 --target -19,5.9,-27.35 --fov 70 --sun -0.3,
     --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
 view rail-end --eye 118,6.1,208.5 --target 122.5,5.45,214.1 --sun -0.3,0.5,0.6 "$@"
 view stand --eye 138,7,238 --target 153,6.5,262 --fov 60 --sun -0.3,0.5,0.6 "$@"
+# Those of milestone 10: a wet road, mirrors, and the night.
+view wet --eye -18.5,6.3,-23.6 --target -19.6,5.6,-27 --sun 0.3,0.09,0.5 --wet 1 \
+    --car "$content/cars/abarth500" --skin black_red --at -20,5,-28 --heading 60 "$@"
+view mirrors --eye -20.05,6.12,-28.41 --target -19.74,6.2,-27.85 --fov 70 --sun -0.3,0.5,0.6 \
+    --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
+view night --eye -26.2,6.5,-32.8 --target -20,5.6,-28 --sun 0.3,-0.4,0.5 --lamps car,brake,track \
+    --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
+view night-wet --eye -18.5,6.3,-23.6 --target -19.6,5.6,-27 --sun 0.3,-0.4,0.5 --lamps car,track --wet 1 \
+    --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
+view headlights --eye -20.05,6.2,-28.41 --target -13,5.8,-24.4 --fov 62 --sun 0.3,-0.4,0.5 --lamps car \
+    --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
 view garage --eye -24,6.2,-3 --target -28,5.5,1.5 --fov 50 --sun -0.3,0.5,0.6 \
     --car "$content/cars/abarth500" --skin 0_white_scorpion --at -28,5,1.5 --heading 150 "$@"

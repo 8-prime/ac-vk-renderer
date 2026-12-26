@@ -3,13 +3,13 @@
 #extension GL_EXT_samplerless_texture_functions : require
 #include "scene.glsl"
 #include "tone.glsl"
+#include "glow.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 // What this shader made in the last frame, and now.
 layout(set = 2, binding = 0) uniform texture2D before;
 layout(set = 2, binding = 1, rgba16f) uniform writeonly image2D target;
-layout(set = 3, binding = 3) uniform sampler smooth_sampler;
 
 // How much a new picture counts, where things stand still and where they move fast. There, nobody sees flicker, but
 // all that is blended gets softer.
@@ -30,10 +30,10 @@ vec3 from_ycocg(vec3 c) {
     return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
 }
 
-vec3 color_at(ivec2 at) {
+vec3 color_at(ivec2 at, vec3 glow) {
     vec3 sum = vec3(0.0);
     for (int i = 0; i < sample_count(); i++) {
-        sum += tone_map(max(light_at(at, i) * frame.exposure, vec3(0.0)));
+        sum += tone_map(max(mix(light_at(at, i), glow, frame.glow) * frame.exposure, vec3(0.0)));
     }
     return sum / float(sample_count());
 }
@@ -52,11 +52,11 @@ vec3 earlier(vec2 uv) {
     vec2 p0 = (middle - 1.0) / size;
     vec2 p12 = (middle + w2 / w12) / size;
     vec2 p3 = (middle + 2.0) / size;
-    vec4 sum = vec4(textureLod(sampler2D(before, smooth_sampler), p12, 0.0).rgb, 1.0) * w12.x * w12.y;
-    sum += vec4(textureLod(sampler2D(before, smooth_sampler), vec2(p12.x, p0.y), 0.0).rgb, 1.0) * w12.x * w0.y;
-    sum += vec4(textureLod(sampler2D(before, smooth_sampler), vec2(p0.x, p12.y), 0.0).rgb, 1.0) * w0.x * w12.y;
-    sum += vec4(textureLod(sampler2D(before, smooth_sampler), vec2(p3.x, p12.y), 0.0).rgb, 1.0) * w3.x * w12.y;
-    sum += vec4(textureLod(sampler2D(before, smooth_sampler), vec2(p12.x, p3.y), 0.0).rgb, 1.0) * w12.x * w3.y;
+    vec4 sum = vec4(textureLod(sampler2D(before, glow_sampler), p12, 0.0).rgb, 1.0) * w12.x * w12.y;
+    sum += vec4(textureLod(sampler2D(before, glow_sampler), vec2(p12.x, p0.y), 0.0).rgb, 1.0) * w12.x * w0.y;
+    sum += vec4(textureLod(sampler2D(before, glow_sampler), vec2(p0.x, p12.y), 0.0).rgb, 1.0) * w0.x * w12.y;
+    sum += vec4(textureLod(sampler2D(before, glow_sampler), vec2(p3.x, p12.y), 0.0).rgb, 1.0) * w3.x * w12.y;
+    sum += vec4(textureLod(sampler2D(before, glow_sampler), vec2(p12.x, p3.y), 0.0).rgb, 1.0) * w12.x * w3.y;
     return max(sum.rgb / sum.a, vec3(0.0));
 }
 
@@ -66,6 +66,8 @@ void main() {
     if (any(greaterThan(at, last))) {
         return;
     }
+    // It changes slowly from pixel to pixel.
+    vec3 glow = glow_at(vec2(at));
     vec3 now = vec3(0.0);
     vec3 mean = vec3(0.0);
     vec3 squares = vec3(0.0);
@@ -74,7 +76,7 @@ void main() {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 there = clamp(at + ivec2(x, y), ivec2(0), last);
-            vec3 color = to_ycocg(color_at(there));
+            vec3 color = to_ycocg(color_at(there, glow));
             mean += color / 9.0;
             squares += color * color / 9.0;
             if (x == 0 && y == 0) {

@@ -111,16 +111,17 @@
 - [x] T-077 Measure shimmer in a slow camera video, before and after
 - [x] T-086 Compare with a path tracer, and fix the light on the road beside the car and on grass
   - Asked for by the user in the review of T-078.
-- [~] T-078 Show the user the views and a video
+- [x] T-078 Show the user the views and a video
 
 ## M10: Reflections, wet road and night
-- [ ] T-079 Render a live cubemap around the car, a few faces per frame, and reflect it in paint and glass
+- [x] T-079 Render a live cubemap around the car, a few faces per frame, and reflect it in paint and glass
   - `SceneView` and the sides of probes in `environment.rs` do most of this already.
-- [ ] T-080 Render the mirrors
-- [ ] T-081 Add damp and wet roads with puddles, and screen-space reflections that fall back to cubemaps
-- [ ] T-082 Cull lights in clusters, and add headlights, tail lights and track lights
+- [x] T-080 Render the mirrors
+- [x] T-081 Add damp and wet roads with puddles, and screen-space reflections that fall back to cubemaps
+- [x] T-082 Cull lights in clusters, and add headlights, tail lights and track lights
   - Test with 100 lights. AC's track files may not say where lights are; if so, use the rules file.
-- [ ] T-083 Add night sky and exposure for dark scenes
+- [x] T-083 Add night sky and exposure for dark scenes
   - Also bloom, and the sky's computation in a thread, as a moving sun costs tens of milliseconds per step.
-- [ ] T-084 Check the whole look through the DLL in the test app, and update README and docs
-- [ ] T-085 Ask the user for the final benchmark run and to accept the final views
+- [x] T-084 Check the whole look through the DLL in the test app, and update README and docs
+- [~] T-085 Ask the user for the final benchmark run and to accept the final views
+  - Asked in iteration 5, with the PR of milestone 10. The same run answers T-051 and T-071.

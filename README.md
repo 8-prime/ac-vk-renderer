@@ -70,6 +70,9 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # Look at out/demo/frame-*.png
     scripts/demo.sh
 
+    # Rain, night and lamps
+    scripts/demo.sh --wet 1 --sun 0.3,-0.4,0.5 --lights car,track
+
     # Render cars and tracks without Wine
     cargo run --release -p acvk-content --example render -- out/car.png \
         --car assets/ac/content/cars/abarth500 --skin 0_white_scorpion --eye -4,1.6,4.6
@@ -96,7 +99,7 @@ Environment variables for the hook DLL:
 | `ACVK_TRACK`, `ACVK_CAR` | Directories of the track and car for `scene`.             |
 | `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
 | `ACVK_ASSETS`      | Directory of the textures of `scripts/setup-assets.sh`, as a Windows path. Default: `assets` beside the program. |
-| `ACVK_REFLECTIONS` | `sky`: surfaces reflect the sky alone, and not their surroundings. Optional. |
+| `ACVK_REFLECTIONS` | `sky`: surfaces, also mirrors, reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |

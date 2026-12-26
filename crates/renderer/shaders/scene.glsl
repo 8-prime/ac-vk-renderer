@@ -13,6 +13,7 @@ const uint NO_MESH = ~0u;
 const uint MAX_PROBES = 63;
 const uint PROBE_GRID = 32;
 const uint MAX_BLOCKERS = 4;
+const uint MAX_MIRRORS = 4;
 
 struct Lod {
     uint first_index;
@@ -91,7 +92,8 @@ struct Material {
     float alpha_ref;
     float detail_scale;
     uint flags;
-    float unused;
+    // How much water it soaks up, from 0 to 1. 0 for things that rain does not change.
+    float porosity;
     vec2 layer_scales[4];
     vec2 detail_normal_scale;
     // Diffuse, normal, detail, layer mask, the four layers, gloss and reflection, detail normal.
@@ -108,11 +110,18 @@ const uint DETAIL_NORMAL_MAP = 32;
 const uint GLASS = 64;
 // Leaves and grass, whose colour the vertex shader has changed.
 const uint FOLIAGE = 128;
+// May have a picture of its own, see `Mirror`.
+const uint MIRROR = 256;
+// The first of one flag for each kind of lamp's glass.
+const uint LENS = 512;
+const uint LENSES = 5;
 
 // A mesh of a model in the world.
 struct Object {
     uint transform;
     uint mesh;
+    // 1 if it is not seen, but throws shadows.
+    uint hidden;
 };
 
 // The rows of a matrix without the last one.
@@ -154,6 +163,16 @@ struct Blocker {
     vec4 half_size;
 };
 
+// A mirror of a car, in the car's space.
+struct Mirror {
+    // To the clip space of its picture.
+    mat4 matrix;
+    // w is the radius around everything of it.
+    vec4 middle;
+    // Which way it faces, as the driver has adjusted it. w is 1 / the radius if it is a piece of a ball, or 0.
+    vec4 normal;
+};
+
 struct View {
     mat4 matrix;
     // Pixels for one metre, at a distance of one metre if it is a perspective view.
@@ -164,6 +183,27 @@ struct View {
     float reach;
 };
 
+// See `Lamp` in scene.rs.
+struct Lamp {
+    // w is its reach.
+    vec4 position;
+    // w is the cosine of the angle from which on it is dark, or 2 for a car's low beam.
+    vec4 direction;
+    // w is the cosine of the angle up to which it is bright.
+    vec4 color;
+    // x is 1 if it shines below a roof.
+    vec4 more;
+};
+
+// The view is divided into cells: tiles of the picture, and slices of growing depth.
+const uvec3 LAMP_CELLS = uvec3(16, 9, 24);
+// Each cell has a bit for each lamp.
+const uint LAMP_WORDS = 8;
+// Slices for each doubling of the depth. The first one reaches up to 1 m.
+const float LAMP_SLICES = 2.5;
+
+layout(buffer_reference, std430) readonly buffer Lamps { Lamp at[]; };
+layout(buffer_reference, std430) buffer LampCells { uint at[]; };
 layout(buffer_reference, std430) readonly buffer Meshes { Mesh at[]; };
 layout(buffer_reference, std430) readonly buffer Materials { Material at[]; };
 layout(buffer_reference, std430) readonly buffer Leaves { Leaf at[]; };
@@ -208,6 +248,11 @@ layout(buffer_reference, std430) readonly buffer Frame {
     // See volume.rs. The last number of `volume_cells` is 0 if there is none.
     vec4 volume_corner;
     uvec4 volume_cells;
+    // Where the cube around the first of the blockers was captured. w is 0 if there is none.
+    vec4 live;
+    // From the world to the space of the car that has the mirrors.
+    Transform to_car;
+    Mirror mirrors[MAX_MIRRORS];
     Blocker blockers[MAX_BLOCKERS];
     Meshes meshes;
     Materials materials;
@@ -220,6 +265,9 @@ layout(buffer_reference, std430) readonly buffer Frame {
     Totals totals;
     Draws draws;
     Bricks bricks;
+    Lamps lamps;
+    LampCells lamp_cells;
+    uvec2 unused;
     // The first block of each bucket, and the number of all blocks.
     uint first_block[BUCKETS + 1];
     // 0 if there is no pyramid of an earlier frame.
@@ -240,6 +288,18 @@ layout(buffer_reference, std430) readonly buffer Frame {
     uint has_history;
     // Another number from 0 to 1 in each frame, or always 0.
     float turn;
+    uint mirror_count;
+    // From 0 to 1: dry, damp, puddles everywhere.
+    float wetness;
+    uint lamp_count;
+    // How bright stars are.
+    float stars;
+    // The part of the light that spreads around bright things.
+    float glow;
+    // How many of the first lamps throw shadows, in the place of the sun's shadow maps.
+    uint shadowed_lamps;
+    // How much each kind of lamp's glass shines, and then the factor for things that always shine.
+    float lenses[8];
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // How much of the sky they see, and how bright the things around them are.

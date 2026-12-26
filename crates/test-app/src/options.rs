@@ -16,9 +16,12 @@ usage: acvk-test-app [options]
   --no-ui                 leave out the UI
   --drive                 write transforms of a car on Magione and of a camera to the shared
                           memory that the hook DLL reads
+  --sun X,Y,Z             where the sun is, with --drive; below the horizon it is night
+  --wet W                 how wet the track is, from 0 to 1, with --drive
+  --lights LIST           lamps that are on, with --drive: any of car,brake,track
   --hold MS               keep the last frame on screen for MS before exiting";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub frames: Option<u32>,
     pub size: (u32, u32),
@@ -31,6 +34,10 @@ pub struct Options {
     pub late_scene: bool,
     pub ui: bool,
     pub drive: bool,
+    /// As in `acvk_state::State`, like the next two.
+    pub sun: [f32; 3],
+    pub wetness: f32,
+    pub lights: u32,
     pub hold_ms: u64,
 }
 
@@ -47,6 +54,9 @@ impl Options {
             late_scene: false,
             ui: true,
             drive: false,
+            sun: [0.0; 3],
+            wetness: 0.0,
+            lights: 0,
             hold_ms: 0,
         };
         let mut args = args.into_iter();
@@ -69,6 +79,24 @@ impl Options {
                 "--late-scene" => options.late_scene = true,
                 "--no-ui" => options.ui = false,
                 "--drive" => options.drive = true,
+                "--sun" => {
+                    let value = value()?;
+                    let parts: Result<Vec<f32>, _> = value.split(',').map(decimal).collect();
+                    options.sun = parts?
+                        .try_into()
+                        .map_err(|_| format!("not 3 numbers: {value}"))?;
+                }
+                "--wet" => options.wetness = decimal(&value()?)?,
+                "--lights" => {
+                    for name in value()?.split(',') {
+                        options.lights |= match name {
+                            "car" => acvk_state::HEADLIGHTS,
+                            "brake" => acvk_state::BRAKE_LIGHTS,
+                            "track" => acvk_state::TRACK_LIGHTS,
+                            _ => return Err(format!("unknown lamps: {name}")),
+                        };
+                    }
+                }
                 "--hold" => options.hold_ms = number(&value()?)?.into(),
                 _ => return Err(format!("unknown option: {name}")),
             }
@@ -104,6 +132,13 @@ impl Options {
 
 fn number(text: &str) -> Result<u32, String> {
     text.parse().map_err(|_| format!("bad number: {text}"))
+}
+
+fn decimal(text: &str) -> Result<f32, String> {
+    let number = text.trim().parse::<f32>().ok();
+    number
+        .filter(|number| number.is_finite())
+        .ok_or(format!("bad number: {text}"))
 }
 
 fn size(text: &str) -> Result<(u32, u32), String> {
@@ -156,6 +191,13 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_conditions() {
+        let options = parse("--drive --sun 0.1,-0.5,0.2 --wet 0.8 --lights car,track").unwrap();
+        assert_eq!(options.sun, [0.1, -0.5, 0.2]);
+        assert_eq!((options.wetness, options.lights), (0.8, 5));
+    }
+
+    #[test]
     fn rejects_bad_input() {
         for args in [
             "--frames",
@@ -166,6 +208,9 @@ mod tests {
             "--capture-frames 7-5",
             "--resize 640x480",
             "--nope",
+            "--sun 1,2",
+            "--wet nan",
+            "--lights moon",
         ] {
             assert!(parse(args).is_err(), "{args}");
         }

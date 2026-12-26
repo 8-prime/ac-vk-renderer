@@ -145,7 +145,7 @@ void main() {
         float distance = distance(transform_point(to_world, mesh.center), frame.eye.xyz);
         Box box = project(view.matrix, to_world, mesh);
         if (box.outside || distance < mesh.distances.x || distance >= mesh.distances.y
-                || (!camera && mesh.casts_shadows == 0)) {
+                || (camera ? object.hidden != 0 : mesh.casts_shadows == 0)) {
             atomicAdd(outside, 1);
         } else {
             bool behind = false;

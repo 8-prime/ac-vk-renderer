@@ -70,14 +70,34 @@ pub struct Statistics {
 
 pub(crate) struct Culling {
     device: Arc<Device>,
-    first: Owned<vk::Pipeline>,
-    second: Owned<vk::Pipeline>,
-    scan: Owned<vk::Pipeline>,
-    emit: Owned<vk::Pipeline>,
+    pipelines: Arc<CullPipelines>,
     buffers: Buffers,
     first_block: [u32; BUCKETS + 1],
     read_back: Buffer,
     frame: u32,
+}
+
+pub(crate) struct CullPipelines {
+    first: Owned<vk::Pipeline>,
+    second: Owned<vk::Pipeline>,
+    scan: Owned<vk::Pipeline>,
+    emit: Owned<vk::Pipeline>,
+}
+
+impl CullPipelines {
+    pub fn new(device: &Arc<Device>, layout: vk::PipelineLayout) -> Result<Self> {
+        let pipeline =
+            |code, second| compute_pipeline(device, layout, code, [second, false, false]);
+        let cull = include_bytes!(concat!(env!("OUT_DIR"), "/cull.comp.spv"));
+        let scan = include_bytes!(concat!(env!("OUT_DIR"), "/scan.comp.spv"));
+        let emit = include_bytes!(concat!(env!("OUT_DIR"), "/emit.comp.spv"));
+        Ok(Self {
+            first: pipeline(cull, false)?,
+            second: pipeline(cull, true)?,
+            scan: pipeline(scan, false)?,
+            emit: pipeline(emit, false)?,
+        })
+    }
 }
 
 /// Written again in every frame.
@@ -127,18 +147,10 @@ impl Buffers {
 }
 
 impl Culling {
-    pub fn new(device: &Arc<Device>, layout: vk::PipelineLayout) -> Result<Self> {
-        let pipeline =
-            |code, second| compute_pipeline(device, layout, code, [second, false, false]);
-        let cull = include_bytes!(concat!(env!("OUT_DIR"), "/cull.comp.spv"));
-        let scan = include_bytes!(concat!(env!("OUT_DIR"), "/scan.comp.spv"));
-        let emit = include_bytes!(concat!(env!("OUT_DIR"), "/emit.comp.spv"));
+    pub fn new(device: &Arc<Device>, pipelines: &Arc<CullPipelines>) -> Result<Self> {
         Ok(Self {
             device: device.clone(),
-            first: pipeline(cull, false)?,
-            second: pipeline(cull, true)?,
-            scan: pipeline(scan, false)?,
-            emit: pipeline(emit, false)?,
+            pipelines: pipelines.clone(),
             buffers: Buffers::new(device, 0, 0)?,
             first_block: [0; BUCKETS + 1],
             read_back: Buffer::host(
@@ -180,6 +192,9 @@ impl Culling {
             totals: self.buffers.totals.address,
             draws: self.buffers.draws.address,
             bricks: 0,
+            lamps: 0,
+            lamp_cells: 0,
+            unused: 0,
         }
     }
 
@@ -219,12 +234,19 @@ impl Culling {
         pyramid: Use,
         cascades: u32,
     ) {
-        self.select(passes, layout, pyramid, *self.first, FIRST, 1 + cascades);
+        self.select(
+            passes,
+            layout,
+            pyramid,
+            *self.pipelines.first,
+            FIRST,
+            1 + cascades,
+        );
     }
 
     /// Fills `SECOND` and `VISIBLE`.
     pub fn second(&self, passes: &mut Passes, layout: vk::PipelineLayout, pyramid: Use) {
-        self.select(passes, layout, pyramid, *self.second, SECOND, 2);
+        self.select(passes, layout, pyramid, *self.pipelines.second, SECOND, 2);
     }
 
     fn select(
@@ -244,8 +266,8 @@ impl Culling {
         let rows = if first == SECOND { 1 } else { count };
         for (pipeline, x, y) in [
             (cull, blocks, rows),
-            (*self.scan, BUCKETS as u32, count),
-            (*self.emit, blocks, count),
+            (*self.pipelines.scan, BUCKETS as u32, count),
+            (*self.pipelines.emit, blocks, count),
         ] {
             passes.run("cull", &[Use::ComputeBuffers, pyramid], || unsafe {
                 raw.cmd_bind_pipeline(commands, point, pipeline);

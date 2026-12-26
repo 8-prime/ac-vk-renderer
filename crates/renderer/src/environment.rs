@@ -5,31 +5,30 @@
 //! frame, and starts again when the sun has moved.
 
 use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
 
 use ash::vk;
 use glam::{Vec2, Vec3, Vec4};
 
 use crate::atmosphere::{SKY_SIZE, SkyLight};
-use crate::buffer::{Buffer, bytes};
-use crate::culling::{CONSTANT_STAGES, Constants};
+use crate::buffer::Buffer;
+use crate::cubes::{CubeMaker, FORMAT, SIDES, cube, side_camera};
 use crate::device::Owned;
-use crate::frame::{Instance, MAX_PROBES, PROBE_GRID, ProbeTable};
+use crate::frame::{Instance, MAX_PROBES, PROBE_GRID, ProbeTable, moving_box};
+use crate::lens::Lens;
+use crate::live::LiveCube;
+use crate::mirrors::{MAX_MIRRORS, Mirrors};
 use crate::model::upload_texture;
 use crate::passes::{Passes, Use};
-use crate::pipeline::compute_pipeline;
 use crate::renderer::{Occlusion, Output, Settings};
-use crate::scene::{Camera, Light, Sky, Texture, Wind};
+use crate::scene::{Lamp, Lamps, Light, Sky, Texture, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
-use crate::view::{Layouts, Lighting, SceneView, spirv};
-use crate::volume::{GpuVolume, LightVolume};
+use crate::view::{Layouts, Lighting, SceneView, ViewPipelines};
+use crate::volume::{GpuVolume, LightVolume, Relit};
 use crate::{Commands, Device, Image, ImageDesc, Result};
 
-const FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 /// Width and height of a side of a cube.
 const SIZE: u32 = 128;
-/// Of increasing roughness. Matches `LAST_LEVEL` in light.glsl.
-const LEVELS: u32 = 6;
-const SIDES: u32 = 6;
 /// Matches `FAR` in light.glsl.
 const REACH: f32 = 120.0;
 /// Width and height of the table of reflected parts.
@@ -43,10 +42,11 @@ pub(crate) struct Environment {
     _pool: Owned<vk::DescriptorPool>,
     set: vk::DescriptorSet,
     _reflected_part: Image,
-    pipelines: Pipelines,
 
     /// What the sky was computed for.
     known: Option<Light>,
+    /// Another sky, which a thread is computing.
+    coming: Option<Coming>,
     sky: SkyLight,
     sky_table: Image,
     sky_upload: Buffer,
@@ -56,18 +56,19 @@ pub(crate) struct Environment {
     /// Lit whenever the sky is computed.
     volume: GpuVolume,
 
-    /// The surroundings as they are, with halved levels to choose from.
-    sharp: Image,
-    /// `sharp` has the state that `record` leaves it in.
-    used: bool,
-    /// The levels of a cube, before they are copied to their place.
-    rough: Image,
-    steps: Steps,
-
+    maker: CubeMaker,
     probes: Vec<Probe>,
     table: ProbeTable,
     /// Draws the sides of probes. Made when the first probes are set.
     view: Option<SceneView>,
+    /// For all views but the camera's.
+    small_views: Option<ViewPipelines>,
+    live: Option<LiveCube>,
+    car_sides: u32,
+    mirrors: Mirrors,
+    pub wetness: f32,
+    lamps: Lamps,
+    lamp_changes: u32,
     sides_per_frame: u32,
     catch_up: usize,
     /// The probe that is being captured, and its next side.
@@ -76,26 +77,34 @@ pub(crate) struct Environment {
     jobs: Vec<(usize, u32)>,
 }
 
-struct Pipelines {
-    sky: Owned<vk::Pipeline>,
-    copy: Owned<vk::Pipeline>,
-    half: Owned<vk::Pipeline>,
-    blur: Owned<vk::Pipeline>,
-}
+/// How pictures for reflections are drawn. They are small and blurred.
+pub(crate) const SMALL_VIEW: Settings = Settings {
+    samples: 1,
+    shadow_size: 1024,
+    lod_error: 1.0,
+    leaf_size: 3.0,
+    grass_reach: 40.0,
+    occlusion_culling: false,
+    occlusion: Occlusion::Off,
+    probe_sides: 0,
+    car_sides: 0,
+    mirrors: 0,
+    screen_reflections: false,
+    glow: 0.0,
+    temporal: false,
+    output: Output::Scene,
+};
 
-/// Descriptor sets with the images of one step, for each level and side.
-struct Steps {
-    _pool: Owned<vk::DescriptorPool>,
-    /// Write the sides of `sharp`. The first level also reads the picture of a probe's side.
-    sharp: Vec<[vk::DescriptorSet; SIDES as usize]>,
-    rough: Vec<[vk::DescriptorSet; SIDES as usize]>,
+struct Coming {
+    light: Light,
+    thread: JoinHandle<(SkyLight, Relit)>,
 }
 
 struct Probe {
     place: Vec3,
     cube: Image,
-    /// The light that it was captured in.
-    light: Option<Light>,
+    /// What it was captured in.
+    seen: Option<Conditions>,
 }
 
 impl ProbeTable {
@@ -138,12 +147,50 @@ impl ProbeTable {
     }
 }
 
+/// What pictures of the surroundings depend on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Conditions {
+    /// Without the exposure.
+    pub light: Light,
+    pub wetness: f32,
+    /// Counts the changes of the track's lamps.
+    pub lamps: u32,
+}
+
+impl Conditions {
+    /// How different everything looks: how far apart the suns are, in degrees, or a similar number for the rest.
+    pub fn difference(&self, other: &Self) -> f32 {
+        let lamps = if self.lamps == other.lamps {
+            0.0
+        } else {
+            180.0
+        };
+        moved(&self.light, &other.light) + (self.wetness - other.wetness).abs() * 60.0 + lamps
+    }
+}
+
 /// How far apart two suns are, in degrees. Any other difference counts as a new day.
 fn moved(a: &Light, b: &Light) -> f32 {
     if (a.sun, a.sky) != (b.sun, b.sky) {
         return 180.0;
     }
     a.sun_direction.angle_between(b.sun_direction).to_degrees()
+}
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        // Its code may be unloaded with the program's other parts.
+        self.wait_for_sky();
+    }
+}
+
+fn compute_sky(light: &Light, volume: &LightVolume) -> (SkyLight, Relit) {
+    let sky = match light.sky {
+        Sky::Clear { haze } => SkyLight::clear(light.sun_direction, haze),
+        Sky::Even(even) => SkyLight::even(light.sun_direction, even),
+    };
+    let relit = Relit::new(volume, &sky, sky.sun * light.sun);
+    (sky, relit)
 }
 
 /// Bytes of 16-bit floats.
@@ -202,43 +249,14 @@ fn reflected_parts() -> &'static [u8] {
     })
 }
 
-fn cube(device: &Arc<Device>, levels: u32, usage: vk::ImageUsageFlags) -> Result<Image> {
-    let desc = ImageDesc {
-        format: FORMAT,
-        extent: vk::Extent2D {
-            width: SIZE,
-            height: SIZE,
-        },
-        levels,
-        layers: SIDES,
-        cube: true,
-        usage: vk::ImageUsageFlags::SAMPLED | usage,
-        ..Default::default()
-    };
-    Image::new(device, &desc)
-}
-
-/// The camera whose picture, mirrored, is a side of a cube.
-fn side_camera(eye: Vec3, side: u32) -> Camera {
-    let (forward, up) = [
-        (Vec3::X, Vec3::Y),
-        (-Vec3::X, Vec3::Y),
-        (Vec3::Y, -Vec3::Z),
-        (-Vec3::Y, Vec3::Z),
-        (Vec3::Z, Vec3::Y),
-        (-Vec3::Z, Vec3::Y),
-    ][side as usize];
-    Camera {
-        eye,
-        forward,
-        up,
-        fov: std::f32::consts::FRAC_PI_2,
-        near: 0.1,
-    }
-}
-
 impl Environment {
-    pub fn new(device: &Arc<Device>, storage: &Arc<Storage>, sides_per_frame: u32) -> Result<Self> {
+    pub fn new(device: &Arc<Device>, storage: &Arc<Storage>, settings: &Settings) -> Result<Self> {
+        let Settings {
+            probe_sides: sides_per_frame,
+            car_sides,
+            mirrors,
+            ..
+        } = *settings;
         let raw = &device.raw;
         let info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
@@ -263,8 +281,10 @@ impl Environment {
             (combined, 1, fragment | compute),
             (combined, 1, fragment | compute),
             (combined, cubes, fragment | compute),
-            (vk::DescriptorType::SAMPLER, 1, compute),
-            (combined, 4, fragment),
+            (vk::DescriptorType::SAMPLER, 1, fragment | compute),
+            (combined, 4, fragment | compute),
+            (combined, 1, fragment),
+            (combined, MAX_MIRRORS as u32, fragment),
         ];
         let layout_bindings: Vec<_> = (0..)
             .zip(bindings)
@@ -280,7 +300,7 @@ impl Environment {
         let none = vk::DescriptorBindingFlags::empty();
         let some = vk::DescriptorBindingFlags::PARTIALLY_BOUND
             | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND;
-        let flags = [none, none, some, none, none];
+        let flags = [none, none, some, none, none, some, some];
         let mut flags =
             vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
         let info = vk::DescriptorSetLayoutCreateInfo::default()
@@ -293,7 +313,7 @@ impl Environment {
             descriptor_count,
         };
         let sizes = [
-            size(combined, 6 + cubes),
+            size(combined, 7 + cubes + MAX_MIRRORS as u32),
             size(vk::DescriptorType::SAMPLER, 1),
         ];
         let info = vk::DescriptorPoolCreateInfo::default()
@@ -326,23 +346,9 @@ impl Environment {
             (SKY_SIZE[0] * SKY_SIZE[1] * 8) as u64,
             vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
-        let storage_image = vk::ImageUsageFlags::STORAGE;
-        let sharp = cube(device, SIZE.ilog2() + 1, storage_image)?;
-        let rough = cube(
-            device,
-            LEVELS,
-            storage_image | vk::ImageUsageFlags::TRANSFER_SRC,
-        )?;
-        let sky_cube = cube(device, LEVELS, vk::ImageUsageFlags::TRANSFER_DST)?;
-        let pipeline = |code: &[u8]| compute_pipeline(device, *layouts.pipeline, code, [false; 3]);
+        let sky_cube = cube(device, SIZE)?;
         let environment = Self {
-            pipelines: Pipelines {
-                sky: pipeline(spirv!("cube_sky.comp"))?,
-                copy: pipeline(spirv!("cube_copy.comp"))?,
-                half: pipeline(spirv!("cube_half.comp"))?,
-                blur: pipeline(spirv!("cube_blur.comp"))?,
-            },
-            steps: Steps::new(device, &layouts, &sharp, &rough)?,
+            maker: CubeMaker::new(device, &layouts, sets[0], SIZE)?,
             device: device.clone(),
             storage: storage.clone(),
             layouts,
@@ -357,12 +363,17 @@ impl Environment {
             sky_is_new: false,
             sky_cube,
             volume: GpuVolume::new(device, LightVolume::default())?,
-            sharp,
-            used: false,
-            rough,
             probes: Vec::new(),
             table: ProbeTable::EMPTY,
             view: None,
+            small_views: None,
+            live: None,
+            car_sides,
+            mirrors: Mirrors::new(mirrors),
+            wetness: 0.0,
+            lamps: Lamps::default(),
+            lamp_changes: 0,
+            coming: None,
             sides_per_frame,
             catch_up: 0,
             current: None,
@@ -391,11 +402,13 @@ impl Environment {
     /// The GPU must be idle.
     pub fn set_volume(&mut self, volume: LightVolume) -> Result<()> {
         self.volume = GpuVolume::new(&self.device, volume)?;
+        // It may be for the old volume.
+        self.wait_for_sky();
         self.write_volume();
         // Light it, and capture all reflections again.
         self.known = None;
         for probe in &mut self.probes {
-            probe.light = None;
+            probe.seen = None;
         }
         self.current = None;
         self.table = ProbeTable::EMPTY;
@@ -426,42 +439,43 @@ impl Environment {
             return Err(format!("{} probes, more than {MAX_PROBES}", places.len()).into());
         }
         if self.view.is_none() && !places.is_empty() {
-            let settings = Settings {
-                samples: 1,
-                shadow_size: 1024,
-                lod_error: 1.0,
-                leaf_size: 3.0,
-                grass_reach: 40.0,
-                occlusion_culling: false,
-                occlusion: Occlusion::Off,
-                probe_sides: 0,
-                temporal: false,
-                output: Output::Scene,
-            };
             let extent = vk::Extent2D {
                 width: SIZE,
                 height: SIZE,
             };
-            let (device, storage) = (&self.device, &self.storage);
-            // Its output is never used, so any format will do.
-            let format = vk::Format::R8G8B8A8_UNORM;
-            let view = SceneView::new(device, storage, &self.layouts, format, extent, settings)?;
-            self.steps.set_picture(device, view.light());
+            let view = self.small_view(extent, SMALL_VIEW)?;
+            self.maker.set_picture(view.light());
             self.view = Some(view);
         }
         self.probes.clear();
         self.current = None;
         self.table = ProbeTable::EMPTY;
         for (i, place) in (1..).zip(places) {
-            let cube = cube(&self.device, LEVELS, vk::ImageUsageFlags::TRANSFER_DST)?;
+            let cube = cube(&self.device, SIZE)?;
             self.write(2, i, cube.view);
             self.probes.push(Probe {
                 place: *place,
                 cube,
-                light: None,
+                seen: None,
             });
         }
         Ok(())
+    }
+
+    /// A view whose picture is not shown but used by shaders. `settings` are `SMALL_VIEW` with other sizes.
+    fn small_view(&mut self, extent: vk::Extent2D, settings: Settings) -> Result<SceneView> {
+        let (device, storage, layouts) = (&self.device, &self.storage, &self.layouts);
+        let pipelines = match &self.small_views {
+            Some(pipelines) => pipelines,
+            // Its output is never used, so any format will do.
+            None => self.small_views.insert(ViewPipelines::new(
+                device,
+                layouts,
+                vk::Format::R8G8B8A8_UNORM,
+                &SMALL_VIEW,
+            )?),
+        };
+        SceneView::new(device, storage, layouts, pipelines, extent, settings)
     }
 
     pub fn catch_up(&mut self, probes: usize) {
@@ -469,53 +483,149 @@ impl Environment {
     }
 
     pub fn missing_probes(&self) -> usize {
-        self.probes.iter().filter(|p| p.light.is_none()).count()
+        self.probes.iter().filter(|p| p.seen.is_none()).count()
     }
 
     /// Decides what `record` does in this frame. Must come before `lighting`.
-    pub fn prepare(&mut self, light: &Light, eye: Vec3) -> Result<()> {
+    pub fn prepare(
+        &mut self,
+        light: &Light,
+        lens: &Lens,
+        height: u32,
+        instances: &[Instance],
+    ) -> Result<()> {
         /// The sky is computed again when the sun has moved so far, in degrees.
         const SKY_STEP: f32 = 0.1;
+        /// And from here on, the old one is not good enough to wait for the new one.
+        const SKY_JUMP: f32 = 1.5;
         let light = Light {
             sun_direction: light.sun_direction.normalize_or(Vec3::Y),
             // It does not change the light.
             exposure: 0.0,
             ..*light
         };
-        if self
-            .known
-            .is_none_or(|known| moved(&known, &light) > SKY_STEP)
-        {
-            self.sky = match light.sky {
-                Sky::Clear { haze } => SkyLight::clear(light.sun_direction, haze),
-                Sky::Even(even) => SkyLight::even(light.sun_direction, even),
-            };
-            self.known = Some(light);
-            self.sky_is_new = true;
-            // The sky needs the images in which a probe was half done.
-            self.current = None;
-        }
-        self.sky.to_sun = light.sun_direction;
         self.volume.advance();
-        if self.sky_is_new {
-            self.volume.relight(&self.sky, self.sky.sun * light.sun)?;
+        // How far the sun is from where the sky was computed for.
+        let off = self.known.map_or(f32::MAX, |known| moved(&known, &light));
+        if off > SKY_JUMP {
+            self.wait_for_sky();
+            let (sky, relit) = compute_sky(&light, &self.volume.volume());
+            self.take_sky(light, sky, relit)?;
+        } else if let Some(coming) = self.coming.take_if(|coming| coming.thread.is_finished()) {
+            let done = coming.thread.join();
+            let (sky, relit) = done.map_err(|_| "the thread for the sky has failed")?;
+            self.take_sky(coming.light, sky, relit)?;
+        } else if off > SKY_STEP && self.coming.is_none() {
+            let volume = self.volume.volume();
+            self.coming = Some(Coming {
+                light,
+                thread: std::thread::spawn(move || compute_sky(&light, &volume)),
+            });
         }
-        self.choose_jobs(&light, eye);
+        // The sky changes slowly, but shadows would jump.
+        let to_sun = light.sun_direction;
+        self.sky.to_sun = if self.sky.is_moon { -to_sun } else { to_sun };
+        let now = Conditions {
+            light,
+            wetness: self.wetness,
+            lamps: self.lamp_changes,
+        };
+        self.choose_jobs(&now, lens.eye);
+        self.prepare_live(&now, instances)?;
+        self.prepare_mirrors(lens, height, instances)
+    }
+
+    fn prepare_mirrors(&mut self, lens: &Lens, height: u32, instances: &[Instance]) -> Result<()> {
+        let car = instances.iter().find(|instance| !instance.fixed);
+        self.mirrors.prepare(lens, height, car);
+        for i in self.mirrors.without_picture() {
+            if !self.mirrors.has_view() {
+                let view = self.small_view(Mirrors::SIZE, Mirrors::SETTINGS)?;
+                self.mirrors.set_view(view);
+            }
+            let picture = self.mirrors.add_picture(&self.device, i)?;
+            self.write(6, i as u32, picture);
+        }
         Ok(())
     }
 
-    fn choose_jobs(&mut self, light: &Light, eye: Vec3) {
+    /// Finds out which sides of the cube around the first thing that moves are drawn.
+    fn prepare_live(&mut self, now: &Conditions, instances: &[Instance]) -> Result<()> {
+        let mut moving = instances.iter().filter(|instance| !instance.fixed);
+        let place = moving.find_map(moving_box);
+        let place = place.filter(|_| self.car_sides > 0);
+        if place.is_some() && self.live.is_none() {
+            // The GPU may use the descriptor set, but not this part of it.
+            let extent = vk::Extent2D {
+                width: LiveCube::SIZE,
+                height: LiveCube::SIZE,
+            };
+            let settings = Settings {
+                grass_reach: 30.0,
+                ..SMALL_VIEW
+            };
+            let view = self.small_view(extent, settings)?;
+            let maker = self.maker.another(LiveCube::SIZE)?;
+            maker.set_picture(view.light());
+            let cube = cube(&self.device, LiveCube::SIZE)?;
+            self.write(5, 0, cube.view);
+            self.live = Some(LiveCube {
+                maker,
+                view,
+                cube,
+                known: None,
+                next: 0,
+                jobs: 0..0,
+            });
+        }
+        if let Some(live) = &mut self.live {
+            live.prepare(
+                place.map(|(middle, _)| middle.w_axis.truncate()),
+                now,
+                self.car_sides,
+            );
+        }
+        Ok(())
+    }
+
+    /// Drops what the thread computes.
+    fn wait_for_sky(&mut self) {
+        if let Some(coming) = self.coming.take() {
+            drop(coming.thread.join());
+        }
+    }
+
+    fn take_sky(&mut self, light: Light, sky: SkyLight, relit: Relit) -> Result<()> {
+        self.sky = sky;
+        self.known = Some(light);
+        self.sky_is_new = true;
+        self.volume.set_light(relit)?;
+        // The sky needs the images in which a probe was half done.
+        self.current = None;
+        Ok(())
+    }
+
+    /// From the next frame on.
+    pub fn set_lamps(&mut self, lamps: Lamps) {
+        let fixed = |lamps: &Lamps| -> Vec<Lamp> {
+            let fixed = lamps.lamps.iter().filter(|lamp| lamp.fixed);
+            fixed.copied().collect()
+        };
+        if fixed(&self.lamps) != fixed(&lamps) {
+            self.lamp_changes += 1;
+        }
+        self.lamps = lamps;
+    }
+
+    fn choose_jobs(&mut self, now: &Conditions, eye: Vec3) {
         /// A probe is captured again when the sun has moved so far, in degrees.
         const OLD: f32 = 1.0;
         /// And from here on it is not used until then.
         const WRONG: f32 = 10.0;
         let mut changed = false;
         for probe in &mut self.probes {
-            if probe
-                .light
-                .is_some_and(|known| moved(&known, light) > WRONG)
-            {
-                probe.light = None;
+            if probe.seen.is_some_and(|seen| seen.difference(now) > WRONG) {
+                probe.seen = None;
                 changed = true;
             }
         }
@@ -523,10 +633,11 @@ impl Environment {
         let catch_up = std::mem::take(&mut self.catch_up) as u32 * SIDES;
         for _ in 0..catch_up.max(self.sides_per_frame) {
             let next = self.current.take().or_else(|| {
-                let old = self.probes.iter().enumerate().filter(|(_, probe)| {
-                    probe.light.is_none_or(|known| moved(&known, light) > OLD)
-                });
-                let order = |probe: &Probe| (probe.light.is_some(), probe.place.distance(eye));
+                let old =
+                    self.probes.iter().enumerate().filter(|(_, probe)| {
+                        probe.seen.is_none_or(|seen| seen.difference(now) > OLD)
+                    });
+                let order = |probe: &Probe| (probe.seen.is_some(), probe.place.distance(eye));
                 let first =
                     old.min_by(|(_, a), (_, b)| order(a).partial_cmp(&order(b)).expect("no NaN"));
                 first.map(|(i, _)| (i, 0))
@@ -538,7 +649,7 @@ impl Environment {
             if side + 1 < SIDES {
                 self.current = Some((probe, side + 1));
             } else {
-                self.probes[probe].light = Some(*light);
+                self.probes[probe].seen = Some(*now);
                 changed = true;
             }
         }
@@ -546,7 +657,7 @@ impl Environment {
             let places: Vec<_> = self
                 .probes
                 .iter()
-                .map(|probe| (probe.place, probe.light.is_some()))
+                .map(|probe| (probe.place, probe.seen.is_some()))
                 .collect();
             self.table = ProbeTable::new(&places);
         }
@@ -566,6 +677,13 @@ impl Environment {
             probes: &self.table,
             volume: self.volume.place(),
             sun_disc: true,
+            hide_moving: false,
+            live: self.live.as_ref().map_or(Vec4::ZERO, LiveCube::place),
+            lamps: &self.lamps,
+            fixed_lamps: false,
+            wetness: self.wetness,
+            mirrors: self.mirrors.pictures(),
+            to_car: self.mirrors.to_car(),
             set: self.set,
         }
     }
@@ -576,36 +694,49 @@ impl Environment {
         passes: &mut Passes,
         frame: vk::DeviceAddress,
         light: &Light,
+        wind: &Wind,
+        instances: &[Instance],
+    ) -> Result<()> {
+        self.record_fixed(passes, frame, light, instances)?;
+        if let Some(mut live) = self.live.take() {
+            let result = live.record(passes, &self.lighting(light), wind, instances);
+            self.live = Some(live);
+            result?;
+        }
+        let mut mirrors = std::mem::take(&mut self.mirrors);
+        let result = mirrors.record(passes, &self.lighting(light), wind, instances);
+        self.mirrors = mirrors;
+        result
+    }
+
+    /// The sky and the probes.
+    fn record_fixed(
+        &mut self,
+        passes: &mut Passes,
+        frame: vk::DeviceAddress,
+        light: &Light,
         instances: &[Instance],
     ) -> Result<()> {
         if !self.sky_is_new && self.jobs.is_empty() {
             return Ok(());
         }
-        let sharp = Use::Storage(&self.sharp);
-        if self.used {
-            passes.keep(sharp);
-        }
+        self.maker.start(passes);
         let mut view = self.view.take();
         let result = passes.group("reflections", |passes| {
             if self.sky_is_new {
                 self.volume.upload(passes);
                 self.upload_sky(passes);
-                passes.barrier(&[
-                    Use::ComputeBuffers,
-                    Use::Compute(&self.sky_table),
-                    Use::Storage(&self.sharp),
-                ]);
-                for side in 0..SIDES {
-                    let step = self.steps.sharp[0][side as usize];
-                    self.dispatch(passes, &self.pipelines.sky, step, SIZE, (frame, side, 0.0));
-                }
-                self.filter(passes, &self.sky_cube);
+                passes.barrier(&[Use::Compute(&self.sky_table)]);
+                self.maker.draw_sky(passes, frame);
+                self.maker.filter(passes, &self.sky_cube);
                 passes.barrier(&[Use::Fragment(&self.sky_table)]);
             }
             let fixed: Vec<_> = instances.iter().copied().filter(|i| i.fixed).collect();
             // Reflections in reflections show the sky alone.
             let lighting = Lighting {
                 probes: &ProbeTable::EMPTY,
+                fixed_lamps: true,
+                live: Vec4::ZERO,
                 sun_disc: false,
                 ..self.lighting(light)
             };
@@ -614,21 +745,18 @@ impl Environment {
             };
             for &(probe, side) in &self.jobs {
                 let probe = &self.probes[probe];
-                let camera = side_camera(probe.place, side);
+                let camera = Lens::of(&side_camera(probe.place, side), 1.0);
                 view.upload(passes, &camera, &lighting, &Wind::default(), &fixed)?;
                 view.draw(passes, &lighting);
-                passes.barrier(&[Use::Compute(view.light()), sharp]);
-                let step = self.steps.sharp[0][side as usize];
-                self.dispatch(passes, &self.pipelines.copy, step, SIZE, (0, side, 0.0));
+                self.maker.copy_side(passes, view.light(), side);
                 if side + 1 == SIDES {
-                    self.filter(passes, &probe.cube);
+                    self.maker.filter(passes, &probe.cube);
                 }
             }
             Ok(())
         });
         self.view = view;
         self.sky_is_new = false;
-        self.used = true;
         result
     }
 
@@ -652,170 +780,6 @@ impl Environment {
             raw.cmd_copy_buffer_to_image(commands, buffer, self.sky_table.raw, layout, &[region]);
         }
     }
-
-    /// Makes all levels of a cube from the first level of `sharp`.
-    fn filter(&self, passes: &mut Passes, target: &Image) {
-        let sharp = Use::Storage(&self.sharp);
-        for (level, steps) in (0..).zip(&self.steps.sharp).skip(1) {
-            passes.barrier(&[sharp]);
-            for (side, step) in (0..).zip(steps) {
-                let pipeline = &self.pipelines.half;
-                self.dispatch(passes, pipeline, *step, SIZE >> level, (0, side, 0.0));
-            }
-        }
-        passes.barrier(&[Use::Compute(&self.sharp), Use::Storage(&self.rough)]);
-        for (level, steps) in (0..).zip(&self.steps.rough) {
-            let roughness = level as f32 / (LEVELS - 1) as f32;
-            for (side, step) in (0..).zip(steps) {
-                let pipeline = &self.pipelines.blur;
-                self.dispatch(passes, pipeline, *step, SIZE >> level, (0, side, roughness));
-            }
-        }
-        passes.barrier(&[Use::CopyFrom(&self.rough), Use::CopyTo(target)]);
-        let regions: [_; LEVELS as usize] = std::array::from_fn(|level| {
-            let layers = vk::ImageSubresourceLayers {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                mip_level: level as u32,
-                base_array_layer: 0,
-                layer_count: SIDES,
-            };
-            vk::ImageCopy::default()
-                .src_subresource(layers)
-                .dst_subresource(layers)
-                .extent(vk::Extent3D {
-                    width: SIZE >> level,
-                    height: SIZE >> level,
-                    depth: 1,
-                })
-        });
-        unsafe {
-            self.device.raw.cmd_copy_image(
-                passes.commands,
-                self.rough.raw,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                target.raw,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &regions,
-            );
-        }
-        // The next one starts with writes to `sharp`, maybe in the next frame.
-        passes.barrier(&[Use::Fragment(target), sharp]);
-    }
-
-    /// Runs one step over a side with `size` rows. The values are for cube.glsl.
-    fn dispatch(
-        &self,
-        passes: &Passes,
-        pipeline: &Owned<vk::Pipeline>,
-        step: vk::DescriptorSet,
-        size: u32,
-        (frame, side, roughness): (vk::DeviceAddress, u32, f32),
-    ) {
-        let (raw, commands) = (&self.device.raw, passes.commands);
-        let (point, layout) = (vk::PipelineBindPoint::COMPUTE, *self.layouts.pipeline);
-        let constants = [Constants {
-            frame,
-            view: side,
-            unused: roughness.to_bits(),
-        }];
-        unsafe {
-            raw.cmd_bind_pipeline(commands, point, **pipeline);
-            let sets = [step, self.set];
-            raw.cmd_bind_descriptor_sets(commands, point, layout, 2, &sets, &[]);
-            raw.cmd_push_constants(commands, layout, CONSTANT_STAGES, 0, bytes(&constants));
-            raw.cmd_dispatch(commands, size.div_ceil(8), size.div_ceil(8), 1);
-        }
-    }
-}
-
-impl Steps {
-    fn new(device: &Arc<Device>, layouts: &Layouts, sharp: &Image, rough: &Image) -> Result<Self> {
-        let sides = SIDES as usize;
-        let count = (sharp.parts.len() + rough.parts.len()) as u32;
-        let size = |ty| vk::DescriptorPoolSize {
-            ty,
-            descriptor_count: count,
-        };
-        let sizes = [
-            size(vk::DescriptorType::SAMPLED_IMAGE),
-            size(vk::DescriptorType::STORAGE_IMAGE),
-        ];
-        let info = vk::DescriptorPoolCreateInfo::default()
-            .max_sets(count)
-            .pool_sizes(&sizes);
-        let (pool, sets) = descriptor_sets(device, &info, &vec![*layouts.step; count as usize])?;
-        let (sharp_sets, rough_sets) = sets.split_at(sharp.parts.len());
-        let general = vk::ImageLayout::GENERAL;
-        // The views of an image go through all levels of a side, then through the next side.
-        let part = |image: &Image, level: usize, side: usize| {
-            image.parts[side * (image.parts.len() / sides) + level]
-        };
-        let group = |sets: &[vk::DescriptorSet]| -> Vec<[vk::DescriptorSet; SIDES as usize]> {
-            sets.as_chunks().0.to_vec()
-        };
-        let steps = Self {
-            _pool: pool,
-            sharp: group(sharp_sets),
-            rough: group(rough_sets),
-        };
-        for (level, sets) in steps.sharp.iter().enumerate() {
-            for (side, set) in sets.iter().enumerate() {
-                write_target(device, *set, part(sharp, level, side));
-                if level > 0 {
-                    write_source(device, *set, part(sharp, level - 1, side), general);
-                }
-            }
-        }
-        for (level, sets) in steps.rough.iter().enumerate() {
-            for (side, set) in sets.iter().enumerate() {
-                write_target(device, *set, part(rough, level, side));
-                let layout = vk::ImageLayout::READ_ONLY_OPTIMAL;
-                write_source(device, *set, sharp.view, layout);
-            }
-        }
-        Ok(steps)
-    }
-
-    /// Sets where the pictures of probes come from.
-    fn set_picture(&self, device: &Device, picture: &Image) {
-        for set in &self.sharp[0] {
-            let layout = vk::ImageLayout::READ_ONLY_OPTIMAL;
-            write_source(device, *set, picture.view, layout);
-        }
-    }
-}
-
-fn write_target(device: &Device, set: vk::DescriptorSet, view: vk::ImageView) {
-    let kind = vk::DescriptorType::STORAGE_IMAGE;
-    write_step(device, set, 1, kind, (view, vk::ImageLayout::GENERAL));
-}
-
-fn write_source(
-    device: &Device,
-    set: vk::DescriptorSet,
-    view: vk::ImageView,
-    layout: vk::ImageLayout,
-) {
-    let kind = vk::DescriptorType::SAMPLED_IMAGE;
-    write_step(device, set, 0, kind, (view, layout));
-}
-
-fn write_step(
-    device: &Device,
-    set: vk::DescriptorSet,
-    binding: u32,
-    kind: vk::DescriptorType,
-    (view, layout): (vk::ImageView, vk::ImageLayout),
-) {
-    let images = [vk::DescriptorImageInfo::default()
-        .image_view(view)
-        .image_layout(layout)];
-    let write = vk::WriteDescriptorSet::default()
-        .dst_set(set)
-        .dst_binding(binding)
-        .descriptor_type(kind)
-        .image_info(&images);
-    unsafe { device.raw.update_descriptor_sets(&[write], &[]) };
 }
 
 #[cfg(test)]

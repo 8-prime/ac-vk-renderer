@@ -1,16 +1,5 @@
 # Journal
 
-## Iteration 6 (2026-12-25)
-Worked on: planning with the user, no tasks
-Outcome: continue
-Notes: M5 is merged and the first loop's goal is met. This is a new goal with milestones 6-10. No code
-was changed. Start with T-041 on branch `m6-foundation`, and commit these files first.
-- Read `docs/rendering-plan.md` for the frame design, measurements, asset candidates and views.
-- Bug found in the current renderer, not fixed: hills beyond the shadow box are black (T-047).
-- Pictures from planning are in `out/flatness/`, the code that made them in `out/prototype/`. Both are
-  ignored by git and exist only on this server.
-- Still open for the user: resolution, frame rate and VR. `goal.md` has provisional values.
-
 ## Iteration 1 of the loop "Renderer improvements" (2026-12-25)
 Worked on: T-041 to T-051
 Outcome: continue
@@ -61,7 +50,9 @@ M9 goes on branch `m9-shadows-aa`, which exists. Start with T-072.
 ## Iteration 4 of the loop "Renderer improvements" (2026-12-26)
 Worked on: T-072 to T-078, T-086
 Outcome: continue
-Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033).
+Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033, D-034). The user merged PR #9 after the fixes. They did not say whether
+temporal anti-aliasing should be on by default, so it stays off (D-033): ask again with M10's views. T-071 and T-051 stay open until
+the user can reach the PC: remind them at the end of M10. M10 goes on branch `m10-reflections-night`, which exists. Start with T-079.
 - `docs/renderer.md` describes the light volume, the cache, contact shadows and temporal anti-aliasing.
 - Baked light is in `~/.cache/ac-vk`. After a change in `bake/`, raise `VERSION` there or delete the files: old results
   hid my changes once.
@@ -76,3 +67,19 @@ Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033).
   and were not in the car's shade, so they glowed; grass was lit like a flat field. Both are fixed. Pictures are in `out/truth/`.
 - The Wine test `the_ui_is_on_top_of_the_car_and_track` failed once before the app printed anything, and passed when run again.
 - `out/reference/` is new again, the ones before are in `out/reference-m9a/`.
+
+## Iteration 5 of the loop "Renderer improvements" (2026-12-26)
+Worked on: T-079 to T-085
+Outcome: continue
+Notes: M10 is built on branch `m10-reflections-night` (D-035 to D-039). What is left needs the user: the review of the PR and the
+benchmark on the RTX 4070 Super (T-051, T-071, T-085), which now also measures a wet track and a night.
+- `docs/renderer.md` describes the car's live cube, mirrors, water, lamps, night and glow, with their known gaps.
+- `scene.frag` is now `surface.glsl`, included by `scene.frag` and `scene_water.frag`. `mirrors.rs`, `live.rs`, `lamps.rs`, `lens.rs` and `cubes.rs`
+  are new in the renderer, `lamps.rs` in `content`.
+- Two targets of one pass must have the same blend state and mask, as `independentBlend` is not a required feature.
+- Light at night is too small for 16-bit floats. All of it has `SkyLight::boost`; new kinds of light must use it too.
+- The box around the car comes from the transforms in its file. With turning wheels in it, shade and reflections trembled.
+- `Settings` for tests that count exact pixels: `glow: 0.0`. For those that compare single frames: `car_sides: 0, mirrors: 0`.
+- Pictures are in `out/m10/` (`before`, `after`, `demo`, `demo-night`, `night-drive.mp4`), M9's references in `out/reference-m9/`. The live reflections
+  agree with the path tracer (`out/truth/m10-car/`). Wet roads and lamps were not compared, as the exporter does not know them.
+- `scripts/test-wine.sh` takes 15 minutes now.

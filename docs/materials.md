@@ -83,3 +83,10 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 - Meshes disappear at the distances in the KN5 file (`lod_in`, `lod_out`). From high above, parts
   of Magione's ground are missing beyond 300 to 500 m. AC's own rule was not checked.
 - The order of the angles of `ROTATION` in `models.ini` is a guess. It is 0 for Magione.
+
+## Lamps, mirrors and water
+
+- A car's meshes whose names contain `LIGHT` and `FRONT`, `REAR`, `POSITION`, `BRAKE` or `DASH` shine when these lamps are on
+  (`crates/content/src/lamps.rs`). AC has the real list in `data.acd`, which we do not read.
+- Mirrors are the materials named `specchio` or `mirror`. Up to four of them per car get a picture of what is behind.
+- How much water a surface soaks up is guessed from its kind. Cars soak up none, and there are no drops on them.

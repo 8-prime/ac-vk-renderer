@@ -9,6 +9,7 @@ use acvk_content::plants::Pictures;
 use acvk_content::world::World;
 use acvk_e2e::{App, Image, ui, windows_path};
 use acvk_renderer::Settings;
+use acvk_state::State;
 use acvk_test_app::drive;
 use offscreen::Offscreen;
 
@@ -98,9 +99,11 @@ fn car_and_camera_follow_the_app() {
     ]);
     let sky_only = Settings {
         probe_sides: 0,
+        car_sides: 0,
+        mirrors: 0,
         ..Default::default()
     };
-    let args = "--drive --size 640x360 --frames 48 --resize 40:801x603 \
+    let args = "--drive --wet 0.7 --size 640x360 --frames 48 --resize 40:801x603 \
                 --capture-frames 0,1,20,39,40,47";
     let app = App::run_hooked_with("scene-drive", args, &settings);
     let log = app.hook_log();
@@ -114,8 +117,13 @@ fn car_and_camera_follow_the_app() {
         let (mut world, _) = loaded.unwrap();
         let mut last: Option<Image> = None;
         for &frame in frames {
-            let view = world.view(&drive::state(frame));
+            let view = world.view(&State {
+                wetness: 0.7,
+                ..drive::state(frame)
+            });
             native.renderer.set_wind(view.wind);
+            native.renderer.set_wetness(view.wetness);
+            native.renderer.set_lamps(view.lamps.clone());
             let picture = native.render(&view.camera, &view.light, &view.instances);
             let rgb = picture.pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]);
             let expected = Image {

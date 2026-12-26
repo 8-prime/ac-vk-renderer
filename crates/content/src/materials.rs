@@ -156,6 +156,7 @@ pub(crate) fn describe(material: &kn5::Material, gain: f32, result: &mut Materia
             result.color = 1.0;
             result.metal_gain = 3.0;
             result.roughness = 0.0;
+            result.mirror = true;
         }
         Kind::Alloy => {
             result.metallic = 0.6;
@@ -196,6 +197,17 @@ pub(crate) fn describe(material: &kn5::Material, gain: f32, result: &mut Materia
             }
         }
     }
+    // Files::car takes this away again.
+    let level = result.surface != Surface::AlphaTest;
+    result.porosity = match kind {
+        Kind::Asphalt => 0.85,
+        Kind::Ground => 1.0,
+        Kind::Rubber => 0.4,
+        Kind::Foliage => 0.35,
+        Kind::Cloth => 0.6,
+        Kind::Other if level && result.metallic == 0.0 => 0.7,
+        _ => 0.0,
+    };
     // Lamps and displays.
     result.emissive = value("ksEmissive");
 }

@@ -446,6 +446,7 @@ fn edges_are_smooth() {
     for samples in [1, 4] {
         let settings = Settings {
             samples,
+            glow: 0.,
             ..Default::default()
         };
         let mut offscreen = Offscreen::with_settings(200, 100, settings);
