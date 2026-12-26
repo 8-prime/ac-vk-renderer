@@ -11,7 +11,7 @@ use crate::frame::{Instance, MAX_PROBES};
 use crate::passes::{Passes, Timer};
 use crate::scene::{Camera, Light, Wind};
 use crate::storage::Storage;
-use crate::view::SceneView;
+use crate::view::{SceneView, ViewPipelines};
 use crate::volume::LightVolume;
 use crate::{Device, Image, Result};
 
@@ -36,6 +36,9 @@ pub struct Settings {
     pub temporal: bool,
     /// Each frame captures so many sides of the cubes that reflections come from, until all are done.
     pub probe_sides: u32,
+    /// Each frame draws so many of the 6 sides of what a car reflects of its surroundings. 0 leaves the car with
+    /// the reflections that all things have.
+    pub car_sides: u32,
     pub output: Output,
 }
 
@@ -67,6 +70,7 @@ impl Default for Settings {
             occlusion: Occlusion::Fine,
             temporal: false,
             probe_sides: 1,
+            car_sides: 2,
             output: Output::Scene,
         }
     }
@@ -96,11 +100,13 @@ impl SceneRenderer {
         settings: Settings,
     ) -> Result<Self> {
         let storage = Storage::new(device)?;
-        let environment = Environment::new(device, &storage, settings.probe_sides)?;
+        let environment =
+            Environment::new(device, &storage, (settings.probe_sides, settings.car_sides))?;
         let layouts = environment.layouts();
+        let pipelines = ViewPipelines::new(device, layouts, format, &settings)?;
         Ok(Self {
             device: device.clone(),
-            view: SceneView::new(device, &storage, layouts, format, extent, settings)?,
+            view: SceneView::new(device, &storage, layouts, &pipelines, extent, settings)?,
             environment,
             timer: Timer::new(device)?,
             wind: Wind::default(),
@@ -182,7 +188,7 @@ impl SceneRenderer {
             return Err("the image does not have the renderer's size".into());
         }
         let device = self.device.clone();
-        self.environment.prepare(light, camera.eye)?;
+        self.environment.prepare(light, camera.eye, instances)?;
         self.timer.advance();
         let mut passes = Passes::new(&device, commands, &self.timer);
         let lighting = self.environment.lighting(light);
@@ -190,7 +196,7 @@ impl SceneRenderer {
             .view
             .upload(&mut passes, camera, &lighting, &self.wind, instances)?;
         self.environment
-            .record(&mut passes, frame, light, instances)?;
+            .record(&mut passes, frame, light, &self.wind, instances)?;
         let lighting = self.environment.lighting(light);
         self.view.draw(&mut passes, &lighting);
         self.view.output(&mut passes, image, shared);

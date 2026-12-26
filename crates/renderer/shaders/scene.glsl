@@ -113,6 +113,8 @@ const uint FOLIAGE = 128;
 struct Object {
     uint transform;
     uint mesh;
+    // 1 if it is not seen, but throws shadows.
+    uint hidden;
 };
 
 // The rows of a matrix without the last one.
@@ -208,6 +210,8 @@ layout(buffer_reference, std430) readonly buffer Frame {
     // See volume.rs. The last number of `volume_cells` is 0 if there is none.
     vec4 volume_corner;
     uvec4 volume_cells;
+    // Where the cube around the first of the blockers was captured. w is 0 if there is none.
+    vec4 live;
     Blocker blockers[MAX_BLOCKERS];
     Meshes meshes;
     Materials materials;

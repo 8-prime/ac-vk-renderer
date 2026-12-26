@@ -13,6 +13,9 @@ layout(set = 3, binding = 2) uniform samplerCube surroundings[];
 // How open places are, and the light in three colours. See volume.rs.
 layout(set = 3, binding = 4) uniform sampler3D light_volume[4];
 
+// What the first of the blockers has around it, as it is now.
+layout(set = 3, binding = 5) uniform samplerCube live_surroundings;
+
 const float LAST_LEVEL = 5.0;
 
 // Without the sun's disc.

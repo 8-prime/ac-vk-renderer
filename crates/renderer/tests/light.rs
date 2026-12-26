@@ -321,7 +321,14 @@ fn occlusion_takes_from_the_sky_only() {
 /// Things that move are left out.
 #[test]
 fn probes_show_the_surroundings() {
-    let mut offscreen = Offscreen::new(160, 160);
+    let mut offscreen = Offscreen::with_settings(
+        160,
+        160,
+        Settings {
+            car_sides: 0,
+            ..Default::default()
+        },
+    );
     let red = Material {
         color: 0.,
         emissive: 0.,
@@ -388,6 +395,65 @@ fn probes_show_the_surroundings() {
     assert_eq!(offscreen.renderer.missing_probes(), 0);
     assert!(fast.difference(&slow) < 0.001, "{}", fast.difference(&slow));
     drop((wall, other, mirror));
+    offscreen.finish();
+}
+
+/// A mirror that moves shows what is around it now, without itself, and in the right place although the cube is
+/// captured in its middle.
+#[test]
+fn moving_things_mirror_what_is_around_them() {
+    let settings = Settings {
+        car_sides: 1,
+        ..Default::default()
+    };
+    let mut offscreen = Offscreen::with_settings(160, 160, settings);
+    let black = Material {
+        color: 0.,
+        reflectance: 0.,
+        ..Default::default()
+    };
+    let wall = walls(
+        black,
+        &[
+            (Vec3::new(8., 0., 0.), Vec3::Z * 9., Vec3::Y * 9.),
+            (Vec3::new(8., 0., 0.), -Vec3::Z * 9., Vec3::Y * 9.),
+        ],
+    );
+    let mirror = ball(Material {
+        metallic: 1.,
+        roughness: 0.,
+        ..Default::default()
+    });
+    let [wall, mirror] = [wall, mirror].map(|data| Model::new(&offscreen.renderer, &data).unwrap());
+    let light = Light {
+        sun: 0.,
+        ..Default::default()
+    };
+    let radius = 80. / 0.25_f32.tan() / 5.;
+    let offset = (0.6 * radius) as u32;
+    let mut sides = |x: f32| {
+        let place = Vec3::X * x;
+        let camera = Camera::look_at(place + Vec3::Z * 5., place, 0.5);
+        let ball = Instance {
+            fixed: false,
+            ..at(&mirror, place)
+        };
+        let picture = offscreen.render(&camera, &light, &[at(&wall, Vec3::ZERO), ball]);
+        [80 + offset, 80 - offset].map(|x| picture.brightness(x, 70))
+    };
+    let [right, left] = sides(0.);
+    assert!(right < 25 && left > 50, "left of the wall: {right} {left}");
+    // It jumps, so all sides are captured at once.
+    let [right, left] = sides(16.);
+    assert!(right > 50 && left < 25, "right of the wall: {right} {left}");
+    // It moves back slowly. One side per frame is enough for that.
+    let mut last = [0; 2];
+    for i in 1..=16 {
+        last = sides(16. + i as f32);
+    }
+    let [right, left] = last;
+    assert!(right > 50 && left > 25, "far from the wall: {right} {left}");
+    drop((wall, mirror));
     offscreen.finish();
 }
 

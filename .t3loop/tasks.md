@@ -114,7 +114,7 @@
 - [x] T-078 Show the user the views and a video
 
 ## M10: Reflections, wet road and night
-- [ ] T-079 Render a live cubemap around the car, a few faces per frame, and reflect it in paint and glass
+- [x] T-079 Render a live cubemap around the car, a few faces per frame, and reflect it in paint and glass
   - `SceneView` and the sides of probes in `environment.rs` do most of this already.
 - [ ] T-080 Render the mirrors
 - [ ] T-081 Add damp and wet roads with puddles, and screen-space reflections that fall back to cubemaps

@@ -10,7 +10,9 @@ use crate::atmosphere::{HAZE_HEIGHT, SkyLight, haze_loss};
 use crate::buffer::bytes;
 use crate::cascades::cascades;
 use crate::culling::VISIBLE;
-use crate::culling::{CONSTANT_STAGES, Constants, Culling, FIRST, SECOND, SHADOWS, Statistics};
+use crate::culling::{
+    CONSTANT_STAGES, Constants, CullPipelines, Culling, FIRST, SECOND, SHADOWS, Statistics,
+};
 use crate::device::Owned;
 use crate::frame::{BLEND, FrameData, Instance, MAX_CASCADES, Objects, ProbeTable, View};
 use crate::passes::{Passes, Use};
@@ -112,6 +114,10 @@ pub(crate) struct Lighting<'a> {
     pub volume: VolumePlace,
     /// Reflections must not have the sun's disc, as its highlight is computed apart.
     pub sun_disc: bool,
+    /// Things that move throw shadows, but are not seen.
+    pub hide_moving: bool,
+    /// Where the cube around the first moving thing was captured, and 1 if there is one.
+    pub live: Vec4,
     /// Set 3.
     pub set: vk::DescriptorSet,
 }
@@ -124,7 +130,7 @@ pub(crate) struct SceneView {
     layouts: Arc<Layouts>,
     settings: Settings,
     pub culling: Culling,
-    pipelines: Pipelines,
+    pipelines: Arc<Pipelines>,
     shadow: Image,
     shadow_sampler: Owned<vk::Sampler>,
     targets: Targets,
@@ -147,6 +153,32 @@ struct Before {
     transforms: Vec<[Vec4; 3]>,
     /// Of the images in `Targets::blended`.
     image: usize,
+}
+
+/// Views with the same samples, temporal anti-aliasing, output and use of occlusion can share these.
+#[derive(Clone)]
+pub(crate) struct ViewPipelines {
+    scene: Arc<Pipelines>,
+    cull: Arc<CullPipelines>,
+}
+
+impl ViewPipelines {
+    /// `format` is that of the final pictures.
+    pub fn new(
+        device: &Arc<Device>,
+        layouts: &Layouts,
+        format: vk::Format,
+        settings: &Settings,
+    ) -> Result<Self> {
+        if !matches!(settings.samples, 1 | 4) {
+            return Err(format!("{} samples per pixel, not 1 or 4", settings.samples).into());
+        }
+        let layout = *layouts.pipeline;
+        Ok(Self {
+            scene: Arc::new(Pipelines::new(device, layout, format, settings)?),
+            cull: Arc::new(CullPipelines::new(device, layout)?),
+        })
+    }
 }
 
 struct Pipelines {
@@ -292,13 +324,10 @@ impl SceneView {
         device: &Arc<Device>,
         storage: &Arc<Storage>,
         layouts: &Arc<Layouts>,
-        format: vk::Format,
+        pipelines: &ViewPipelines,
         extent: vk::Extent2D,
         settings: Settings,
     ) -> Result<Self> {
-        if !matches!(settings.samples, 1 | 4) {
-            return Err(format!("{} samples per pixel, not 1 or 4", settings.samples).into());
-        }
         // Outside the map everything is in the sun.
         let info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
@@ -331,11 +360,10 @@ impl SceneView {
             layouts,
             (&shadow, *shadow_sampler),
         )?;
-        let layout = *layouts.pipeline;
         Ok(Self {
             device: device.clone(),
-            culling: Culling::new(device, layout)?,
-            pipelines: Pipelines::new(device, layout, format, &settings)?,
+            culling: Culling::new(device, &pipelines.cull)?,
+            pipelines: pipelines.scene.clone(),
             storage: storage.clone(),
             layouts: layouts.clone(),
             settings,
@@ -390,7 +418,7 @@ impl SceneView {
         wind: &Wind,
         instances: &[Instance],
     ) -> Result<vk::DeviceAddress> {
-        let mut objects = Objects::collect(instances, camera.eye);
+        let mut objects = Objects::collect(instances, camera.eye, lighting.hide_moving);
         if self.settings.temporal {
             self.number = self.number.wrapping_add(1);
             self.add_last_transforms(&mut objects);
@@ -698,6 +726,7 @@ impl SceneView {
             transforms_before: [(objects.transforms.len() / 2) as u32, 0, 0, 0],
             volume_corner: lighting.volume.corner,
             volume_cells: lighting.volume.cells,
+            live: lighting.live,
             blockers: objects.blockers,
             buffers,
             first_block: objects.first_block,

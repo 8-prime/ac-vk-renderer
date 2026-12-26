@@ -184,6 +184,32 @@ float covered_part(vec3 n, vec3 a, vec3 b, vec3 c, vec3 d) {
     return abs(sum) / (2.0 * PI);
 }
 
+// Whether a place is on a thing that moves, for a place in its box.
+bool belongs_to(vec3 at, vec3 size) {
+    // The ground may be a bit higher than the lowest point.
+    vec3 outside = abs(at) - size;
+    return max(outside.x, outside.z) < 0.02 && at.y < size.y + 0.02 && at.y > 0.05 - size.y;
+}
+
+// Whether the point is on the thing that has a cube of its own.
+bool has_live_cube;
+
+// What a mirror at the point shows. Things that move see what is around them now, all else what is around all day.
+vec3 mirrored_light(vec3 direction, float roughness, Arriving light) {
+    if (!has_live_cube) {
+        return reflected_light(position, direction, roughness, light);
+    }
+    // The cube was captured in the middle of the thing. So follow the way from here to what is seen: the road below,
+    // or something at about this distance.
+    float far = 15.0;
+    float below = position.y - (frame.live.y - frame.blockers[0].half_size.y);
+    if (direction.y < 0.0) {
+        far = min(far, max(below, 0.02) / max(-direction.y, 1e-4));
+    }
+    vec3 from_middle = position + direction * far - frame.live.xyz;
+    return textureLod(live_surroundings, from_middle, roughness * LAST_LEVEL).rgb;
+}
+
 // How much of its surroundings a point sees past the things that move, of which it takes the boxes.
 float past_blockers(vec3 place, vec3 n) {
     float open = 1.0;
@@ -191,10 +217,9 @@ float past_blockers(vec3 place, vec3 n) {
         Blocker blocker = frame.blockers[i];
         vec3 at = transform_point(blocker.to_box, place);
         vec3 size = blocker.half_size.xyz;
-        // Its own surface knows better. The ground may be a bit higher than the lowest point.
+        // Its own surface knows better.
         vec3 outside = abs(at) - size;
-        bool own = max(outside.x, outside.z) < 0.02 && at.y < size.y + 0.02 && at.y > 0.05 - size.y;
-        if (own || dot(outside, outside) > 25.0 && max(outside.x, max(outside.y, outside.z)) > 4.0) {
+        if (belongs_to(at, size) || dot(outside, outside) > 25.0 && max(outside.x, max(outside.y, outside.z)) > 4.0) {
             continue;
         }
         vec3 facing = transform_vector(blocker.to_box, n);
@@ -271,7 +296,7 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, Arriving light) {
     from_front = mix(from_front, light_on_grass(s.to_eye, to_sun, s.translucency), s.grass);
     around *= open;
     vec3 mirror = reflect(-s.to_eye, s.n);
-    vec3 seen = reflected_light(position, mirror, s.roughness, light)
+    vec3 seen = mirrored_light(mirror, s.roughness, light)
         * mirror_occlusion(nv, occlusion, s.roughness);
 
     Shine result;
@@ -286,7 +311,7 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, Arriving light) {
         even_parts(vec3(0.04), nv, s.coat_roughness, once, often, rest);
         float passes = 1.0 - s.coat * (once + often).x;
         mirror = reflect(-s.to_eye, s.coat_normal);
-        seen = reflected_light(position, mirror, s.coat_roughness, light)
+        seen = mirrored_light(mirror, s.coat_roughness, light)
             * mirror_occlusion(nv, occlusion, s.coat_roughness);
         vec3 coat = (once + often) * seen + sun_highlight(s.coat_normal, s.to_eye, to_sun,
             vec3(0.04), s.coat_roughness) * sun;
@@ -375,6 +400,8 @@ void main() {
     s.color = color.rgb * (1.0 - metallic);
     s.reflectance = mix(vec3(material.reflectance * mix(0.4, 1.0, reflects)), color.rgb, metallic);
 
+    has_live_cube = frame.live.w != 0.0
+        && belongs_to(transform_point(frame.blockers[0].to_box, position), frame.blockers[0].half_size.xyz);
     vec3 to_sun = frame.sun_direction.xyz;
     float facing = dot(s.n, to_sun);
     float lit = facing > 0.0 || s.translucency > 0.0 || s.leaves
