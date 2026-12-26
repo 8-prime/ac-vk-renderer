@@ -5,12 +5,13 @@ use glam::{Mat4, Vec3, Vec4};
 
 use crate::buffer::Plain;
 use crate::model::{Bounds, Model};
-use crate::scene::Surface;
 
 /// Objects are culled in blocks of this size. Matches `BLOCK` in scene.glsl.
 pub(crate) const BLOCK: usize = 64;
-/// Opaque, alpha test, blend. Matches `BUCKETS` in scene.glsl.
-pub(crate) const BUCKETS: usize = 3;
+/// Opaque, alpha test, foliage, blend. Matches `BUCKETS` in scene.glsl.
+pub(crate) const BUCKETS: usize = 4;
+pub(crate) const FOLIAGE: usize = 2;
+pub(crate) const BLEND: usize = 3;
 /// Matches `MAX_CASCADES` in scene.glsl.
 pub(crate) const MAX_CASCADES: usize = 4;
 /// Matches `MAX_PROBES` in scene.glsl.
@@ -59,15 +60,19 @@ pub(crate) struct FrameData {
     pub harmonics: [Vec4; 9],
     pub ground: Vec4,
     pub haze: Vec4,
+    pub wind: Vec4,
     pub buffers: Addresses,
     pub first_block: [u32; BUCKETS + 1],
-    pub size: [u32; 2],
     pub has_pyramid: u32,
+    pub size: [u32; 2],
     pub cascades: u32,
+    pub has_occlusion: u32,
+    pub leaf_size: f32,
     pub lod_error: f32,
+    pub grass_reach: f32,
     pub exposure: f32,
     pub near: f32,
-    pub has_occlusion: u32,
+    pub unused: u32,
     pub probes: ProbeTable,
 }
 
@@ -87,6 +92,8 @@ pub(crate) struct ProbeTable {
 pub(crate) struct Addresses {
     pub meshes: vk::DeviceAddress,
     pub materials: vk::DeviceAddress,
+    pub leaves: vk::DeviceAddress,
+    pub seeds: vk::DeviceAddress,
     pub objects: vk::DeviceAddress,
     pub transforms: vk::DeviceAddress,
     pub selected: vk::DeviceAddress,
@@ -100,9 +107,9 @@ const _: () = assert!(
     size_of::<FrameData>()
         == size_of::<[View; 1 + MAX_CASCADES]>()
             + 64
-            + 17 * 16
-            + 8 * 8
-            + (BUCKETS + 1 + 8) * 4
+            + 18 * 16
+            + 10 * 8
+            + (BUCKETS + 1 + 11) * 4
             + size_of::<ProbeTable>()
 );
 unsafe impl Plain for FrameData {}
@@ -156,15 +163,14 @@ impl Objects {
                 let Bounds { center, half_size } = item.bounds.transformed(&to_world[item.node]);
                 corners.0 = corners.0.min(center - half_size);
                 corners.1 = corners.1.max(center + half_size);
-                match item.surface {
-                    Surface::Opaque => buckets[0].push(object),
-                    Surface::AlphaTest => buckets[1].push(object),
-                    Surface::Blend => blended.push((center.distance_squared(eye), object)),
+                match item.bucket {
+                    BLEND => blended.push((center.distance_squared(eye), object)),
+                    bucket => buckets[bucket].push(object),
                 }
             }
         }
         blended.sort_by(|a, b| b.0.total_cmp(&a.0));
-        buckets[2] = blended.into_iter().map(|(_, object)| object).collect();
+        buckets[BLEND] = blended.into_iter().map(|(_, object)| object).collect();
 
         let mut objects = Vec::new();
         let mut first_block = [0; BUCKETS + 1];

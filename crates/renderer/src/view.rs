@@ -12,11 +12,11 @@ use crate::cascades::cascades;
 use crate::culling::VISIBLE;
 use crate::culling::{CONSTANT_STAGES, Constants, Culling, FIRST, SECOND, SHADOWS, Statistics};
 use crate::device::Owned;
-use crate::frame::{FrameData, Instance, MAX_CASCADES, Objects, ProbeTable, View};
+use crate::frame::{BLEND, FrameData, Instance, MAX_CASCADES, Objects, ProbeTable, View};
 use crate::passes::{Passes, Use};
 use crate::pipeline::{Depth, PipelineDesc, compute_pipeline, pipeline, pipeline_layout};
 use crate::renderer::{Occlusion, Output, Settings};
-use crate::scene::{Camera, Light, Sky, Vertex};
+use crate::scene::{Camera, Light, Sky, Vertex, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
 use crate::{Device, Image, ImageDesc, Result};
 
@@ -128,10 +128,10 @@ pub(crate) struct SceneView {
 }
 
 struct Pipelines {
-    depth: [Owned<vk::Pipeline>; 2],
-    shadow: [Owned<vk::Pipeline>; 2],
-    /// Opaque and alpha test.
-    solid: [Owned<vk::Pipeline>; 2],
+    /// Opaque, alpha test and foliage, as for the next two.
+    depth: [Owned<vk::Pipeline>; 3],
+    shadow: [Owned<vk::Pipeline>; 3],
+    solid: [Owned<vk::Pipeline>; 3],
     sky: Owned<vk::Pipeline>,
     blend: [Owned<vk::Pipeline>; 1],
     /// Finds the occlusion, and smooths it.
@@ -346,11 +346,12 @@ impl SceneView {
         passes: &mut Passes,
         camera: &Camera,
         lighting: &Lighting,
+        wind: &Wind,
         instances: &[Instance],
     ) -> Result<vk::DeviceAddress> {
         let objects = Objects::collect(instances, camera.eye);
         self.culling.prepare(&objects)?;
-        let frame = self.frame_data(camera, lighting, &objects);
+        let frame = self.frame_data(camera, lighting, wind, &objects);
         self.matrix = frame.views[0].matrix;
         self.culling.upload(passes, &frame, &objects);
         Ok(self.culling.constants(0).frame)
@@ -429,7 +430,7 @@ impl SceneView {
             self.draw_buckets(commands, 0, VISIBLE, 0, &self.pipelines.solid);
             self.push_constants(commands, 0, *self.pipelines.sky);
             unsafe { raw.cmd_draw(commands, 3, 1, 0, 0) };
-            self.draw_buckets(commands, 0, VISIBLE, 2, &self.pipelines.blend);
+            self.draw_buckets(commands, 0, VISIBLE, BLEND, &self.pipelines.blend);
             unsafe { raw.cmd_end_rendering(commands) };
         });
         if self.settings.occlusion_culling {
@@ -466,7 +467,13 @@ impl SceneView {
         }
     }
 
-    fn frame_data(&self, camera: &Camera, lighting: &Lighting, objects: &Objects) -> FrameData {
+    fn frame_data(
+        &self,
+        camera: &Camera,
+        lighting: &Lighting,
+        wind: &Wind,
+        objects: &Objects,
+    ) -> FrameData {
         let Lighting { light, sky, .. } = *lighting;
         let extent = self.targets.extent;
         let aspect = extent.width as f32 / extent.height as f32;
@@ -490,6 +497,8 @@ impl SceneView {
         let arrays = self.storage.arrays();
         buffers.meshes = arrays.meshes.buffer.address;
         buffers.materials = arrays.materials.buffer.address;
+        buffers.leaves = arrays.leaves.buffer.address;
+        buffers.seeds = arrays.seeds.buffer.address;
         FrameData {
             views,
             pyramid_matrix: self.pyramid_matrix.unwrap_or_default(),
@@ -505,12 +514,16 @@ impl SceneView {
                 Sky::Clear { haze } => haze_loss(haze).extend(1e-3 / HAZE_HEIGHT),
                 Sky::Even(_) => Vec4::ZERO,
             },
+            wind: wind.velocity.with_y(0.0).extend(wind.time),
             buffers,
             first_block: objects.first_block,
             size: [extent.width, extent.height],
             has_pyramid: self.pyramid_matrix.is_some().into(),
             cascades: MAX_CASCADES as u32,
             lod_error: self.settings.lod_error,
+            leaf_size: self.settings.leaf_size,
+            grass_reach: self.settings.grass_reach,
+            unused: 0,
             exposure: sky.exposure() * 2_f32.powf(light.exposure),
             near: camera.near,
             has_occlusion: self.pipelines.occlusion.is_some().into(),
@@ -817,11 +830,13 @@ impl Pipelines {
             offset: offset as u32,
         };
         let (vec2, vec3) = (vk::Format::R32G32_SFLOAT, vk::Format::R32G32B32_SFLOAT);
+        let sway = vk::Format::R8G8B8A8_UNORM;
         let attributes = [
             attribute(0, vec3, std::mem::offset_of!(Vertex, position)),
             attribute(1, vec3, std::mem::offset_of!(Vertex, normal)),
             attribute(2, vec2, std::mem::offset_of!(Vertex, uv)),
             attribute(3, vec3, std::mem::offset_of!(Vertex, tangent)),
+            attribute(4, sway, std::mem::offset_of!(Vertex, sway)),
         ];
         let multisampled = settings.samples > 1;
 
@@ -922,12 +937,34 @@ impl Pipelines {
         } else {
             spirv!("pyramid.comp")
         };
+        // Its vertex shader makes the vertices, and both sides are seen.
+        let foliage = |desc| PipelineDesc {
+            vertex: spirv!("foliage.vert"),
+            bindings: &[],
+            attributes: &[],
+            cull_back: false,
+            ..desc
+        };
+        let (depth_foliage, shadow_foliage) = (foliage(depth), foliage(shadow));
+        let foliage = foliage(opaque);
         let pipeline = |desc| pipeline(device, desc);
         let compute = |code: &[u8]| compute_pipeline(device, layout, code, [false; 3]);
         Ok(Self {
-            depth: [pipeline(&depth)?, pipeline(&depth_alpha_test)?],
-            shadow: [pipeline(&shadow)?, pipeline(&shadow_alpha_test)?],
-            solid: [pipeline(&opaque)?, pipeline(&alpha_test)?],
+            depth: [
+                pipeline(&depth)?,
+                pipeline(&depth_alpha_test)?,
+                pipeline(&depth_foliage)?,
+            ],
+            shadow: [
+                pipeline(&shadow)?,
+                pipeline(&shadow_alpha_test)?,
+                pipeline(&shadow_foliage)?,
+            ],
+            solid: [
+                pipeline(&opaque)?,
+                pipeline(&alpha_test)?,
+                pipeline(&foliage)?,
+            ],
             sky: pipeline(&sky)?,
             blend: [pipeline(&blend)?],
             occlusion: match settings.occlusion {

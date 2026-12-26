@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_samplerless_texture_functions : require
 #include "scene.glsl"
+#include "foliage.glsl"
 
 // Decides for each object which level of detail is drawn, if any.
 //
@@ -96,8 +97,19 @@ uint select_lod(Mesh mesh, Transform to_world, View view, float distance) {
     if (view.perspective != 0) {
         // From the closest point that the mesh may have.
         pixels /= max(distance - scale * length(mesh.half_size), 1e-3);
+    } else {
+        // Details smaller than a texel do not show, nor do those that the camera could not see.
+        float seen = frame.views[0].scale / max(distance - scale * length(mesh.half_size), 1e-3);
+        pixels = scale * min(0.5 * view.scale, seen);
     }
     uint lod = 0;
+    if (mesh.kind != TRIANGLES) {
+        // The second version has simpler leaves, but not fewer. What is drawn larger than it is needs
+        // no more.
+        float seen = mesh.size * pixels_per_metre(distance, 0) * scale;
+        float full = mesh.kind == GRASS ? 0.7 * frame.leaf_size : 2.0 * frame.leaf_size;
+        return seen > full && view.perspective != 0 ? 0 : 1;
+    }
     while (lod + 1 < mesh.lod_count && mesh.lods[lod + 1].error * pixels <= frame.lod_error) {
         lod++;
     }
@@ -124,6 +136,7 @@ void main() {
 
     Object object = frame.objects.at[index];
     uint chosen = 0;
+    uint count = 0;
     if (object.mesh != NO_MESH) {
         Mesh mesh = frame.meshes.at[object.mesh];
         Transform to_world = frame.transforms.at[object.transform];
@@ -145,14 +158,19 @@ void main() {
                 atomicAdd(hidden, 1);
             } else {
                 uint lod = select_lod(mesh, to_world, view, distance);
-                chosen = lod + 1;
+                count = mesh.lods[lod].index_count / 3;
+                if (mesh.kind != TRIANGLES) {
+                    uint all = mesh.items * mesh.seeds;
+                    count = count / all * drawn_items(mesh, to_world, view_index);
+                }
+                chosen = count == 0 ? 0 : lod + 1;
             }
         }
         if (!SECOND) {
             // Blended surfaces do not write depth.
             chosen = camera && blended ? 0 : chosen;
         }
-        uint count = chosen == 0 ? 0 : mesh.lods[chosen - 1].index_count / 3;
+        count = chosen == 0 ? 0 : count;
         if (SECOND) {
             // The next selection has everything that is visible. This one only has what the first
             // time missed.

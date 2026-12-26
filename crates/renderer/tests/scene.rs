@@ -24,6 +24,7 @@ fn quad(data: &mut ModelData, center: Vec3, right: Vec3, up: Vec3) {
             normal,
             uv: Vec2::new(x, -y) * 0.5 + 0.5,
             tangent: right.normalize(),
+            sway: Default::default(),
         });
     }
     data.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));

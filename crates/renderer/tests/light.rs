@@ -48,6 +48,7 @@ fn ball(material: Material) -> ModelData<'static> {
                 normal,
                 uv: Vec2::ZERO,
                 tangent: Vec3::ZERO,
+                sway: Default::default(),
             });
         }
     }
@@ -74,6 +75,7 @@ fn walls(material: Material, walls: &[(Vec3, Vec3, Vec3)]) -> ModelData<'static>
                 normal: right.cross(up).normalize(),
                 uv: Vec2::ZERO,
                 tangent: Vec3::ZERO,
+                sway: Default::default(),
             });
         }
         data.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
