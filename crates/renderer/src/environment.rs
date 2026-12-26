@@ -14,7 +14,9 @@ use crate::buffer::Buffer;
 use crate::cubes::{CubeMaker, FORMAT, SIDES, cube, side_camera};
 use crate::device::Owned;
 use crate::frame::{Instance, MAX_PROBES, PROBE_GRID, ProbeTable, moving_box};
+use crate::lens::Lens;
 use crate::live::LiveCube;
+use crate::mirrors::{MAX_MIRRORS, Mirrors};
 use crate::model::upload_texture;
 use crate::passes::{Passes, Use};
 use crate::renderer::{Occlusion, Output, Settings};
@@ -60,6 +62,7 @@ pub(crate) struct Environment {
     small_views: Option<ViewPipelines>,
     live: Option<LiveCube>,
     car_sides: u32,
+    mirrors: Mirrors,
     sides_per_frame: u32,
     catch_up: usize,
     /// The probe that is being captured, and its next side.
@@ -69,7 +72,7 @@ pub(crate) struct Environment {
 }
 
 /// How pictures for reflections are drawn. They are small and blurred.
-const SMALL_VIEW: Settings = Settings {
+pub(crate) const SMALL_VIEW: Settings = Settings {
     samples: 1,
     shadow_size: 1024,
     lod_error: 1.0,
@@ -79,6 +82,7 @@ const SMALL_VIEW: Settings = Settings {
     occlusion: Occlusion::Off,
     probe_sides: 0,
     car_sides: 0,
+    mirrors: 0,
     temporal: false,
     output: Output::Scene,
 };
@@ -195,11 +199,13 @@ fn reflected_parts() -> &'static [u8] {
 }
 
 impl Environment {
-    pub fn new(
-        device: &Arc<Device>,
-        storage: &Arc<Storage>,
-        (sides_per_frame, car_sides): (u32, u32),
-    ) -> Result<Self> {
+    pub fn new(device: &Arc<Device>, storage: &Arc<Storage>, settings: &Settings) -> Result<Self> {
+        let Settings {
+            probe_sides: sides_per_frame,
+            car_sides,
+            mirrors,
+            ..
+        } = *settings;
         let raw = &device.raw;
         let info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
@@ -227,6 +233,7 @@ impl Environment {
             (vk::DescriptorType::SAMPLER, 1, compute),
             (combined, 4, fragment),
             (combined, 1, fragment),
+            (combined, MAX_MIRRORS as u32, fragment),
         ];
         let layout_bindings: Vec<_> = (0..)
             .zip(bindings)
@@ -242,7 +249,7 @@ impl Environment {
         let none = vk::DescriptorBindingFlags::empty();
         let some = vk::DescriptorBindingFlags::PARTIALLY_BOUND
             | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND;
-        let flags = [none, none, some, none, none, some];
+        let flags = [none, none, some, none, none, some, some];
         let mut flags =
             vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
         let info = vk::DescriptorSetLayoutCreateInfo::default()
@@ -255,7 +262,7 @@ impl Environment {
             descriptor_count,
         };
         let sizes = [
-            size(combined, 7 + cubes),
+            size(combined, 7 + cubes + MAX_MIRRORS as u32),
             size(vk::DescriptorType::SAMPLER, 1),
         ];
         let info = vk::DescriptorPoolCreateInfo::default()
@@ -311,6 +318,7 @@ impl Environment {
             small_views: None,
             live: None,
             car_sides,
+            mirrors: Mirrors::new(mirrors),
             sides_per_frame,
             catch_up: 0,
             current: None,
@@ -422,7 +430,13 @@ impl Environment {
     }
 
     /// Decides what `record` does in this frame. Must come before `lighting`.
-    pub fn prepare(&mut self, light: &Light, eye: Vec3, instances: &[Instance]) -> Result<()> {
+    pub fn prepare(
+        &mut self,
+        light: &Light,
+        lens: &Lens,
+        height: u32,
+        instances: &[Instance],
+    ) -> Result<()> {
         /// The sky is computed again when the sun has moved so far, in degrees.
         const SKY_STEP: f32 = 0.1;
         let light = Light {
@@ -449,8 +463,23 @@ impl Environment {
         if self.sky_is_new {
             self.volume.relight(&self.sky, self.sky.sun * light.sun)?;
         }
-        self.choose_jobs(&light, eye);
-        self.prepare_live(&light, instances)
+        self.choose_jobs(&light, lens.eye);
+        self.prepare_live(&light, instances)?;
+        self.prepare_mirrors(lens, height, instances)
+    }
+
+    fn prepare_mirrors(&mut self, lens: &Lens, height: u32, instances: &[Instance]) -> Result<()> {
+        let car = instances.iter().find(|instance| !instance.fixed);
+        self.mirrors.prepare(lens, height, car);
+        for i in self.mirrors.without_picture() {
+            if !self.mirrors.has_view() {
+                let view = self.small_view(Mirrors::SIZE, Mirrors::SETTINGS)?;
+                self.mirrors.set_view(view);
+            }
+            let picture = self.mirrors.add_picture(&self.device, i)?;
+            self.write(6, i as u32, picture);
+        }
+        Ok(())
     }
 
     /// Finds out which sides of the cube around the first thing that moves are drawn.
@@ -556,6 +585,8 @@ impl Environment {
             sun_disc: true,
             hide_moving: false,
             live: self.live.as_ref().map_or(Vec4::ZERO, LiveCube::place),
+            mirrors: self.mirrors.pictures(),
+            to_car: self.mirrors.to_car(),
             set: self.set,
         }
     }
@@ -570,11 +601,14 @@ impl Environment {
         instances: &[Instance],
     ) -> Result<()> {
         self.record_fixed(passes, frame, light, instances)?;
-        let Some(mut live) = self.live.take() else {
-            return Ok(());
-        };
-        let result = live.record(passes, &self.lighting(light), wind, instances);
-        self.live = Some(live);
+        if let Some(mut live) = self.live.take() {
+            let result = live.record(passes, &self.lighting(light), wind, instances);
+            self.live = Some(live);
+            result?;
+        }
+        let mut mirrors = std::mem::take(&mut self.mirrors);
+        let result = mirrors.record(passes, &self.lighting(light), wind, instances);
+        self.mirrors = mirrors;
         result
     }
 
@@ -613,7 +647,7 @@ impl Environment {
             };
             for &(probe, side) in &self.jobs {
                 let probe = &self.probes[probe];
-                let camera = side_camera(probe.place, side);
+                let camera = Lens::of(&side_camera(probe.place, side), 1.0);
                 view.upload(passes, &camera, &lighting, &Wind::default(), &fixed)?;
                 view.draw(passes, &lighting);
                 self.maker.copy_side(passes, view.light(), side);

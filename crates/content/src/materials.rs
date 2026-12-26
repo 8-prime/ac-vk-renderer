@@ -156,6 +156,7 @@ pub(crate) fn describe(material: &kn5::Material, gain: f32, result: &mut Materia
             result.color = 1.0;
             result.metal_gain = 3.0;
             result.roughness = 0.0;
+            result.mirror = true;
         }
         Kind::Alloy => {
             result.metallic = 0.6;

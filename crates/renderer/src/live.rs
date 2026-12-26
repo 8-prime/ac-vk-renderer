@@ -8,6 +8,7 @@ use glam::{Vec3, Vec4};
 use crate::cubes::{CubeMaker, SIDES, side_camera};
 use crate::environment::moved;
 use crate::frame::Instance;
+use crate::lens::Lens;
 use crate::passes::Passes;
 use crate::scene::{Light, Wind};
 use crate::view::{Lighting, SceneView};
@@ -68,12 +69,13 @@ impl LiveCube {
             sun_disc: false,
             hide_moving: true,
             live: Vec4::ZERO,
+            mirrors: &[],
             ..*lighting
         };
         self.maker.start(passes);
         passes.group("car reflections", |passes| {
             for side in self.jobs.clone().map(|side| side % SIDES) {
-                let camera = side_camera(place, side);
+                let camera = Lens::of(&side_camera(place, side), 1.0);
                 self.view
                     .upload(passes, &camera, &lighting, wind, instances)?;
                 self.view.draw(passes, &lighting);

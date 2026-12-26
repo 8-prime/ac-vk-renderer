@@ -4,6 +4,7 @@ use ash::vk;
 use glam::{Mat4, Vec3, Vec4};
 
 use crate::buffer::Plain;
+use crate::mirrors::{GpuMirror, MAX_MIRRORS};
 use crate::model::{Bounds, Model};
 
 /// Objects are culled in blocks of this size. Matches `BLOCK` in scene.glsl.
@@ -109,6 +110,8 @@ pub(crate) struct FrameData {
     pub volume_corner: Vec4,
     pub volume_cells: [u32; 4],
     pub live: Vec4,
+    pub to_car: [Vec4; 3],
+    pub mirrors: [GpuMirror; MAX_MIRRORS],
     pub blockers: [Blocker; MAX_BLOCKERS],
     pub buffers: Addresses,
     pub first_block: [u32; BUCKETS + 1],
@@ -124,6 +127,10 @@ pub(crate) struct FrameData {
     pub temporal: u32,
     pub has_history: u32,
     pub turn: f32,
+    pub mirror_count: u32,
+    pub wetness: f32,
+    pub lamp_count: u32,
+    pub stars: f32,
     pub probes: ProbeTable,
 }
 
@@ -163,10 +170,11 @@ const _: () = assert!(
     size_of::<FrameData>()
         == size_of::<[View; 1 + MAX_CASCADES]>()
             + 3 * 64
-            + 25 * 16
+            + 28 * 16
+            + size_of::<[GpuMirror; MAX_MIRRORS]>()
             + size_of::<[Blocker; MAX_BLOCKERS]>()
             + 11 * 8
-            + (BUCKETS + 1 + 13) * 4
+            + (BUCKETS + 1 + 17) * 4
             + size_of::<ProbeTable>()
 );
 unsafe impl Plain for FrameData {}
@@ -261,6 +269,6 @@ impl Objects {
     }
 }
 
-fn rows(matrix: &Mat4) -> [Vec4; 3] {
+pub(crate) fn rows(matrix: &Mat4) -> [Vec4; 3] {
     [matrix.row(0), matrix.row(1), matrix.row(2)]
 }

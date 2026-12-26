@@ -254,6 +254,9 @@ pub struct Material {
     pub foliage: bool,
     /// Mirrors fully, even where it is clear. For blended surfaces.
     pub glass: bool,
+    /// Shows a picture of its own of what is behind the car, as if the driver had adjusted it. Only on models that
+    /// move, elsewhere it is a surface like any other.
+    pub mirror: bool,
     /// Light that a white part gives off by itself. A white wall in the sun at noon has about 1.
     pub emissive: f32,
 }
@@ -328,6 +331,7 @@ impl Material {
         leaves: 0.0,
         foliage: false,
         glass: false,
+        mirror: false,
         emissive: 0.0,
     };
 }

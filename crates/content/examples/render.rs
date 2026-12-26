@@ -77,6 +77,9 @@ fn main() -> Result<()> {
             "--temporal" => settings.temporal = value.parse()?,
             "--leaf-size" => settings.leaf_size = value.parse()?,
             "--grass-reach" => settings.grass_reach = value.parse()?,
+            // How many sides of the car's surroundings are captured per frame. 0 turns that off.
+            "--car-sides" => settings.car_sides = value.parse()?,
+            "--mirrors" => settings.mirrors = value.parse()?,
             "--samples" => settings.samples = value.parse()?,
             "--shadow-size" => settings.shadow_size = value.parse()?,
             "--lod-error" => settings.lod_error = value.parse()?,

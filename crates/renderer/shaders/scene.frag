@@ -17,6 +17,9 @@ layout(set = 1, binding = 0) uniform sampler2DArrayShadow shadow_map;
 layout(set = 1, binding = 4) uniform texture2D occlusion_map;
 layout(set = 1, binding = 9) uniform texture2DArray shadow_depth;
 
+// The pictures of the car's mirrors.
+layout(set = 3, binding = 6) uniform sampler2D mirror_pictures[MAX_MIRRORS];
+
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 vertex_normal;
 layout(location = 2) in vec2 uv;
@@ -330,8 +333,49 @@ float widened(float roughness, vec3 n) {
     return sqrt(sqrt(min(a * a + spread, 1.0)));
 }
 
+// What the car's mirror at this place shows, if it has a picture.
+bool mirror_light(out vec3 light) {
+    vec3 at = transform_point(frame.to_car, position);
+    for (uint i = 0; i < frame.mirror_count; i++) {
+        Mirror mirror = frame.mirrors[i];
+        vec3 from_middle = at - mirror.middle.xyz;
+        if (dot(from_middle, from_middle) > mirror.middle.w * mirror.middle.w) {
+            continue;
+        }
+        // The picture shows things at this distance in the right place. mirrors.rs has the same.
+        const float FAR = 20.0;
+        vec3 way = normalize(at - transform_point(frame.to_car, frame.eye.xyz));
+        vec3 n = mirror.normal.xyz;
+        n = normalize(n + (from_middle - n * dot(from_middle, n)) * mirror.normal.w);
+        vec4 place = mirror.matrix * vec4(at + reflect(way, n) * FAR, 1.0);
+        if (place.w <= 0.0) {
+            return false;
+        }
+        vec2 uv = place.xy / place.w * 0.5 + 0.5;
+        // The picture has more pixels than the mirror on the screen.
+        vec2 dx = dFdx(uv) * 0.25;
+        vec2 dy = dFdy(uv) * 0.25;
+        vec3 sum = vec3(0.0);
+        for (int sample_number = 0; sample_number < 4; sample_number++) {
+            vec2 to = vec2((sample_number & 1) * 2 - 1, (sample_number & 2) - 1);
+            sum += textureLod(mirror_pictures[nonuniformEXT(i)], uv + dx * to.x + dy * to.y, 0.0).rgb;
+        }
+        light = sum / 4.0;
+        return true;
+    }
+    return false;
+}
+
 void main() {
     Material material = frame.materials.at[material_index];
+    if ((material.flags & MIRROR) != 0) {
+        vec3 light;
+        if (mirror_light(light)) {
+            // What silver behind glass leaves of the light.
+            result = vec4(light * 0.88, 1.0);
+            return;
+        }
+    }
     vec4 color = sample_map(material.maps[0], uv);
     // Whatever the depth pre-pass did not draw at all. The depth test does the rest.
     if (ALPHA_TEST && coverage(color.a, material.alpha_ref, MULTISAMPLED) <= 0.0) {

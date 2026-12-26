@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use ash::vk;
-use glam::camera::rh;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::atmosphere::{HAZE_HEIGHT, SkyLight, haze_loss};
@@ -15,15 +14,17 @@ use crate::culling::{
 };
 use crate::device::Owned;
 use crate::frame::{BLEND, FrameData, Instance, MAX_CASCADES, Objects, ProbeTable, View};
+use crate::lens::Lens;
+use crate::mirrors::GpuMirror;
 use crate::passes::{Passes, Use};
 use crate::pipeline::{Depth, PipelineDesc, compute_pipeline, pipeline, pipeline_layout};
 use crate::renderer::{Occlusion, Output, Settings};
-use crate::scene::{Camera, Light, Sky, Vertex, Wind};
+use crate::scene::{Light, Sky, Vertex, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
 use crate::volume::VolumePlace;
 use crate::{Device, Image, ImageDesc, Result};
 
-const COLOR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+pub(crate) const COLOR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const NORMAL_FORMAT: vk::Format = vk::Format::A2B10G10R10_UNORM_PACK32;
 const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 /// How much is open, and whether nothing close is before the sun.
@@ -118,6 +119,9 @@ pub(crate) struct Lighting<'a> {
     pub hide_moving: bool,
     /// Where the cube around the first moving thing was captured, and 1 if there is one.
     pub live: Vec4,
+    /// Those of the first moving thing, and the way from the world to its own space.
+    pub mirrors: &'a [GpuMirror],
+    pub to_car: [Vec4; 3],
     /// Set 3.
     pub set: vk::DescriptorSet,
 }
@@ -413,18 +417,18 @@ impl SceneView {
     pub fn upload(
         &mut self,
         passes: &mut Passes,
-        camera: &Camera,
+        lens: &Lens,
         lighting: &Lighting,
         wind: &Wind,
         instances: &[Instance],
     ) -> Result<vk::DeviceAddress> {
-        let mut objects = Objects::collect(instances, camera.eye, lighting.hide_moving);
+        let mut objects = Objects::collect(instances, lens.eye, lighting.hide_moving);
         if self.settings.temporal {
             self.number = self.number.wrapping_add(1);
             self.add_last_transforms(&mut objects);
         }
         self.culling.prepare(&objects)?;
-        let frame = self.frame_data(camera, lighting, wind, &objects);
+        let frame = self.frame_data(lens, lighting, wind, &objects);
         self.matrix = frame.views[0].matrix;
         self.culling.upload(passes, &frame, &objects);
         if self.settings.temporal {
@@ -634,6 +638,31 @@ impl SceneView {
         }
     }
 
+    /// Copies the picture to one of the same size and format, if there is one sample per pixel.
+    pub fn copy_light(&self, passes: &mut Passes, to: &Image) {
+        let light = &self.targets.light;
+        passes.barrier(&[Use::CopyFrom(light), Use::CopyTo(to)]);
+        let layers = vk::ImageSubresourceLayers {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            layer_count: 1,
+            ..Default::default()
+        };
+        let region = vk::ImageCopy::default()
+            .src_subresource(layers)
+            .dst_subresource(layers)
+            .extent(light.extent.into());
+        unsafe {
+            self.device.raw.cmd_copy_image(
+                passes.commands,
+                light.raw,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                to.raw,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
+            );
+        }
+    }
+
     /// Finds how much of its surroundings each point sees, from the depth image.
     fn occlusion(&self, passes: &mut Passes) {
         let Some(pipelines) = &self.pipelines.occlusion else {
@@ -665,35 +694,29 @@ impl SceneView {
 
     fn frame_data(
         &self,
-        camera: &Camera,
+        lens: &Lens,
         lighting: &Lighting,
         wind: &Wind,
         objects: &Objects,
     ) -> FrameData {
         let Lighting { light, sky, .. } = *lighting;
         let extent = self.targets.extent;
-        let aspect = extent.width as f32 / extent.height as f32;
-        let projection =
-            rh::proj::vulkan::perspective_infinite_reverse(camera.fov, aspect, camera.near);
-        let forward = camera.forward.normalize_or(Vec3::Z);
-        let to_view = rh::view::look_to_mat4(camera.eye, forward, camera.up);
-        let half = (camera.fov / 2.0).tan();
-        let [right, up] = [to_view.row(0), to_view.row(1)].map(|row| row.truncate());
+        let half = lens.half();
         let sun = light.sun_direction.normalize_or(Vec3::Y);
         // In clip space, where the picture is 2 wide.
         let shift = self.shift() * 2.0 / Vec2::new(extent.width as f32, extent.height as f32);
-        let motion_matrix = projection * to_view;
+        let motion_matrix = lens.matrix();
         let before = self.before.as_ref();
         let wind = wind.velocity.with_y(0.0).extend(wind.time);
         let mut views = [View::default(); 1 + MAX_CASCADES];
         views[0] = View {
-            matrix: Mat4::from_translation(shift.extend(0.0)) * projection * to_view,
-            scale: extent.height as f32 / (2.0 * half),
+            matrix: Mat4::from_translation(shift.extend(0.0)) * motion_matrix,
+            scale: extent.height as f32 / (2.0 * half.y),
             perspective: 1,
             ..Default::default()
         };
         let size = self.settings.shadow_size;
-        views[1..].copy_from_slice(&cascades(camera, aspect, sun, objects.corners, size));
+        views[1..].copy_from_slice(&cascades(lens, sun, objects.corners, size));
         let mut buffers = self.culling.addresses();
         let arrays = self.storage.arrays();
         buffers.meshes = arrays.meshes.buffer.address;
@@ -708,11 +731,11 @@ impl SceneView {
                 motion_matrix,
                 before.map_or(motion_matrix, |before| before.matrix),
             ],
-            eye: camera.eye.extend(1.0),
+            eye: lens.eye.extend(1.0),
             sun_direction: sun.extend(f32::from(u8::from(lighting.sun_disc))),
-            forward: forward.extend(0.0),
-            right: (right * half * aspect).extend(0.0),
-            up: (up * half).extend(0.0),
+            forward: lens.middle().extend(0.0),
+            right: (lens.right * half.x).extend(0.0),
+            up: (lens.up * half.y).extend(0.0),
             sun: (sky.sun * light.sun).extend(0.0),
             above: sky.above.map(|part| part.extend(0.0)),
             land: sky.land().map(|part| part.extend(0.0)),
@@ -727,6 +750,12 @@ impl SceneView {
             volume_corner: lighting.volume.corner,
             volume_cells: lighting.volume.cells,
             live: lighting.live,
+            to_car: lighting.to_car,
+            mirrors: std::array::from_fn(|i| lighting.mirrors.get(i).copied().unwrap_or_default()),
+            mirror_count: lighting.mirrors.len() as u32,
+            wetness: 0.0,
+            lamp_count: 0,
+            stars: 0.0,
             blockers: objects.blockers,
             buffers,
             first_block: objects.first_block,
@@ -740,7 +769,7 @@ impl SceneView {
             has_history: before.is_some().into(),
             turn: (self.number % 1024) as f32 * 0.618_034 % 1.0,
             exposure: sky.exposure() * 2_f32.powf(light.exposure),
-            near: camera.near,
+            near: lens.near,
             has_occlusion: self.pipelines.occlusion.is_some().into(),
             probes: *lighting.probes,
         }
@@ -929,7 +958,13 @@ impl Targets {
             format: COLOR_FORMAT,
             extent,
             samples,
-            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT
+                | vk::ImageUsageFlags::SAMPLED
+                | if samples == 1 {
+                    vk::ImageUsageFlags::TRANSFER_SRC
+                } else {
+                    vk::ImageUsageFlags::empty()
+                },
             ..Default::default()
         };
         let light = Image::new(device, &desc)?;

@@ -457,6 +457,82 @@ fn moving_things_mirror_what_is_around_them() {
     offscreen.finish();
 }
 
+/// The mirror of a car shows what is behind it: things on the left are on the left. The glass in the model points to
+/// the ground, as if nobody had adjusted it.
+#[test]
+fn mirrors_show_what_is_behind() {
+    let mut offscreen = Offscreen::new(200, 120);
+    let plain = |color, emissive| Material {
+        color,
+        reflectance: 0.,
+        emissive,
+        ..Default::default()
+    };
+    // The car looks along +z. Seen from it, +x is on the left. Both walls face it.
+    let half = |x: f32| (Vec3::new(x, 0., -12.), Vec3::X * 6., Vec3::Y * 12.);
+    let white = walls(plain(1., 1.), &[half(6.)]);
+    let black = walls(plain(0., 0.), &[half(-6.)]);
+    // Glass in front of a dark box, which gives the car its size.
+    let glass = (
+        Vec3::new(0., 1.3, 0.),
+        -Vec3::X * 0.1,
+        Vec3::new(0., 0.04, -0.02),
+    );
+    let mirror = walls(
+        Material {
+            mirror: true,
+            metallic: 1.,
+            roughness: 0.,
+            ..Default::default()
+        },
+        &[glass],
+    );
+    let seats = walls(
+        plain(0.1, 0.),
+        &[(Vec3::new(0., 0., -2.), -Vec3::X * 0.8, -Vec3::Z * 1.5)],
+    );
+    let mut car = seats;
+    let first_vertex = car.vertices.len() as u32;
+    let first_index = car.indices.len() as u32;
+    car.vertices.extend(&mirror.vertices);
+    car.indices.extend(&mirror.indices);
+    car.materials.extend(mirror.materials.clone());
+    car.meshes.push(Mesh {
+        material: 1,
+        first_vertex,
+        first_index,
+        ..mirror.meshes[0].clone()
+    });
+    // Up to the roof.
+    car.vertices[0].position.y = 1.5;
+    let [white, black, car] =
+        [white, black, car].map(|data| Model::new(&offscreen.renderer, &data).unwrap());
+    let eye = Vec3::new(0.3, 1.1, -0.5);
+    let camera = Camera::look_at(eye, glass.0, 0.25);
+    // Turned and somewhere else, as cars are.
+    let place = Mat4::from_translation(Vec3::new(30., 2., 7.)) * Mat4::from_rotation_y(0.7);
+    let camera = Camera {
+        eye: place.transform_point3(camera.eye),
+        forward: place.transform_vector3(camera.forward),
+        ..camera
+    };
+    let there = |model, fixed| Instance {
+        root: place,
+        fixed,
+        ..at(model, Vec3::ZERO)
+    };
+    let instances = [there(&white, true), there(&black, true), there(&car, false)];
+    let light = Light {
+        sun: 0.,
+        ..Default::default()
+    };
+    let picture = offscreen.render(&camera, &light, &instances);
+    let (left, right) = (picture.brightness(75, 60), picture.brightness(125, 60));
+    assert!(left > 150 && right < 30, "{left} left, {right} right");
+    drop((white, black, car));
+    offscreen.finish();
+}
+
 /// Far things fade into the colour of the sky behind them, and near ones do not.
 #[test]
 fn haze_hides_what_is_far() {

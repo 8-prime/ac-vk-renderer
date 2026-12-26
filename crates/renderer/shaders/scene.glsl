@@ -13,6 +13,7 @@ const uint NO_MESH = ~0u;
 const uint MAX_PROBES = 63;
 const uint PROBE_GRID = 32;
 const uint MAX_BLOCKERS = 4;
+const uint MAX_MIRRORS = 4;
 
 struct Lod {
     uint first_index;
@@ -108,6 +109,8 @@ const uint DETAIL_NORMAL_MAP = 32;
 const uint GLASS = 64;
 // Leaves and grass, whose colour the vertex shader has changed.
 const uint FOLIAGE = 128;
+// May have a picture of its own, see `Mirror`.
+const uint MIRROR = 256;
 
 // A mesh of a model in the world.
 struct Object {
@@ -154,6 +157,16 @@ struct Blocker {
     Transform to_box;
     // w is 0 if there is none.
     vec4 half_size;
+};
+
+// A mirror of a car, in the car's space.
+struct Mirror {
+    // To the clip space of its picture.
+    mat4 matrix;
+    // w is the radius around everything of it.
+    vec4 middle;
+    // Which way it faces, as the driver has adjusted it. w is 1 / the radius if it is a piece of a ball, or 0.
+    vec4 normal;
 };
 
 struct View {
@@ -212,6 +225,9 @@ layout(buffer_reference, std430) readonly buffer Frame {
     uvec4 volume_cells;
     // Where the cube around the first of the blockers was captured. w is 0 if there is none.
     vec4 live;
+    // From the world to the space of the car that has the mirrors.
+    Transform to_car;
+    Mirror mirrors[MAX_MIRRORS];
     Blocker blockers[MAX_BLOCKERS];
     Meshes meshes;
     Materials materials;
@@ -244,6 +260,12 @@ layout(buffer_reference, std430) readonly buffer Frame {
     uint has_history;
     // Another number from 0 to 1 in each frame, or always 0.
     float turn;
+    uint mirror_count;
+    // From 0 to 1: dry, damp, puddles everywhere.
+    float wetness;
+    uint lamp_count;
+    // How bright stars are.
+    float stars;
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // How much of the sky they see, and how bright the things around them are.

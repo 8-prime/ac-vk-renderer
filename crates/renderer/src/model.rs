@@ -7,6 +7,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::buffer::Buffer;
 use crate::frame::{BLEND, FOLIAGE};
+use crate::mirrors::{Glass, glasses};
 use crate::scene::{
     Foliage, FoliageKind, Material, ModelData, Node, Projection, Seed, Surface, Texture,
 };
@@ -22,6 +23,7 @@ const SHINE_MAP: u32 = 16;
 const DETAIL_NORMAL_MAP: u32 = 32;
 const GLASS: u32 = 64;
 const IS_FOLIAGE: u32 = 128;
+const MIRROR: u32 = 256;
 // The kinds of meshes.
 const LEAVES: u32 = 1;
 const TREES: u32 = 2;
@@ -32,6 +34,7 @@ pub struct Model {
     parts: Parts,
     nodes: Vec<Node>,
     meshes: Vec<Item>,
+    mirrors: Vec<Glass>,
     _textures: Vec<Image>,
 }
 
@@ -90,6 +93,7 @@ impl Model {
             parts: Parts::default(),
             nodes: data.nodes.clone(),
             meshes: Vec::with_capacity(data.meshes.len()),
+            mirrors: glasses(data),
             _textures: Vec::with_capacity(data.textures.len()),
         };
         for texture in &data.textures {
@@ -185,6 +189,11 @@ impl Model {
     /// Each mesh with its index in the shared buffer.
     pub(crate) fn meshes(&self) -> impl Iterator<Item = (u32, &Item)> {
         (self.parts.meshes.start..).zip(&self.meshes)
+    }
+
+    /// The mirrors, with the nodes that they belong to.
+    pub(crate) fn mirrors(&self) -> &[Glass] {
+        &self.mirrors
     }
 
     /// The transforms of all nodes as they are in the file, relative to their parents. Change
@@ -286,6 +295,7 @@ fn gpu_material(material: &Material, first_texture: u32) -> GpuMaterial {
         (DETAIL_NORMAL_MAP, material.detail_normal_map.is_some()),
         (GLASS, material.glass),
         (IS_FOLIAGE, material.foliage),
+        (MIRROR, material.mirror),
     ] {
         flags |= if set { flag } else { 0 };
     }
