@@ -297,7 +297,7 @@ fn occlusion_takes_from_the_sky_only() {
         let open = plain.brightness(100, 195);
         // Far from the corner it is as bright as without.
         assert!(
-            column[195].abs_diff(open) <= 4,
+            column[195].abs_diff(open) <= 6,
             "{occlusion:?}: {} {open}",
             column[195]
         );

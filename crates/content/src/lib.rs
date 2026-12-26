@@ -1,6 +1,7 @@
 //! Reads Assetto Corsa's files and turns them into scenes for the renderer.
 
 pub mod ai_line;
+pub mod bake;
 pub mod dds;
 pub mod ini;
 pub mod kn5;

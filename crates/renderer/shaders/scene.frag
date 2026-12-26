@@ -15,10 +15,12 @@ const bool HAS_OCCLUSION = OPAQUE;
 
 layout(set = 1, binding = 0) uniform sampler2DArrayShadow shadow_map;
 layout(set = 1, binding = 4) uniform texture2D occlusion_map;
+layout(set = 1, binding = 9) uniform texture2DArray shadow_depth;
 
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 vertex_normal;
 layout(location = 2) in vec2 uv;
+// For leaves, a way out of the crown.
 layout(location = 3) in vec3 vertex_tangent;
 layout(location = 4) flat in uint material_index;
 // A factor for the colour, and how much of the surroundings a plant leaves open.
@@ -44,18 +46,64 @@ vec3 bumped_normal(vec3 n, vec3 bumps) {
     return dot(mapped, mapped) < 1e-8 ? n : normalize(mapped);
 }
 
-// Of one shadow map, for a place in its clip space. 1 in the sun, 0 in the shadow.
-float filtered_shadow(uint cascade, vec3 at) {
+// Another turn for each pixel, from 0 to 1, so that neighbours together have many different samples.
+float pixel_pattern() {
+    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+}
+
+// Spreads `count` points evenly over a disc.
+vec2 on_disc(int i, int count, float turn) {
+    float angle = 2.39996323 * float(i) + 6.2831853 * turn;
+    return vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / float(count));
+}
+
+// Of one shadow map, for a place in its clip space. 1 in the sun, 0 in the shadow. The further away the edge of
+// what throws the shadow, the more of the sun's disc shows beside it. After R. Fernando, "Percentage-Closer Soft
+// Shadows" (2005).
+float filtered_shadow(uint number, vec3 at, vec3 n, float turn) {
+    // The sun's radius at a distance of 1.
+    const float SUN = 0.00465;
+    // Things further away than that have edges as if they were there.
+    const float FARTHEST = 40.0;
+    const int LOOKS = 12;
+    const int SAMPLES = 16;
+    View cascade = frame.views[1 + number];
+    float texels = float(textureSize(shadow_map, 0).x);
+    float in_metres = 1.0 / (cascade.texel * texels);
     vec2 uv = at.xy * 0.5 + 0.5;
-    vec2 texel = 1.0 / textureSize(shadow_map, 0).xy;
+
+    // How the depth of the surface itself changes over the map, for one metre.
+    vec3 right = vec3(cascade.matrix[0].x, cascade.matrix[1].x, cascade.matrix[2].x);
+    vec3 down = vec3(cascade.matrix[0].y, cascade.matrix[1].y, cascade.matrix[2].y);
+    float facing = max(abs(dot(n, frame.sun_direction.xyz)), 0.2);
+    vec2 slope = vec2(dot(n, normalize(right)), dot(n, normalize(down))) / (facing * cascade.reach);
+
+    // What is between the point and the sun?
+    float radius = min(SUN * min(at.z * cascade.reach, FARTHEST), 40.0 * cascade.texel);
+    radius = max(radius, 1.5 * cascade.texel);
     float sum = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            vec4 place = vec4(uv + vec2(x, y) * texel, cascade, at.z);
-            sum += textureGrad(shadow_map, place, vec2(0.0), vec2(0.0));
+    float count = 0.0;
+    for (int i = 0; i < LOOKS; i++) {
+        vec2 offset = on_disc(i, LOOKS, turn) * radius;
+        ivec2 texel = clamp(ivec2((uv + offset * in_metres) * texels), ivec2(0), ivec2(texels) - 1);
+        float depth = texelFetch(shadow_depth, ivec3(texel, number), 0).r;
+        float expected = at.z + dot(offset, slope);
+        if (depth < expected) {
+            sum += expected - depth;
+            count += 1.0;
         }
     }
-    return sum / 9.0;
+    if (count == 0.0) {
+        return 1.0;
+    }
+    radius = clamp(SUN * sum / count * cascade.reach, 1.25 * cascade.texel, radius);
+    float lit = 0.0;
+    for (int i = 0; i < SAMPLES; i++) {
+        vec2 offset = on_disc(i, SAMPLES, turn) * radius;
+        vec4 place = vec4(uv + offset * in_metres, number, at.z + dot(offset, slope));
+        lit += textureGrad(shadow_map, place, vec2(0.0), vec2(0.0));
+    }
+    return lit / float(SAMPLES);
 }
 
 // 1 in the sun, 0 in the shadow.
@@ -64,6 +112,7 @@ float sunlight(vec3 place, vec3 n, float facing) {
     const float FADE = 0.1;
     // The largest place that the filter can handle.
     float limit = 1.0 - 4.0 / textureSize(shadow_map, 0).x;
+    float turn = pixel_pattern();
     float lit = 0.0;
     float weight = 1.0;
     // The first map that has the point is the finest one.
@@ -77,7 +126,7 @@ float sunlight(vec3 place, vec3 n, float facing) {
             continue;
         }
         float share = i + 1 < frame.cascades ? min((limit - border) / FADE, 1.0) : 1.0;
-        lit += weight * share * filtered_shadow(i, at);
+        lit += weight * share * filtered_shadow(i, at, n, turn);
         weight *= 1.0 - share;
         if (weight <= 0.0) {
             break;
@@ -125,34 +174,87 @@ float mirror_occlusion(float nv, float occlusion, float roughness) {
     return clamp(pow(nv + occlusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + occlusion, 0.0, 1.0);
 }
 
+// The part of the light from all around that a rectangle takes from a surface. After J. H. Lambert, "Photometria"
+// (1760): each edge counts by itself.
+float covered_part(vec3 n, vec3 a, vec3 b, vec3 c, vec3 d) {
+    vec3 corners[5] = vec3[](normalize(a), normalize(b), normalize(c), normalize(d), normalize(a));
+    float sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec3 across = cross(corners[i], corners[i + 1]);
+        sum += acos(clamp(dot(corners[i], corners[i + 1]), -0.9999, 0.9999))
+            * dot(n, across) * inversesqrt(max(dot(across, across), 1e-8));
+    }
+    return abs(sum) / (2.0 * PI);
+}
+
+// How much of its surroundings a point sees past the things that move, of which it takes the boxes.
+float past_blockers(vec3 place, vec3 n) {
+    float open = 1.0;
+    for (uint i = 0; i < MAX_BLOCKERS && frame.blockers[i].half_size.w != 0.0; i++) {
+        Blocker blocker = frame.blockers[i];
+        vec3 at = transform_point(blocker.to_box, place);
+        vec3 size = blocker.half_size.xyz;
+        // Its own surface knows better. The ground may be a bit higher than the lowest point.
+        vec3 outside = abs(at) - size;
+        bool own = max(outside.x, outside.z) < 0.02 && at.y < size.y + 0.02 && at.y > 0.05 - size.y;
+        if (own || dot(outside, outside) > 25.0 && max(outside.x, max(outside.y, outside.z)) > 4.0) {
+            continue;
+        }
+        vec3 facing = transform_vector(blocker.to_box, n);
+        // Things are not boxes: narrower at their ends, and they stand on something.
+        float lift = 0.24 * size.y;
+        size *= vec3(0.88, 0.8, 0.92);
+        at.y -= lift * 0.5;
+        // The middle of each side that the point is in front of.
+        for (int axis = 0; axis < 3; axis++) {
+            if (abs(at[axis]) <= size[axis]) {
+                continue;
+            }
+            vec3 middle = vec3(0.0);
+            middle[axis] = sign(at[axis]) * size[axis];
+            vec3 u = vec3(0.0);
+            vec3 v = vec3(0.0);
+            u[(axis + 1) % 3] = size[(axis + 1) % 3];
+            v[(axis + 2) % 3] = size[(axis + 2) % 3];
+            middle -= at;
+            // Only from the front of the surface.
+            if (dot(middle, facing) + dot(abs(facing), u + v) > 0.0) {
+                open -= covered_part(facing, middle - u - v, middle + u - v, middle + u + v, middle - u + v);
+            }
+        }
+    }
+    return max(open, 0.05);
+}
+
 struct Shine {
     // Reflected by the matt part, and mirrored.
     vec3 matt;
     vec3 mirrored;
 };
 
-Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion) {
+Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, Arriving light) {
     float nv = clamp(dot(s.n, s.to_eye), 0.0, 1.0);
     vec3 once, often, rest;
     even_parts(s.reflectance, nv, s.roughness, once, often, rest);
 
     // Light that was reflected once by the surroundings brightens the dark parts, in their colour.
     vec3 open = max(vec3(occlusion), pow(vec3(occlusion), 1.0 / (1.0 + 0.8 * s.color)));
-    vec3 around = ambient_light(s.n);
+    vec3 around = ambient_light(light, s.n);
     if (s.translucency > 0.0) {
-        around = mix(around, ambient_light(-s.n), s.translucency);
+        around = mix(around, ambient_light(light, -s.n), s.translucency);
     }
     float facing = dot(s.n, to_sun);
     float from_front = max(facing, 0.0) * (1.0 - s.translucency)
         + max(-facing, 0.0) * s.translucency;
     if (s.leaves) {
         // The averages over all directions, whichever way the picture itself is turned.
-        around = mix(frame.harmonics[0].rgb, ambient_light(vec3(0.0, 1.0, 0.0)), 0.5);
+        around = mix(0.5 * (ambient_light(light, vec3(0.0, 1.0, 0.0)) + ambient_light(light, vec3(0.0, -1.0, 0.0))),
+            ambient_light(light, vec3(0.0, 1.0, 0.0)), 0.5);
         from_front = 0.5;
     }
     around *= open;
     vec3 mirror = reflect(-s.to_eye, s.n);
-    vec3 seen = reflected_light(position, mirror, s.roughness)
+    vec3 seen = reflected_light(position, mirror, s.roughness, light)
         * mirror_occlusion(nv, occlusion, s.roughness);
 
     Shine result;
@@ -165,7 +267,7 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion) {
         even_parts(vec3(0.04), nv, s.coat_roughness, once, often, rest);
         float passes = 1.0 - s.coat * (once + often).x;
         mirror = reflect(-s.to_eye, s.coat_normal);
-        seen = reflected_light(position, mirror, s.coat_roughness)
+        seen = reflected_light(position, mirror, s.coat_roughness, light)
             * mirror_occlusion(nv, occlusion, s.coat_roughness);
         vec3 coat = (once + often) * seen + sun_highlight(s.coat_normal, s.to_eye, to_sun,
             vec3(0.04), s.coat_roughness) * sun;
@@ -258,14 +360,25 @@ void main() {
         ? sunlight(position + to_sun * material.leaves, s.coat_normal, abs(facing)) : 0.0;
     float occlusion = 1.0;
     if (HAS_OCCLUSION && frame.has_occlusion != 0) {
-        occlusion = texelFetch(occlusion_map, ivec2(gl_FragCoord.xy), 0).r;
+        vec2 near = texelFetch(occlusion_map, ivec2(gl_FragCoord.xy), 0).rg;
+        occlusion = near.r;
+        // Leaves let some light through, and so many small things are wrong too often.
+        lit *= mix(1.0, near.g, (material.flags & FOLIAGE) != 0 ? 0.3 : 1.0);
     }
     if ((material.flags & FOLIAGE) != 0) {
         // Leaves are not walls: light comes through between them.
         occlusion = mix(1.0, occlusion, 0.5);
     }
-    occlusion *= tint.a;
-    Shine light = shine(s, to_sun, frame.sun.rgb * lit, occlusion);
+    // Both know the same corners of solid things.
+    occlusion = (material.flags & FOLIAGE) != 0 ? occlusion * tint.a : min(occlusion, tint.a);
+    if (OPAQUE) {
+        occlusion = min(occlusion, past_blockers(position, s.coat_normal));
+    }
+    // Off the surface, as the points below it know nothing. Leaves know themselves how deep in the crown they are,
+    // so they take what arrives outside of it.
+    vec3 outside = (material.flags & FOLIAGE) != 0 ? vertex_tangent : vec3(0.0);
+    Arriving arriving = arriving_light(position + s.coat_normal * 0.5 + outside);
+    Shine light = shine(s, to_sun, frame.sun.rgb * lit, occlusion, arriving);
     light.matt += s.color * material.emissive;
 
     // Blended surfaces add their light to what is behind them. Glass always mirrors fully.

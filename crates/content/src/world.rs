@@ -10,6 +10,7 @@ use glam::{Mat4, Vec3};
 
 use crate::Result;
 use crate::ai_line::AiLine;
+use crate::bake;
 use crate::models::Files;
 use crate::plants::{Pictures, Random, Species, tree};
 
@@ -34,7 +35,7 @@ fn variants(species: Species) -> u32 {
 
 impl Track {
     /// Also returns lines for a log.
-    pub fn load(renderer: &SceneRenderer, directory: &Path) -> Result<(Self, Vec<String>)> {
+    pub fn load(renderer: &mut SceneRenderer, directory: &Path) -> Result<(Self, Vec<String>)> {
         let files = Files::track(directory)?;
         let pictures = Pictures::load();
         let data = files.track_with_plants(&pictures)?;
@@ -66,13 +67,30 @@ impl Track {
             let grown = threads.into_iter().map(|thread| thread.join());
             grown.map(|tree| tree.expect("no panic")).collect()
         });
-        for ((data, height), places) in grown.iter().zip(places.values()) {
-            let roots = places.iter().map(|(place, wanted, turned)| {
-                Mat4::from_translation(*place)
-                    * Mat4::from_rotation_y(*turned)
-                    * Mat4::from_scale(Vec3::splat(wanted / height))
+        let roots = grown
+            .iter()
+            .zip(places.values())
+            .map(|((_, height), places)| {
+                let roots = places.iter().map(|(place, wanted, turned)| {
+                    Mat4::from_translation(*place)
+                        * Mat4::from_rotation_y(*turned)
+                        * Mat4::from_scale(Vec3::splat(wanted / height))
+                });
+                roots.collect::<Vec<_>>()
             });
-            trees.push((Model::new(renderer, data)?, roots.collect()));
+        let roots: Vec<_> = roots.collect();
+
+        let mut models = vec![(&data.model, &[Mat4::IDENTITY][..])];
+        models.extend(grown.iter().zip(&roots).map(|((tree, _), r)| (tree, &**r)));
+        let name = directory.file_name().unwrap_or_default().to_string_lossy();
+        let line = places_along(directory, 2.0, usize::MAX);
+        let (volume, lines) = bake::light_volume(&format!("track-{name}"), &models, &line);
+        log.extend(lines.iter().map(|line| format!("track: {line}")));
+        // Without one, that of an earlier track must go.
+        renderer.set_light_volume(volume.unwrap_or_default())?;
+
+        for ((data, _), roots) in grown.iter().zip(roots) {
+            trees.push((Model::new(renderer, data)?, roots));
         }
         let track = Self {
             transforms: model.transforms(),
@@ -141,15 +159,28 @@ pub fn reflection_places(track: &Path) -> Vec<Vec3> {
     const SPACING: f32 = 40.0;
     /// About where a car's body is.
     const HEIGHT: f32 = 1.0;
+    let mut places = places_along(track, SPACING, SceneRenderer::MAX_PROBES);
+    places.iter_mut().for_each(|place| place.y += HEIGHT);
+    places
+}
+
+/// Places on the line of the game's own drivers, about as far from each other as asked for, but not more
+/// than `most`. None if the track has no such line.
+fn places_along(track: &Path, spacing: f32, most: usize) -> Vec<Vec3> {
     let line = std::fs::read(track.join("ai/fast_lane.ai"));
     let Some(line) = line.ok().and_then(|data| AiLine::parse(&data).ok()) else {
         return Vec::new();
     };
-    let count = (line.length() / SPACING) as usize;
-    let count = count.clamp(1, SceneRenderer::MAX_PROBES);
+    let count = (line.length() / spacing) as usize;
+    let count = count.clamp(1, most);
     let step = line.length() / count as f32;
-    let place = |i: usize| line.at(i as f32 * step) + Vec3::Y * HEIGHT;
-    (0..count).map(place).collect()
+    (0..count).map(|i| line.at(i as f32 * step)).collect()
+}
+
+/// Darkens the parts of a car that the rest of it covers. Returns lines for a log.
+pub fn shade_car(directory: &Path, model: &mut ModelData) -> Vec<String> {
+    let name = directory.file_name().unwrap_or_default().to_string_lossy();
+    bake::shade_car(&format!("car-{name}"), model)
 }
 
 impl World {
@@ -162,8 +193,9 @@ impl World {
     ) -> Result<(Self, Vec<String>)> {
         let (track, mut log) = Track::load(renderer, track_directory)?;
         let files = Files::car(car, skin)?;
-        let (data, remarks) = files.model()?;
+        let (mut data, remarks) = files.model()?;
         log.push(describe("car", &data));
+        log.extend(shade_car(car, &mut data));
         log.extend(remarks.iter().map(|remark| format!("car: {remark}")));
         let car = Model::new(renderer, &data)?;
         let wheels = WHEELS.map(|wheel| {

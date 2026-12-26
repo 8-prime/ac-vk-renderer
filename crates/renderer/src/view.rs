@@ -18,11 +18,14 @@ use crate::pipeline::{Depth, PipelineDesc, compute_pipeline, pipeline, pipeline_
 use crate::renderer::{Occlusion, Output, Settings};
 use crate::scene::{Camera, Light, Sky, Vertex, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
+use crate::volume::VolumePlace;
 use crate::{Device, Image, ImageDesc, Result};
 
 const COLOR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const NORMAL_FORMAT: vk::Format = vk::Format::A2B10G10R10_UNORM_PACK32;
 const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
+/// How much is open, and whether nothing close is before the sun.
+const OCCLUSION_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const PYRAMID_FORMAT: vk::Format = vk::Format::R32_SFLOAT;
 /// Enough for pictures of 32768 pixels.
 const MAX_PYRAMID_LEVELS: usize = 15;
@@ -81,6 +84,7 @@ impl Layouts {
             (texture, compute),
             (texture, compute),
             (image, compute),
+            (texture, fragment),
         ])?;
         let step = layout(&[(texture, compute), (image, compute)])?;
         let constants = [vk::PushConstantRange {
@@ -103,6 +107,7 @@ pub(crate) struct Lighting<'a> {
     pub light: &'a Light,
     pub sky: &'a SkyLight,
     pub probes: &'a ProbeTable,
+    pub volume: VolumePlace,
     /// Reflections must not have the sun's disc, as its highlight is computed apart.
     pub sun_disc: bool,
     /// Set 3.
@@ -499,6 +504,7 @@ impl SceneView {
         buffers.materials = arrays.materials.buffer.address;
         buffers.leaves = arrays.leaves.buffer.address;
         buffers.seeds = arrays.seeds.buffer.address;
+        buffers.bricks = lighting.volume.bricks;
         FrameData {
             views,
             pyramid_matrix: self.pyramid_matrix.unwrap_or_default(),
@@ -508,13 +514,17 @@ impl SceneView {
             right: (right * half * aspect).extend(0.0),
             up: (up * half).extend(0.0),
             sun: (sky.sun * light.sun).extend(0.0),
-            harmonics: sky.harmonics.map(|part| part.extend(0.0)),
+            above: sky.above.map(|part| part.extend(0.0)),
+            land: sky.land().map(|part| part.extend(0.0)),
             ground: sky.ground.extend(0.0),
             haze: match light.sky {
                 Sky::Clear { haze } => haze_loss(haze).extend(1e-3 / HAZE_HEIGHT),
                 Sky::Even(_) => Vec4::ZERO,
             },
             wind: wind.velocity.with_y(0.0).extend(wind.time),
+            volume_corner: lighting.volume.corner,
+            volume_cells: lighting.volume.cells,
+            blockers: objects.blockers,
             buffers,
             first_block: objects.first_block,
             size: [extent.width, extent.height],
@@ -523,7 +533,7 @@ impl SceneView {
             lod_error: self.settings.lod_error,
             leaf_size: self.settings.leaf_size,
             grass_reach: self.settings.grass_reach,
-            unused: 0,
+            unused: [0; 3],
             exposure: sky.exposure() * 2_f32.powf(light.exposure),
             near: camera.near,
             has_occlusion: self.pipelines.occlusion.is_some().into(),
@@ -711,7 +721,7 @@ impl Targets {
         };
         let depth = Image::new(device, &desc)?;
         let desc = ImageDesc {
-            format: PYRAMID_FORMAT,
+            format: OCCLUSION_FORMAT,
             extent: match settings.occlusion {
                 Occlusion::Off => vk::Extent2D {
                     width: 1,
@@ -750,7 +760,7 @@ impl Targets {
         let count = MAX_PYRAMID_LEVELS as u32;
         let sizes = [
             pool_size(vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 1),
-            pool_size(vk::DescriptorType::SAMPLED_IMAGE, 6 + count),
+            pool_size(vk::DescriptorType::SAMPLED_IMAGE, 7 + count),
             pool_size(vk::DescriptorType::STORAGE_IMAGE, 2 + count),
         ];
         let info = vk::DescriptorPoolCreateInfo::default()
@@ -789,6 +799,7 @@ impl Targets {
         write(set, 6, texture, occlusion[0].view, read);
         write(set, 7, texture, depth.view, read_depth);
         write(set, 8, storage, occlusion[1].view, general);
+        write(set, 9, texture, shadow.view, read_depth);
         for (i, set) in levels.iter().enumerate() {
             let (view, layout) = match i {
                 0 => (depth.view, read_depth),

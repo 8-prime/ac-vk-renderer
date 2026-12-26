@@ -179,6 +179,7 @@ impl Culling {
             blocks: self.buffers.blocks.address,
             totals: self.buffers.totals.address,
             draws: self.buffers.draws.address,
+            bricks: 0,
         }
     }
 

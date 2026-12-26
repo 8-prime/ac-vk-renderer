@@ -10,6 +10,9 @@ layout(set = 3, binding = 1) uniform sampler2D reflected_part;
 // What comes from all directions, less sharp in each level. First the sky, then the probes.
 layout(set = 3, binding = 2) uniform samplerCube surroundings[];
 
+// How open places are, and the light in three colours. See volume.rs.
+layout(set = 3, binding = 4) uniform sampler3D light_volume[4];
+
 const float LAST_LEVEL = 5.0;
 
 // Without the sun's disc.
@@ -24,26 +27,85 @@ vec3 sky_light(vec3 direction) {
     return mix(sky, frame.ground.rgb, smoothstep(0.0, 0.12, -direction.y));
 }
 
-// What a white matt surface reflects of the light from all sides, without the sun.
-vec3 ambient_light(vec3 n) {
-    vec3 sum = frame.harmonics[0].rgb
-        + frame.harmonics[1].rgb * n.y
-        + frame.harmonics[2].rgb * n.z
-        + frame.harmonics[3].rgb * n.x
-        + frame.harmonics[4].rgb * (n.x * n.y)
-        + frame.harmonics[5].rgb * (n.y * n.z)
-        + frame.harmonics[6].rgb * (3.0 * n.z * n.z - 1.0)
-        + frame.harmonics[7].rgb * (n.x * n.z)
-        + frame.harmonics[8].rgb * (n.x * n.x - n.y * n.y);
+// The light that arrives at a place, apart from that of the sun. Each part is `x + yzw * normal`: how much of the
+// sky a surface sees, and the light of the things around it.
+struct Arriving {
+    vec4 open;
+    vec4 red;
+    vec4 green;
+    vec4 blue;
+};
+
+const vec4 OPEN_FIELD = vec4(0.5, 0.0, 0.5, 0.0);
+
+// The texel of the light volume's textures for a place in a brick, from 0 to 1. `row` bricks are side by side.
+vec3 in_atlas(uint brick, uint row, float edge, vec3 part) {
+    uvec3 at = uvec3(brick % row, brick / row % row, brick / (row * row));
+    return vec3(at) * edge + 0.5 + part * (edge - 1.0);
+}
+
+Arriving arriving_light(vec3 place) {
+    vec3 at = (place - frame.volume_corner.xyz) / vec3(8.0, 4.0, 8.0);
+    uvec3 cells = frame.volume_cells.xyz;
+    if (frame.volume_cells.w != 0 && all(greaterThanEqual(at, vec3(0.0))) && all(lessThan(at, vec3(cells)))) {
+        uvec3 cell = uvec3(at);
+        uint brick = frame.bricks.at[(cell.z * cells.y + cell.y) * cells.x + cell.x];
+        if (brick != ~0u) {
+            vec3 part = at - vec3(cell);
+            vec3 texel = in_atlas(brick, 51, 5.0, part) / vec3(textureSize(light_volume[0], 0));
+            vec4 open = textureLod(light_volume[0], texel, 0.0);
+            open.yzw = (open.yzw * 255.0 - 128.0) / 254.0;
+            texel = in_atlas(brick, 85, 3.0, part) / vec3(textureSize(light_volume[1], 0));
+            return Arriving(open, textureLod(light_volume[1], texel, 0.0),
+                textureLod(light_volume[2], texel, 0.0), textureLod(light_volume[3], texel, 0.0));
+        }
+    }
+    vec3 value = frame.land[0].rgb;
+    vec3 up = frame.land[1].rgb;
+    return Arriving(OPEN_FIELD, vec4(value.r, 0.0, up.r, 0.0), vec4(value.g, 0.0, up.g, 0.0),
+        vec4(value.b, 0.0, up.b, 0.0));
+}
+
+// The part of the open sky that a surface sees, compared with one on an open field.
+float part_of_sky(vec4 open, vec3 n) {
+    return clamp(dot(open, vec4(1.0, n)) / max(0.5 + 0.5 * n.y, 0.02), 0.0, 1.0);
+}
+
+// What a white matt surface reflects of the light of an open sky.
+vec3 light_from_above(vec3 n) {
+    vec3 sum = frame.above[0].rgb
+        + frame.above[1].rgb * n.y
+        + frame.above[2].rgb * n.z
+        + frame.above[3].rgb * n.x
+        + frame.above[4].rgb * (n.x * n.y)
+        + frame.above[5].rgb * (n.y * n.z)
+        + frame.above[6].rgb * (3.0 * n.z * n.z - 1.0)
+        + frame.above[7].rgb * (n.x * n.z)
+        + frame.above[8].rgb * (n.x * n.x - n.y * n.y);
     return max(sum, vec3(0.0));
 }
 
-// The light that a rough mirror at a place shows from a direction.
-vec3 reflected_light(vec3 place, vec3 direction, float roughness) {
+// What a white matt surface reflects of the light from all sides, without the sun.
+vec3 ambient_light(Arriving light, vec3 n) {
+    vec4 way = vec4(1.0, n);
+    vec3 around = vec3(dot(light.red, way), dot(light.green, way), dot(light.blue, way));
+    return light_from_above(n) * part_of_sky(light.open, n) + max(around, vec3(0.0));
+}
+
+const vec3 BRIGHTNESS = vec3(0.2126, 0.7152, 0.0722);
+
+// The light that a rough mirror at a place shows from a direction. `light` is what arrives there. Places
+// where less light arrives than where the reflection was captured mirror less of it too.
+vec3 reflected_light(vec3 place, vec3 direction, float roughness, Arriving light) {
     // From here on, probes are too far away to be of use.
     const float FAR = 120.0;
     float level = roughness * LAST_LEVEL;
-    vec3 sky = textureLod(surroundings[0], direction, level).rgb;
+    float above = dot(light_from_above(direction), BRIGHTNESS);
+    vec4 way = vec4(1.0, direction);
+    float here = dot(ambient_light(light, direction), BRIGHTNESS);
+    float open_field = above * part_of_sky(OPEN_FIELD, direction)
+        + max(dot(frame.land[0].rgb + frame.land[1].rgb * direction.y, BRIGHTNESS), 0.0);
+    vec3 sky = textureLod(surroundings[0], direction, level).rgb * min(here / max(open_field, 1e-6), 1.0);
     if (frame.probe_grid.w == 0.0) {
         return sky;
     }
@@ -66,8 +128,10 @@ vec3 reflected_light(vec3 place, vec3 direction, float roughness) {
         nearest = min(nearest, far[i]);
         if (far[i] < FAR && weight > 0.0) {
             uint probe = (closest >> (8 * i)) & 255u;
-            vec3 light = textureLod(surroundings[nonuniformEXT(1 + probe)], direction, level).rgb;
-            sum += vec4(light, 1.0) * weight;
+            vec3 seen = textureLod(surroundings[nonuniformEXT(1 + probe)], direction, level).rgb;
+            float there = above * part_of_sky(frame.probe_open[probe], direction)
+                + max(dot(frame.probe_light[probe], way), 0.0);
+            sum += vec4(seen * clamp(here / max(there, 1e-6), 0.0, 1.5), 1.0) * weight;
         }
     }
     if (sum.a < 1e-4) {

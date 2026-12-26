@@ -9,7 +9,7 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::OnceLock;
 
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec4};
 
 /// Of the sun outside of the atmosphere, on a surface that faces it. The colour is the camera's white
 /// balance: with it, a grey card in the sun at noon is grey.
@@ -71,6 +71,8 @@ pub(crate) struct SkyLight {
     pub ground: Vec3,
     /// From all directions, as spherical harmonics. See `irradiance`.
     pub harmonics: [Vec3; 9],
+    /// The part of `harmonics` that comes from the sky and not from the ground.
+    pub above: [Vec3; 9],
 }
 
 fn exp(v: Vec3) -> Vec3 {
@@ -291,6 +293,18 @@ const HARMONIC_FACTORS: [f32; 9] = {
     [A, B, B, B, C, C, D, C, E]
 };
 
+pub(crate) fn brightness(color: Vec3) -> f32 {
+    color.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
+fn sum_up(parts: &[Vec3; 9], normal: Vec3) -> Vec3 {
+    let parts = parts.iter().zip(harmonics(normal));
+    parts
+        .map(|(sum, value)| *sum * value)
+        .sum::<Vec3>()
+        .max(Vec3::ZERO)
+}
+
 impl SkyLight {
     /// `haze` is the loss of light per metre at sea level.
     pub fn clear(to_sun: Vec3, haze: f32) -> Self {
@@ -321,12 +335,14 @@ impl SkyLight {
             table,
             ground: Vec3::ZERO,
             harmonics: [Vec3::ZERO; 9],
+            above: [Vec3::ZERO; 9],
         };
         // The ground first gets the light of the sky alone, then the lower half shines too.
-        sky.project();
+        sky.above = sky.project();
+        sky.harmonics = sky.above;
         let on_ground = sky.sun * to_sun.y.max(0.0) + sky.irradiance(Vec3::Y) * PI;
         sky.ground = GROUND_COLOR * on_ground / PI;
-        sky.project();
+        sky.harmonics = sky.project();
         sky
     }
 
@@ -337,9 +353,12 @@ impl SkyLight {
             to_sun,
             sun: Vec3::splat(SUN.y),
             table: vec![light; SKY_SIZE[0] * SKY_SIZE[1]],
-            ground: light,
+            ground: Vec3::ZERO,
             harmonics: [Vec3::ZERO; 9],
+            above: [Vec3::ZERO; 9],
         };
+        sky.above = sky.project();
+        sky.ground = light;
         sky.harmonics[0] = light;
         sky
     }
@@ -356,18 +375,17 @@ impl SkyLight {
         sky.lerp(self.ground, t * t * (3.0 - 2.0 * t))
     }
 
-    fn project(&mut self) {
+    fn project(&self) -> [Vec3; 9] {
         const RINGS: usize = 48;
         const AROUND: usize = 64;
-        self.harmonics = [Vec3::ZERO; 9];
+        let mut sums = [Vec3::ZERO; 9];
         for i in 0..RINGS * AROUND {
             let up = 1.0 - (2 * (i / AROUND) + 1) as f32 / RINGS as f32;
             let angle = ((i % AROUND) as f32 + 0.5) / AROUND as f32 * 2.0 * PI;
             let level = (1.0 - up * up).sqrt();
             let direction = Vec3::new(level * angle.cos(), up, level * angle.sin());
             let light = self.light(direction) * 4.0 * PI / (RINGS * AROUND) as f32;
-            for ((sum, value), factor) in self
-                .harmonics
+            for ((sum, value), factor) in sums
                 .iter_mut()
                 .zip(harmonics(direction))
                 .zip(HARMONIC_FACTORS)
@@ -375,15 +393,29 @@ impl SkyLight {
                 *sum += light * value * factor;
             }
         }
+        sums
     }
 
     /// The light that a white matt surface reflects, without the sun.
     pub fn irradiance(&self, normal: Vec3) -> Vec3 {
-        let parts = self.harmonics.iter().zip(harmonics(normal));
-        parts
-            .map(|(sum, value)| *sum * value)
-            .sum::<Vec3>()
-            .max(Vec3::ZERO)
+        sum_up(&self.harmonics, normal)
+    }
+
+    /// The part of `irradiance` that comes from the sky.
+    pub fn light_from_above(&self, normal: Vec3) -> Vec3 {
+        sum_up(&self.above, normal)
+    }
+
+    /// The other part, which comes from an open field all around: a value, and what is added for a normal
+    /// that points up.
+    pub fn land(&self) -> [Vec3; 2] {
+        [0, 1].map(|i| self.harmonics[i] - self.above[i])
+    }
+
+    /// The brightness of `land` as in `GpuVolume::at`.
+    pub fn open_field(&self) -> Vec4 {
+        let [value, up] = self.land().map(brightness);
+        Vec4::new(value, 0.0, up, 0.0)
     }
 
     /// A factor for all light, as a camera would choose it: a grey card on the ground comes out a
@@ -394,10 +426,9 @@ impl SkyLight {
         const BRIGHTER: f32 = 1.75;
         /// How much of a change of the light the camera makes up for.
         const ADAPTS: f32 = 0.75;
-        let luminance = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
         // Things that stand up get more of a low sun than the ground does.
         let facing = 0.35 + 0.65 * self.to_sun.y.max(0.0);
-        let light = luminance(self.sun) * facing + luminance(self.irradiance(Vec3::Y)) * PI;
+        let light = brightness(self.sun) * facing + brightness(self.irradiance(Vec3::Y)) * PI;
         BRIGHTER * PI / NOON * (NOON / light.max(1e-3)).powf(ADAPTS)
     }
 }
@@ -495,7 +526,7 @@ mod tests {
         assert_eq!(sky.irradiance(sun(20.0)), light);
         assert_eq!(sky.light(-Vec3::Y), light);
         let mut projected = sky.clone();
-        projected.project();
+        projected.harmonics = sky.project();
         for normal in [Vec3::X, Vec3::Y, sun(40.0)] {
             assert!(projected.irradiance(normal).distance(light) < 1e-3);
         }
