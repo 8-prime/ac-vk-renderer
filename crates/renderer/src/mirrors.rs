@@ -170,8 +170,9 @@ struct Mirror {
     picture: Option<Image>,
     /// For how many frames the picture was not drawn.
     age: u32,
-    /// What it was drawn with.
+    /// What it was drawn with, and for which eye.
     shown: GpuMirror,
+    eye: Vec3,
 }
 
 /// A mirror whose picture is drawn in this frame. The window is in the world.
@@ -262,17 +263,18 @@ impl Mirrors {
         if glasses.is_empty() {
             return;
         }
+        let to_car = car.root.inverse();
+        self.to_car = rows(&to_car);
+        let eye = to_car.transform_point3(lens.eye);
         // Pictures stay with their place in the list, also when another car comes.
         while self.mirrors.len() < glasses.len() {
             self.mirrors.push(Mirror {
                 picture: None,
                 age: 0,
                 shown: GpuMirror::default(),
+                eye,
             });
         }
-        let to_car = car.root.inverse();
-        self.to_car = rows(&to_car);
-        let eye = to_car.transform_point3(lens.eye);
         let nodes = car.model.to_world(&Mat4::IDENTITY, car.transforms);
         let Some((car_box, half_size)) = moving_box(car) else {
             return;
@@ -326,8 +328,8 @@ impl Mirrors {
             };
             wanted.push((i, window, shown));
         }
-        // Those without a picture must be drawn. Then come the oldest ones.
-        let known = |mirror: &Mirror| mirror.shown.middle.w > 0.0;
+        // Those without a picture, or with that of another camera, must be drawn. Then come the oldest ones.
+        let known = |mirror: &Mirror| mirror.shown.middle.w > 0.0 && mirror.eye.distance(eye) < 0.3;
         wanted.sort_by_key(|(i, ..)| (known(&self.mirrors[*i]), u32::MAX - self.mirrors[*i].age));
         let new = wanted
             .iter()
@@ -336,6 +338,7 @@ impl Mirrors {
         for (mirror, window, shown) in wanted.into_iter().take(new.max(self.per_frame)) {
             self.mirrors[mirror].shown = shown;
             self.mirrors[mirror].age = 0;
+            self.mirrors[mirror].eye = eye;
             let turned = |way: Vec3| car.root.transform_vector3(way).normalize();
             let lens = Lens {
                 eye: car.root.transform_point3(window.eye),

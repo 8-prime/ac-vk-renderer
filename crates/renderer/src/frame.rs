@@ -56,9 +56,9 @@ impl Blocker {
 
 /// The box around a thing that moves: from its middle, with its own axes, to the world, and half of its size.
 pub(crate) fn moving_box(instance: &Instance) -> Option<(Mat4, Vec3)> {
-    let to_model = instance
-        .model
-        .to_world(&Mat4::IDENTITY, instance.transforms);
+    // As in the file, so that turning wheels do not change it. Else shade and reflections would tremble.
+    let transforms = instance.model.transforms();
+    let to_model = instance.model.to_world(&Mat4::IDENTITY, &transforms);
     let start = (Vec3::MAX, Vec3::MIN);
     let corners = instance
         .model
