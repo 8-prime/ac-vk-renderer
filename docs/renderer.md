@@ -35,7 +35,8 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Reflections and the volume**: a captured cube is darkened by how much less light arrives at the surface than
   at the cube's place. So things under a roof do not mirror a bright sky.
 - **Cars** have a shade for each vertex, baked by the same rays. Wheels do not know the body, as they turn. Moving
-  things take light from the ground around them as if they were boxes (`past_blockers` in `scene.frag`).
+  things take light from the ground around them as if they were boxes (`past_blockers` in `scene.frag`). Blended marks on
+  the road need this too, or they glow in the car's shade.
 - **Cache**: baking Magione takes about 40 s here, and loading it from the file half a second. The files (50 MB for Magione)
   are in `$ACVK_CACHE`, `%LOCALAPPDATA%\ac-vk` or `~/.cache/ac-vk`. They are made again when the models change.
   Raise `VERSION` in `bake/mod.rs` when the code changes the result.
@@ -57,6 +58,8 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   with inner leaves last, so far away only the first part is drawn, and each leaf is larger. A leaf shrinks
   to nothing before it is left out, so nothing pops. `Settings::leaf_size` is the size in pixels from which
   all are drawn, `Settings::grass_reach` the distance at which grass ends. Leaves let sunlight through.
+- **Grass** is not lit like a flat field, as its blades shade each other: `light_on_grass` in `scene.frag` is a formula for
+  fields of leaves, with its scale taken from path traced pictures.
 - **Temporal anti-aliasing** (`temporal.glsl`) is off by default. The camera is shifted within a pixel in each frame, and the
   depth pass also writes how things move, with wind and wheels. `ACVK_TEMPORAL=1` turns it on in the DLL.
 - **Wind** (`SceneRenderer::set_wind`) bends whole trees, then branches, then leaves. `Sway` says how much.
@@ -85,11 +88,25 @@ sun. `crates/renderer/tests/temporal.rs` checks that thin things do not flicker 
 `cargo run --release -p acvk-content --example shimmer` measures how much leaves, a fence, wires and grass of Magione
 flicker, compared with 64 samples per pixel.
 
+## Comparing with a path tracer
+
+`scripts/setup-blender.sh` gets Blender, and `scripts/truth.sh <directory> <options of the render example>` renders the same view
+with ours and with Cycles, and puts both side by side. The `export` example writes the scene: meshes, leaves, grass,
+materials, and our sun and sky. `scripts/reference.py` turns them into a Blender scene. `truth.exr` has diffuse and glossy
+light apart, which shows what part is wrong. Good to know:
+
+- It does not test the sky, the haze and the tone curve, which are ours in both.
+- Glass and dust on the inside of windows are not the same: ours have one side only.
+- Our shading of far leaves is made to look like many leaves, theirs is what single large leaves give.
+- The scene needs 1.5 GB on disk and 10 GB of memory while it runs. It is made from AC's files, so keep all of it in `out/`.
+
 ## Known gaps
 
 - The light volume is coarse: light may leak by a metre or two through thin walls.
 - With 4x MSAA alone, wires thinner than a pixel have gaps.
 - A reflection is seen from the closest places, not from the surface, so near things are out of place in it.
+- In the shade of a car with a high sun, the road is still brighter than in a path tracer (6 % and 2 % of the lit road).
+- Under a high sun, grass seen against the light is up to 1.6 times too bright on the screen.
 - The sky has no clouds, and there is no bloom around bright spots.
 
 ## lavapipe

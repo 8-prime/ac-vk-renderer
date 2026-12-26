@@ -11,7 +11,7 @@ use glam::{Mat4, Vec3};
 use crate::Result;
 use crate::ai_line::AiLine;
 use crate::bake;
-use crate::models::Files;
+use crate::models::{Files, TrackData};
 use crate::plants::{Pictures, Random, Species, tree};
 
 /// In the order of `acvk_state::Car::wheels`.
@@ -33,6 +33,42 @@ fn variants(species: Species) -> u32 {
     }
 }
 
+/// Models of the trees of a track that are more than a part of its own model, and where each of them stands.
+pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'static>, Vec<Mat4>)> {
+    // Which tree stands where depends on the place alone.
+    let mut places = BTreeMap::<_, Vec<_>>::new();
+    for tree in &data.trees {
+        let mut random =
+            Random::new(tree.place.x.to_bits() ^ tree.place.z.to_bits().rotate_left(9));
+        let variant = (random.next() * variants(tree.species) as f32) as u32;
+        let turned = random.between(0.0, std::f32::consts::TAU);
+        let list = places.entry((tree.species, variant)).or_default();
+        list.push((tree.place, tree.height, turned));
+    }
+    let grown: Vec<_> = std::thread::scope(|scope| {
+        let threads = places
+            .keys()
+            .map(|(species, variant)| scope.spawn(move || tree(*species, *variant, pictures)));
+        let threads: Vec<_> = threads.collect();
+        let grown = threads.into_iter().map(|thread| thread.join());
+        grown.map(|tree| tree.expect("no panic")).collect()
+    });
+    let roots = grown
+        .iter()
+        .zip(places.values())
+        .map(|((_, height), places)| {
+            let roots = places.iter().map(|(place, wanted, turned)| {
+                Mat4::from_translation(*place)
+                    * Mat4::from_rotation_y(*turned)
+                    * Mat4::from_scale(Vec3::splat(wanted / height))
+            });
+            roots.collect::<Vec<_>>()
+        });
+    let roots: Vec<_> = roots.collect();
+    let grown = grown.into_iter().map(|(tree, _)| tree);
+    grown.zip(roots).collect()
+}
+
 impl Track {
     /// Also returns lines for a log.
     pub fn load(renderer: &mut SceneRenderer, directory: &Path) -> Result<(Self, Vec<String>)> {
@@ -47,41 +83,9 @@ impl Track {
         });
         let model = Model::new(renderer, &data.model)?;
 
-        // Which tree stands where depends on the place alone.
-        let mut places = BTreeMap::<_, Vec<_>>::new();
-        for tree in &data.trees {
-            let mut random =
-                Random::new(tree.place.x.to_bits() ^ tree.place.z.to_bits().rotate_left(9));
-            let variant = (random.next() * variants(tree.species) as f32) as u32;
-            let turned = random.between(0.0, std::f32::consts::TAU);
-            let list = places.entry((tree.species, variant)).or_default();
-            list.push((tree.place, tree.height, turned));
-        }
-        let mut trees = Vec::new();
-        let grown: Vec<_> = std::thread::scope(|scope| {
-            let pictures = &pictures;
-            let threads = places
-                .keys()
-                .map(|(species, variant)| scope.spawn(move || tree(*species, *variant, pictures)));
-            let threads: Vec<_> = threads.collect();
-            let grown = threads.into_iter().map(|thread| thread.join());
-            grown.map(|tree| tree.expect("no panic")).collect()
-        });
-        let roots = grown
-            .iter()
-            .zip(places.values())
-            .map(|((_, height), places)| {
-                let roots = places.iter().map(|(place, wanted, turned)| {
-                    Mat4::from_translation(*place)
-                        * Mat4::from_rotation_y(*turned)
-                        * Mat4::from_scale(Vec3::splat(wanted / height))
-                });
-                roots.collect::<Vec<_>>()
-            });
-        let roots: Vec<_> = roots.collect();
-
+        let grown = grow_trees(&data, &pictures);
         let mut models = vec![(&data.model, &[Mat4::IDENTITY][..])];
-        models.extend(grown.iter().zip(&roots).map(|((tree, _), r)| (tree, &**r)));
+        models.extend(grown.iter().map(|(tree, roots)| (tree, &**roots)));
         let name = directory.file_name().unwrap_or_default().to_string_lossy();
         let line = places_along(directory, 2.0, usize::MAX);
         let (volume, lines) = bake::light_volume(&format!("track-{name}"), &models, &line);
@@ -89,8 +93,9 @@ impl Track {
         // Without one, that of an earlier track must go.
         renderer.set_light_volume(volume.unwrap_or_default())?;
 
-        for ((data, _), roots) in grown.iter().zip(roots) {
-            trees.push((Model::new(renderer, data)?, roots));
+        let mut trees = Vec::new();
+        for (data, roots) in grown {
+            trees.push((Model::new(renderer, &data)?, roots));
         }
         let track = Self {
             transforms: model.transforms(),

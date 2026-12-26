@@ -77,6 +77,10 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # The views that are compared before and after changes
     scripts/views.sh out/views
 
+    # The same view by our renderer and by Blender's path tracer, side by side. See docs/renderer.md
+    scripts/setup-blender.sh
+    scripts/truth.sh out/truth/car --car assets/ac/content/cars/abarth500 --eye -4,1.6,4.6
+
     # The benchmark, for Windows and Linux. See docs/renderer.md
     scripts/build-bench.sh
 

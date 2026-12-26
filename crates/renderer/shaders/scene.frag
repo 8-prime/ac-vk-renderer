@@ -145,6 +145,8 @@ struct Surface {
     vec3 coat_normal;
     float translucency;
     bool leaves;
+    // 1 for blades of grass, and less far away, where they turn into the ground.
+    float grass;
 };
 
 // How much of an even light is mirrored, and how much of it is left for the matt part. Light that
@@ -221,6 +223,25 @@ float past_blockers(vec3 place, vec3 n) {
     return max(open, 0.05);
 }
 
+// The part of the sunlight that a field of grass reflects towards the eye, for `facing` as in Lambert's law. Blades
+// stand in all directions and shade each other, so that a low sun behind the eye lights them more than a high one
+// in front of it. After J. Ross, "The Radiation Regime and Architecture of Plant Stands" (1981).
+float light_on_grass(vec3 to_eye, vec3 to_sun, float translucency) {
+    // Fits pictures from a path tracer, see scripts/reference.py. Stands for what is between the blades.
+    const float SCALE = 0.33;
+    float cosine = clamp(-dot(to_eye, to_sun), -1.0, 1.0);
+    float angle = acos(cosine);
+    // What leaves in all directions reflect, and what they let through.
+    float reflected = sin(angle) - angle * cosine;
+    float through = reflected + PI * cosine;
+    float phase = 8.0 / (3.0 * PI) * mix(reflected, through, translucency);
+    // Who looks along the light sees no shadows.
+    float half_way = sqrt(max(1.0 + cosine, 0.0) / max(1.0 - cosine, 1e-4));
+    phase *= 1.0 + 1.0 / (1.0 + half_way / 0.4);
+    float sun = max(to_sun.y, 0.0);
+    return SCALE * PI * phase / 4.0 * sun / max(sun + abs(to_eye.y), 0.05);
+}
+
 struct Shine {
     // Reflected by the matt part, and mirrored.
     vec3 matt;
@@ -247,6 +268,7 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, Arriving light) {
             ambient_light(light, vec3(0.0, 1.0, 0.0)), 0.5);
         from_front = 0.5;
     }
+    from_front = mix(from_front, light_on_grass(s.to_eye, to_sun, s.translucency), s.grass);
     around *= open;
     vec3 mirror = reflect(-s.to_eye, s.n);
     vec3 seen = reflected_light(position, mirror, s.roughness, light)
@@ -256,6 +278,8 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, Arriving light) {
     result.matt = s.color * rest * (around + from_front / PI * sun);
     result.mirrored = once * seen + often * around
         + sun_highlight(s.n, s.to_eye, to_sun, s.reflectance, s.roughness) * sun;
+    // Blades stand in the way of what others mirror.
+    result.mirrored *= 1.0 - 0.75 * s.grass;
 
     if (s.coat > 0.0) {
         nv = clamp(dot(s.coat_normal, s.to_eye), 0.0, 1.0);
@@ -338,6 +362,9 @@ void main() {
     s.coat_roughness = widened(material.coat_roughness, s.coat_normal);
     s.translucency = material.translucency;
     s.leaves = material.leaves > 0.0;
+    // Only leaves know a way out of a crown.
+    bool blade = (material.flags & FOLIAGE) != 0 && dot(vertex_tangent, vertex_tangent) < 1e-6;
+    s.grass = blade ? 1.0 - smoothstep(0.3, 1.0, distance(position, frame.eye.xyz) / frame.grass_reach) : 0.0;
 
     float highest = max(max(color.r, color.g), color.b);
     float lowest = min(min(color.r, color.g), color.b);
@@ -366,9 +393,8 @@ void main() {
     }
     // Both know the same corners of solid things.
     occlusion = (material.flags & FOLIAGE) != 0 ? occlusion * tint.a : min(occlusion, tint.a);
-    if (OPAQUE) {
-        occlusion = min(occlusion, past_blockers(position, s.coat_normal));
-    }
+    // Also for blended surfaces, as marks on the road are in the shade of a car like the road itself.
+    occlusion = min(occlusion, past_blockers(position, s.coat_normal));
     // Off the surface, as the points below it know nothing. Leaves know themselves how deep in the crown they are,
     // so they take what arrives outside of it.
     vec3 outside = (material.flags & FOLIAGE) != 0 ? vertex_tangent : vec3(0.0);

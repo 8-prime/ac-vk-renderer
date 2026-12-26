@@ -3,7 +3,7 @@
 mod common;
 
 use acvk_renderer::glam::{Mat4, UVec3, Vec2, Vec3};
-use acvk_renderer::scene::{Camera, Light, Material, Mesh, ModelData, Node, Sky, Vertex};
+use acvk_renderer::scene::{Camera, Light, Material, Mesh, ModelData, Node, Sky, Surface, Vertex};
 use acvk_renderer::volume::{Patch, RAYS, ray_directions, sun_directions};
 use acvk_renderer::{Instance, LightVolume, Model, Occlusion, Settings};
 use common::{Offscreen, Picture};
@@ -267,7 +267,6 @@ fn moving_things_take_light_from_the_ground() {
         ..Default::default()
     };
     let mut offscreen = Offscreen::with_settings(200, 40, settings);
-    let ground = Model::new(&offscreen.renderer, &ground(0.4)).unwrap();
     let car = boxes(0.4, &[(Vec3::new(-0.8, 0., -2.), Vec3::new(0.8, 1.4, 2.))]);
     let car = Model::new(&offscreen.renderer, &car).unwrap();
     let light = Light {
@@ -281,19 +280,25 @@ fn moving_things_take_light_from_the_ground() {
         up: -Vec3::Z,
         ..Camera::look_at(place + Vec3::Y * 2., place, 2. * 0.2_f32.atan())
     };
-    let mut look = |fixed| {
-        let car = Instance {
-            fixed,
-            ..still(&car)
+    // Marks on a road are blended, and in the shade too.
+    for surface in [Surface::Opaque, Surface::Blend] {
+        let mut ground = ground(0.4);
+        ground.materials[0].surface = surface;
+        let ground = Model::new(&offscreen.renderer, &ground).unwrap();
+        let mut look = |fixed| {
+            let car = Instance {
+                fixed,
+                ..still(&car)
+            };
+            let picture = offscreen.render(&camera, &light, &[still(&ground), car]);
+            [5, 60, 195].map(|x| picture.brightness(x, 20))
         };
-        let picture = offscreen.render(&camera, &light, &[still(&ground), car]);
-        [5, 60, 195].map(|x| picture.brightness(x, 20))
-    };
-    let (moving, fixed) = (look(false), look(true));
-    assert!(fixed.iter().all(|x| x.abs_diff(fixed[2]) < 3), "{fixed:?}");
-    assert!(moving[0] + 15 < fixed[0], "{moving:?} {fixed:?}");
-    assert!(moving[0] < moving[1] && moving[1] < moving[2], "{moving:?}");
-    assert!(moving[2] + 12 > fixed[2], "{moving:?} {fixed:?}");
-    drop((ground, car));
+        let (moving, fixed) = (look(false), look(true));
+        assert!(fixed.iter().all(|x| x.abs_diff(fixed[2]) < 3), "{fixed:?}");
+        assert!(moving[0] + 15 < fixed[0], "{moving:?} {fixed:?}");
+        assert!(moving[0] < moving[1] && moving[1] < moving[2], "{moving:?}");
+        assert!(moving[2] + 12 > fixed[2], "{moving:?} {fixed:?}");
+    }
+    drop(car);
     offscreen.finish();
 }

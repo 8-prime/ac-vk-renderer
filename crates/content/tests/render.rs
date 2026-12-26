@@ -228,7 +228,7 @@ fn car_on_track() {
             let (sunny, shady) = (without.brightness(x, y), with.brightness(x, y));
             // Darker, but not black, as there is ambient light. The windows count too, on both
             // sides.
-            if distance < 4. && shady * 5 < sunny * 4 && shady * 4 > sunny {
+            if distance < 4. && shady * 5 < sunny * 4 && shady * 8 > sunny {
                 *(if away(x, y) > 0. {
                     &mut away_from_sun
                 } else {

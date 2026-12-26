@@ -295,3 +295,13 @@ Context: `goal.md` forbids that an effect is the only anti-aliasing and depends 
 Decision: `Settings::temporal`, off by default, with 4x MSAA in both cases. Blended surfaces that hide what is behind them write
 their motion too, as fences did smear without that.
 Consequences: Without it, leaves and thin wires still flicker a bit. The user can turn it on with `ACVK_TEMPORAL=1`.
+
+## D-034: Blender's path tracer as the ground truth
+Date: 2026-12-26
+Status: accepted
+Context: The user asked for an unbiased picture of the same scene, as a car looked out of place on the road. It showed two errors
+that nobody had found by looking.
+Decision: The user wants the tooling in the repository: `scripts/truth.sh`, `scripts/reference.py` and the `export` example. Blender is
+downloaded to `out/tools/` and is not a dependency of the renderer.
+Consequences: Constants that stand for something too fine to compute can be fitted, as that of grass. Test them on a view that was not
+used for the fit. M10's reflections and lights should be checked with it too.

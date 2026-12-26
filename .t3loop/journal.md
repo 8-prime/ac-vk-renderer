@@ -59,7 +59,7 @@ M9 goes on branch `m9-shadows-aa`, which exists. Start with T-072.
 - Loading Magione takes about 12 s in a release build. M9's cache on disk could hold the trees and rails too.
 
 ## Iteration 4 of the loop "Renderer improvements" (2026-12-26)
-Worked on: T-072 to T-078
+Worked on: T-072 to T-078, T-086
 Outcome: continue
 Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033).
 - `docs/renderer.md` describes the light volume, the cache, contact shadows and temporal anti-aliasing.
@@ -72,3 +72,7 @@ Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033).
   off for views other than the camera's.
 - Pictures are in `out/m9/`, with `shimmer.mp4` and `drive.mp4`. M8's references are in `out/reference-m8/`.
 - Never use `pkill -f` or `pgrep -f` with a pattern that is in the command itself: it finds its own shell.
+- In the review the user found that the car had no shade on the road, and asked for a path traced picture (D-034). Tyre marks are blended
+  and were not in the car's shade, so they glowed; grass was lit like a flat field. Both are fixed. Pictures are in `out/truth/`.
+- The Wine test `the_ui_is_on_top_of_the_car_and_track` failed once before the app printed anything, and passed when run again.
+- `out/reference/` is new again, the ones before are in `out/reference-m9a/`.

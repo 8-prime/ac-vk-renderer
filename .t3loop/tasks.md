@@ -109,6 +109,8 @@
 - [x] T-075 Use both in ambient light and reflections, for track, trees and the moving car
 - [x] T-076 Add optional temporal anti-aliasing on top of MSAA, with motion vectors for wind and wheels
 - [x] T-077 Measure shimmer in a slow camera video, before and after
+- [x] T-086 Compare with a path tracer, and fix the light on the road beside the car and on grass
+  - Asked for by the user in the review of T-078.
 - [~] T-078 Show the user the views and a video
 
 ## M10: Reflections, wet road and night
