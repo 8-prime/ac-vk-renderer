@@ -69,7 +69,7 @@ Exit criteria:
 - On a track without rules, objects that are not recognised stay as they are.
 
 ## M9: Shadows, occlusion and anti-aliasing
-Status: active
+Status: done
 Exit criteria:
 - Shadows are sharp at the contact and softer with distance, and small gaps under objects are dark.
 - Sky visibility is baked per track, cached on disk, and used for ambient light and reflections.
@@ -78,7 +78,7 @@ Exit criteria:
 - Leaves, fences and power lines do not shimmer in a slow camera video. 4x MSAA alone stays usable.
 
 ## M10: Reflections, wet road and night
-Status: planned
+Status: active
 Exit criteria:
 - The car reflects its live surroundings. The mirrors show the scene.
 - The road can be dry, damp or wet, with puddles and screen-space reflections.

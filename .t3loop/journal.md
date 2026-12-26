@@ -61,7 +61,9 @@ M9 goes on branch `m9-shadows-aa`, which exists. Start with T-072.
 ## Iteration 4 of the loop "Renderer improvements" (2026-12-26)
 Worked on: T-072 to T-078, T-086
 Outcome: continue
-Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033).
+Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033, D-034). The user merged PR #9 after the fixes. They did not say whether
+temporal anti-aliasing should be on by default, so it stays off (D-033): ask again with M10's views. T-071 and T-051 stay open until
+the user can reach the PC: remind them at the end of M10. M10 goes on branch `m10-reflections-night`, which exists. Start with T-079.
 - `docs/renderer.md` describes the light volume, the cache, contact shadows and temporal anti-aliasing.
 - Baked light is in `~/.cache/ac-vk`. After a change in `bake/`, raise `VERSION` there or delete the files: old results
   hid my changes once.
