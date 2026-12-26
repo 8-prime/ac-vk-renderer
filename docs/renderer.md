@@ -13,8 +13,9 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 | pyramid     | Makes the depth pyramid: the farthest depth of 2x2, 4x4, ... pixels                   |
 | cull        | Tests all objects with the pyramid                                                    |
 | depth       | Draws what the first round missed                                                     |
-| occlusion   | Finds how much of its surroundings each point sees within 1.5 m, and smooths that      |
+| occlusion   | Finds how much of its surroundings each point sees within 1.5 m, and what stands close before the sun |
 | scene       | Draws opaque surfaces, cut-outs, the sky, then blended ones, as linear light           |
+| temporal    | Only with `Settings::temporal`: blends the picture with the earlier ones               |
 | output      | Applies exposure and tone curve to each sample, averages them, and encodes as sRGB     |
 
 - **Frame** (`renderer.rs`, `view.rs`): `SceneView` has everything for one picture of the scene, and draws it
@@ -26,6 +27,19 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Reflections** (`environment.rs`): cubes of 128 pixels at up to 63 places, about 40 m apart along AC's own
   line. A point blends the closest three. They show the track, not cars. One side is captured per
   frame, nearest first, so all of Magione takes 366 frames. Until then, surfaces reflect the sky.
+- **Light volume** (`volume.rs`, baked by `crates/content/src/bake/`): bricks of 8 x 4 x 8 m fill the space up to
+  80 m from AC's line. Points every 2 x 1 x 2 m know how much of the sky they see. Those every 4 x 2 x 4 m know what
+  64 rays hit: the sky, or a patch of the track, which knows its colour and from which directions the sun
+  reaches it. When the sun moves, the CPU lights the patches and then the points, twice, so that light bounces twice.
+  Outside of the bricks everything is on an open field, and the last metres fade into that.
+- **Reflections and the volume**: a captured cube is darkened by how much less light arrives at the surface than
+  at the cube's place. So things under a roof do not mirror a bright sky.
+- **Cars** have a shade for each vertex, baked by the same rays. Wheels do not know the body, as they turn. Moving
+  things take light from the ground around them as if they were boxes (`past_blockers` in `scene.frag`). Blended marks on
+  the road need this too, or they glow in the car's shade.
+- **Cache**: baking Magione takes about 40 s here, and loading it from the file half a second. The files (50 MB for Magione)
+  are in `$ACVK_CACHE`, `%LOCALAPPDATA%\ac-vk` or `~/.cache/ac-vk`. They are made again when the models change.
+  Raise `VERSION` in `bake/mod.rs` when the code changes the result.
 - **Occlusion** darkens the light from the sky and reflections, never the sun. `Settings::occlusion` has the quality.
 - **Storage** (`storage.rs`): all models share one buffer each for vertices, indices, meshes and
   materials, and one array of textures. Shaders reach the buffers through addresses in `Frame`.
@@ -34,7 +48,9 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Passes** (`passes.rs`): a pass says what it uses, and the barriers follow from that. All buffers
   count as one resource. Each pass is timed.
 - **Shadows** (`cascades.rs`): four maps around spheres in the view, the first for 10 m, the last for
-  everything. They move in whole texels. A point uses the finest map that has it.
+  everything. They move in whole texels. A point uses the finest map that has it. Edges get softer with the distance
+  to what throws the shadow, as the sun is a disc. Close to things, where the maps are too coarse, the pass
+  for occlusion follows the way to the sun through the depth image.
 - **Levels of detail** (`crates/content/src/lod.rs`): the simplest version that is off by less than half a
   pixel, or half a texel of a shadow map. Only opaque meshes get them.
 - **Plants** (`foliage.glsl`, `foliage.vert`): a leaf or blade of grass has no vertices of its own. The shader
@@ -42,12 +58,16 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   with inner leaves last, so far away only the first part is drawn, and each leaf is larger. A leaf shrinks
   to nothing before it is left out, so nothing pops. `Settings::leaf_size` is the size in pixels from which
   all are drawn, `Settings::grass_reach` the distance at which grass ends. Leaves let sunlight through.
+- **Grass** is not lit like a flat field, as its blades shade each other: `light_on_grass` in `scene.frag` is a formula for
+  fields of leaves, with its scale taken from path traced pictures.
+- **Temporal anti-aliasing** (`temporal.glsl`) is off by default. The camera is shifted within a pixel in each frame, and the
+  depth pass also writes how things move, with wind and wheels. `ACVK_TEMPORAL=1` turns it on in the DLL.
 - **Wind** (`SceneRenderer::set_wind`) bends whole trees, then branches, then leaves. `Sway` says how much.
 - **Cut-outs** use alpha to coverage. The scene pass then draws where the depth is the same.
 - Depth is reversed: 1 is near, 0 is infinitely far.
 
 `Settings` has the number of samples, the size of the shadow maps, the error of levels of detail, the quality of
-occlusion, the detail of plants, and how many sides of cubes are captured per frame.
+occlusion, the detail of plants, temporal anti-aliasing, and how many sides of cubes are captured per frame.
 
 ## Tests of plants
 
@@ -61,10 +81,32 @@ of the camera change little, and that wind moves the tips but not the feet.
 light, whatever they are made of; a grey card reflects its share; occlusion does not touch the sun;
 captured reflections are on the right side; far things take the colour of the sky.
 
+## Tests of shade and flicker
+
+`crates/renderer/tests/shade.rs` checks the width of soft shadows, contact shadows, and that baked light follows the
+sun. `crates/renderer/tests/temporal.rs` checks that thin things do not flicker and moving ones leave no trail.
+`cargo run --release -p acvk-content --example shimmer` measures how much leaves, a fence, wires and grass of Magione
+flicker, compared with 64 samples per pixel.
+
+## Comparing with a path tracer
+
+`scripts/setup-blender.sh` gets Blender, and `scripts/truth.sh <directory> <options of the render example>` renders the same view
+with ours and with Cycles, and puts both side by side. The `export` example writes the scene: meshes, leaves, grass,
+materials, and our sun and sky. `scripts/reference.py` turns them into a Blender scene. `truth.exr` has diffuse and glossy
+light apart, which shows what part is wrong. Good to know:
+
+- It does not test the sky, the haze and the tone curve, which are ours in both.
+- Glass and dust on the inside of windows are not the same: ours have one side only.
+- Our shading of far leaves is made to look like many leaves, theirs is what single large leaves give.
+- The scene needs 1.5 GB on disk and 10 GB of memory while it runs. It is made from AC's files, so keep all of it in `out/`.
+
 ## Known gaps
 
-- Nothing blocks the sky beyond 1.5 m, so shade under stands, trees and in the car is too bright. M9 bakes this.
+- The light volume is coarse: light may leak by a metre or two through thin walls.
+- With 4x MSAA alone, wires thinner than a pixel have gaps.
 - A reflection is seen from the closest places, not from the surface, so near things are out of place in it.
+- In the shade of a car with a high sun, the road is still brighter than in a path tracer (6 % and 2 % of the lit road).
+- Under a high sun, grass seen against the light is up to 1.6 times too bright on the screen.
 - The sky has no clouds, and there is no bloom around bright spots.
 
 ## lavapipe

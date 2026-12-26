@@ -12,6 +12,7 @@ use crate::passes::{Passes, Timer};
 use crate::scene::{Camera, Light, Wind};
 use crate::storage::Storage;
 use crate::view::SceneView;
+use crate::volume::LightVolume;
 use crate::{Device, Image, Result};
 
 /// Trades quality for speed.
@@ -30,6 +31,9 @@ pub struct Settings {
     /// Leave out what is hidden behind other things. Only tests turn this off.
     pub occlusion_culling: bool,
     pub occlusion: Occlusion,
+    /// Blend each picture with the earlier ones. Fine things flicker less, but it needs memory and time, and fast
+    /// things get a bit softer.
+    pub temporal: bool,
     /// Each frame captures so many sides of the cubes that reflections come from, until all are done.
     pub probe_sides: u32,
     pub output: Output,
@@ -61,6 +65,7 @@ impl Default for Settings {
             grass_reach: 100.0,
             occlusion_culling: true,
             occlusion: Occlusion::Fine,
+            temporal: false,
             probe_sides: 1,
             output: Output::Scene,
         }
@@ -123,6 +128,13 @@ impl SceneRenderer {
         self.environment.set_probes(places)
     }
 
+    /// Sets what is known about the light around a track. Without it, the renderer takes every place to be on an
+    /// open field. Waits until the GPU is idle.
+    pub fn set_light_volume(&mut self, volume: LightVolume) -> Result<()> {
+        self.device.wait_idle()?;
+        self.environment.set_volume(volume)
+    }
+
     /// The next frame captures so many probes at once, those that are the closest to its camera.
     pub fn catch_up(&mut self, probes: usize) {
         self.environment.catch_up(probes);
@@ -170,7 +182,7 @@ impl SceneRenderer {
             return Err("the image does not have the renderer's size".into());
         }
         let device = self.device.clone();
-        self.environment.prepare(light, camera.eye);
+        self.environment.prepare(light, camera.eye)?;
         self.timer.advance();
         let mut passes = Passes::new(&device, commands, &self.timer);
         let lighting = self.environment.lighting(light);

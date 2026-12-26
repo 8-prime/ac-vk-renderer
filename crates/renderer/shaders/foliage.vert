@@ -11,10 +11,15 @@ layout(set = 0, binding = 0) uniform sampler2D textures[];
 layout(location = 0) out vec3 out_position;
 layout(location = 1) out vec3 out_normal;
 layout(location = 2) out vec2 out_uv;
+// For leaves, a way out of the crown.
 layout(location = 3) out vec3 out_tangent;
 layout(location = 4) flat out uint out_material;
 // A factor for the colour, and how much of the surroundings the plant itself leaves open.
 layout(location = 5) out vec4 out_tint;
+
+// Where the point is in the picture, and where it was in the last frame. x, y and w of the clip space.
+layout(location = 6) out vec3 out_now;
+layout(location = 7) out vec3 out_before;
 
 invariant gl_Position;
 
@@ -39,11 +44,11 @@ Point leaf_corner(Mesh mesh, Leaf leaf, uint corner, float growth, uint number, 
     float reach = length(leaf.along);
     vec3 along = leaf.along / max(reach, 1e-6);
     vec3 up = leaf.up;
-    float speed = length(frame.wind.xz);
+    float speed = length(wind.xz);
     if (speed > 1e-3) {
         // Leaves turn around their stems.
         float turn = min(0.05 * speed, 0.4)
-            * sin((5.0 + 4.0 * random(number)) * frame.wind.w + 6.28 * random(number + 7u) + root.x);
+            * sin((5.0 + 4.0 * random(number)) * wind.w + 6.28 * random(number + 7u) + root.x);
         vec3 side = cross(along, up);
         up = normalize(up + side * turn);
         along = normalize(along - up * dot(along, up) + up * turn * 0.4);
@@ -84,14 +89,15 @@ vec3 ground_color(Material material, vec2 uv, vec3 place) {
     return color.rgb * material.albedo;
 }
 
-void main() {
+// Sets all outputs that do not depend on the last frame. Returns false if nothing is to be drawn.
+bool make(out vec3 world) {
     Object object = frame.objects.at[gl_InstanceIndex];
     Transform to_world = frame.transforms.at[object.transform];
     Mesh mesh = frame.meshes.at[object.mesh];
     vec3 eye = frame.eye.xyz;
     out_material = mesh.material;
     out_tangent = vec3(0.0);
-    vec3 world;
+    world = vec3(0.0);
 
     if (mesh.kind == GRASS) {
         uint item = gl_VertexIndex / BLADE_CORNERS;
@@ -120,7 +126,7 @@ void main() {
             out_normal = vec3(0.0, 1.0, 0.0);
             out_uv = vec2(0.0);
             out_tint = vec4(1.0);
-            return;
+            return false;
         }
 
         // Up the blade: 0, 0.4, 0.75 and 1.
@@ -135,10 +141,10 @@ void main() {
             smoothstep(4.0, 25.0, far) * 0.8));
         float leaning = 6.2831853 * random(number + 0x40000000u);
         vec2 lean = vec2(cos(leaning), sin(leaning)) * mix(0.15, 0.9, random(number + 0x50000000u));
-        float speed = length(frame.wind.xz);
+        float speed = length(wind.xz);
         if (speed > 1e-3) {
-            vec2 way = frame.wind.xz / speed;
-            float wave = sin(2.2 * frame.wind.w - 0.9 * dot(root.xz, way) + 1.5 * random(number + 3u));
+            vec2 way = wind.xz / speed;
+            float wave = sin(2.2 * wind.w - 0.9 * dot(root.xz, way) + 1.5 * random(number + 3u));
             lean += way * min(speed * 0.05, 0.6) * (0.6 + 0.6 * wave);
         }
         vec3 tip = vec3(lean.x, 0.0, lean.y) * height;
@@ -195,7 +201,9 @@ void main() {
         out_normal = dot(out_normal, eye - world) < 0.0 ? -out_normal : out_normal;
         // More so for the large leaves that stand for many.
         float crown = mix(0.7, 2.5, smoothstep(30.0, 200.0, distance(root, eye)));
-        out_normal = normalize(out_normal + crown * normalize(world - center));
+        vec3 outside = normalize(world - center);
+        out_normal = normalize(out_normal + crown * outside);
+        out_tangent = outside * 2.5;
         out_uv = point.uv;
         uint tree = floatBitsToUint(root.x) ^ (floatBitsToUint(root.z) >> 3);
         float warm = random(tree) - 0.5;
@@ -203,5 +211,22 @@ void main() {
         out_tint = vec4(mesh.tint * bright * (1.0 + warm * vec3(0.35, 0.0, -0.2)), 1.0 - point.shade);
     }
     out_position = world;
-    gl_Position = frame.views[view].matrix * vec4(world, 1.0);
+    return true;
+}
+
+void main() {
+    vec3 world;
+    out_now = vec3(0.0, 0.0, 1.0);
+    out_before = out_now;
+    if (frame.temporal != 0) {
+        wind = frame.wind_before;
+        if (make(world)) {
+            out_before = (frame.motion_matrices[1] * vec4(world, 1.0)).xyw;
+        }
+    }
+    wind = frame.wind;
+    if (make(world)) {
+        out_now = (frame.motion_matrices[0] * vec4(world, 1.0)).xyw;
+        gl_Position = frame.views[view].matrix * vec4(world, 1.0);
+    }
 }

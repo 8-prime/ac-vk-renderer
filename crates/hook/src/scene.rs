@@ -29,8 +29,8 @@ struct Source {
     last: State,
 }
 
-/// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, `$ACVK_SKIN` and
-/// `$ACVK_REFLECTIONS`.
+/// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, `$ACVK_SKIN`,
+/// `$ACVK_REFLECTIONS` and `$ACVK_TEMPORAL`, which is 1 to blend each picture with the earlier ones.
 pub fn configure() -> Result<()> {
     let directory = |name| {
         let path = PathBuf::from(env::var_os(name).ok_or(format!("{name} is not set"))?);
@@ -46,6 +46,7 @@ pub fn configure() -> Result<()> {
         Ok("sky") => settings.probe_sides = 0,
         Ok(other) => return Err(format!("ACVK_REFLECTIONS: {other:?} is not sky").into()),
     }
+    settings.temporal = env::var("ACVK_TEMPORAL").is_ok_and(|value| value == "1");
     let config = Config {
         settings,
         track: directory("ACVK_TRACK")?,

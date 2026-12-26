@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use acvk_content::Result;
 use acvk_content::models::Files;
-use acvk_content::world::{Track, reflection_places};
+use acvk_content::world::{Track, reflection_places, shade_car};
 use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec3};
 use acvk_renderer::scene::{Camera, Light, Sky, Wind};
@@ -73,6 +73,8 @@ fn main() -> Result<()> {
                     time: value.parse()?,
                 }
             }
+            // Blends some frames.
+            "--temporal" => settings.temporal = value.parse()?,
             "--leaf-size" => settings.leaf_size = value.parse()?,
             "--grass-reach" => settings.grass_reach = value.parse()?,
             "--samples" => settings.samples = value.parse()?,
@@ -97,13 +99,17 @@ fn main() -> Result<()> {
         height: size.1,
     };
     let mut renderer = SceneRenderer::with_settings(&device, format, extent, settings)?;
-    let load = |name: &str, files: Files| -> Result<Model> {
+    let load = |renderer: &SceneRenderer, directory: &str, files: Files| -> Result<Model> {
+        let name = "car";
         let start = Instant::now();
-        let (data, remarks) = files.model()?;
+        let (mut data, remarks) = files.model()?;
+        for line in shade_car(Path::new(directory), &mut data) {
+            println!("{line}");
+        }
         for remark in remarks {
             println!("{name}: {remark}");
         }
-        let model = Model::new(&renderer, &data)?;
+        let model = Model::new(renderer, &data)?;
         println!(
             "{name}: {} meshes, {} triangles, {} textures, {:?}",
             data.meshes.len(),
@@ -116,12 +122,13 @@ fn main() -> Result<()> {
     let places = track.as_deref().map(|t| reflection_places(Path::new(t)));
     let start = Instant::now();
     let track = track.map(|t| -> Result<Track> {
-        let (track, log) = Track::load(&renderer, Path::new(&t))?;
+        let (track, log) = Track::load(&mut renderer, Path::new(&t))?;
         println!("{}\n{:?}", log.join("\n"), start.elapsed());
         Ok(track)
     });
-    let car = car.map(|c| load("car", Files::car(Path::new(&c), skin.as_deref())?));
-    let (track, car) = (track.transpose()?, car.transpose()?);
+    let track = track.transpose()?;
+    let car = car.map(|c| load(&renderer, &c, Files::car(Path::new(&c), skin.as_deref())?));
+    let car = car.transpose()?;
     let place = Mat4::from_translation(at) * Mat4::from_rotation_y(heading.to_radians());
     let mut instances = track.as_ref().map(Track::instances).unwrap_or_default();
     let transforms = car.as_ref().map(Model::transforms).unwrap_or_default();
@@ -149,8 +156,10 @@ fn main() -> Result<()> {
     let camera = Camera::look_at(eye, target, fov.to_radians());
     let mut commands = Commands::new(&device)?;
     let start = Instant::now();
-    commands.submit(|c| renderer.record(c, &image, &camera, &light, &instances, false))?;
-    commands.wait()?;
+    for _ in 0..if settings.temporal { 24 } else { 1 } {
+        commands.submit(|c| renderer.record(c, &image, &camera, &light, &instances, false))?;
+        commands.wait()?;
+    }
     println!("rendered in {:?}", start.elapsed());
     println!("{:#?}", renderer.statistics()?);
 

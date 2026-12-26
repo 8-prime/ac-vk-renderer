@@ -17,7 +17,8 @@ use acvk_state::{Camera, State, VERSION};
 use glam::{Mat4, Vec3};
 
 const HELP: &str = "\
-Measures the renderer's GPU times. Takes about a minute on a gaming PC.
+Measures the renderer's GPU times. Takes about a minute on a gaming PC, and a bit longer the first
+time, when it bakes the light of the track.
 
     acvk-bench [options]
 
@@ -27,6 +28,7 @@ Measures the renderer's GPU times. Takes about a minute on a gaming PC.
 --size WIDTHxHEIGHT  default: 2560x1440
 --frames NUMBER      for each camera and setting. Default: 1200
 --pictures NUMBER    only save so many frames of the drive as pictures, without measuring
+--temporal YES-OR-NO   blend each of these pictures with the earlier ones. Default: no
 --reflections NUMBER  how many places along the track to capture them from. Default: all
 --output FILE        default: acvk-bench.txt. Pictures of the scene are saved next to it. Please
                      look at them: times of a wrong picture are worth nothing";
@@ -49,6 +51,7 @@ struct Options {
     size: (u32, u32),
     frames: usize,
     pictures: usize,
+    temporal: bool,
     reflections: usize,
     output: PathBuf,
 }
@@ -61,6 +64,7 @@ fn options() -> Result<Option<Options>> {
         size: (2560, 1440),
         frames: 1200,
         pictures: 0,
+        temporal: false,
         reflections: usize::MAX,
         output: "acvk-bench.txt".into(),
     };
@@ -81,6 +85,7 @@ fn options() -> Result<Option<Options>> {
             }
             "--frames" => options.frames = value.parse::<usize>()?.max(1),
             "--pictures" => options.pictures = value.parse()?,
+            "--temporal" => options.temporal = value == "yes",
             "--reflections" => options.reflections = value.parse()?,
             "--output" => options.output = value.into(),
             _ => return Err(format!("unknown option {name}. Try --help").into()),
@@ -310,6 +315,13 @@ fn main() -> Result<()> {
             },
         ),
         (
+            "blended with earlier frames",
+            Settings {
+                temporal: true,
+                ..normal
+            },
+        ),
+        (
             "shadow maps of half the size",
             Settings {
                 shadow_size: normal.shadow_size / 2,
@@ -318,8 +330,12 @@ fn main() -> Result<()> {
         ),
     ];
     if options.pictures > 0 {
+        let settings = Settings {
+            temporal: options.temporal,
+            ..normal
+        };
         let mut renderer =
-            SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, normal)?;
+            SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
         let (mut world, _) = World::load(&mut renderer, &track, &car, None)?;
         bench.capture(&mut renderer, &mut world, options.reflections)?;
         for frame in 0..options.pictures {

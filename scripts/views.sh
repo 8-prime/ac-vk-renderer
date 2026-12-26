@@ -27,3 +27,6 @@ view evening-trackside --eye 45,8,60 --target 100,10,75 --sun 0.8,0.13,0.6 "$@"
 view inside --eye -20.1,6.15,-28.35 --target -19,5.9,-27.35 --fov 70 --sun -0.3,0.5,0.6 \
     --car "$content/cars/abarth500" --skin 0_white_scorpion --at -20,5,-28 --heading 60 "$@"
 view rail-end --eye 118,6.1,208.5 --target 122.5,5.45,214.1 --sun -0.3,0.5,0.6 "$@"
+view stand --eye 138,7,238 --target 153,6.5,262 --fov 60 --sun -0.3,0.5,0.6 "$@"
+view garage --eye -24,6.2,-3 --target -28,5.5,1.5 --fov 50 --sun -0.3,0.5,0.6 \
+    --car "$content/cars/abarth500" --skin 0_white_scorpion --at -28,5,1.5 --heading 150 "$@"

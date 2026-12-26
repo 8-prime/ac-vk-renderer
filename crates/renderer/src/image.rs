@@ -1,4 +1,4 @@
-//! 2D images with their own memory, which may be shared with another API.
+//! Images with their own memory, which may be shared with another API.
 
 use std::sync::Arc;
 
@@ -26,6 +26,8 @@ pub enum Memory {
 pub struct ImageDesc<'a> {
     pub format: vk::Format,
     pub extent: vk::Extent2D,
+    /// More than one makes it a 3D image.
+    pub depth: u32,
     /// Mip levels.
     pub levels: u32,
     /// More than one makes the view an array.
@@ -44,6 +46,7 @@ impl Default for ImageDesc<'_> {
         Self {
             format: vk::Format::UNDEFINED,
             extent: vk::Extent2D::default(),
+            depth: 1,
             levels: 1,
             layers: 1,
             cube: false,
@@ -72,6 +75,7 @@ pub struct Image {
     pub(crate) parts: Vec<vk::ImageView>,
     pub format: vk::Format,
     pub extent: vk::Extent2D,
+    pub(crate) depth: u32,
     range: vk::ImageSubresourceRange,
 }
 
@@ -87,6 +91,7 @@ impl Image {
             parts: Vec::new(),
             format: desc.format,
             extent: desc.extent,
+            depth: desc.depth,
             range: vk::ImageSubresourceRange {
                 aspect_mask: match desc.format {
                     vk::Format::D32_SFLOAT => vk::ImageAspectFlags::DEPTH,
@@ -100,9 +105,17 @@ impl Image {
         };
 
         let mut info = vk::ImageCreateInfo::default()
-            .image_type(vk::ImageType::TYPE_2D)
+            .image_type(if desc.depth > 1 {
+                vk::ImageType::TYPE_3D
+            } else {
+                vk::ImageType::TYPE_2D
+            })
             .format(desc.format)
-            .extent(desc.extent.into())
+            .extent(vk::Extent3D {
+                width: desc.extent.width,
+                height: desc.extent.height,
+                depth: desc.depth,
+            })
             .mip_levels(desc.levels)
             .array_layers(desc.layers)
             .samples(vk::SampleCountFlags::from_raw(desc.samples))
@@ -154,6 +167,7 @@ impl Image {
             let mut info = vk::ImageViewCreateInfo::default()
                 .image(image.raw)
                 .view_type(match desc.layers {
+                    _ if desc.depth > 1 => vk::ImageViewType::TYPE_3D,
                     _ if desc.cube => vk::ImageViewType::CUBE,
                     1 => vk::ImageViewType::TYPE_2D,
                     _ => vk::ImageViewType::TYPE_2D_ARRAY,

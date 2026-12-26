@@ -77,6 +77,10 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # The views that are compared before and after changes
     scripts/views.sh out/views
 
+    # The same view by our renderer and by Blender's path tracer, side by side. See docs/renderer.md
+    scripts/setup-blender.sh
+    scripts/truth.sh out/truth/car --car assets/ac/content/cars/abarth500 --eye -4,1.6,4.6
+
     # The benchmark, for Windows and Linux. See docs/renderer.md
     scripts/build-bench.sh
 
@@ -93,6 +97,8 @@ Environment variables for the hook DLL:
 | `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
 | `ACVK_ASSETS`      | Directory of the textures of `scripts/setup-assets.sh`, as a Windows path. Default: `assets` beside the program. |
 | `ACVK_REFLECTIONS` | `sky`: surfaces reflect the sky alone, and not their surroundings. Optional. |
+| `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
+| `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |

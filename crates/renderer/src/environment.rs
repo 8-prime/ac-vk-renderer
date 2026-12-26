@@ -21,6 +21,7 @@ use crate::renderer::{Occlusion, Output, Settings};
 use crate::scene::{Camera, Light, Sky, Texture, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
 use crate::view::{Layouts, Lighting, SceneView, spirv};
+use crate::volume::{GpuVolume, LightVolume};
 use crate::{Commands, Device, Image, ImageDesc, Result};
 
 const FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
@@ -52,6 +53,8 @@ pub(crate) struct Environment {
     /// The GPU does not have the sky yet.
     sky_is_new: bool,
     sky_cube: Image,
+    /// Lit whenever the sky is computed.
+    volume: GpuVolume,
 
     /// The surroundings as they are, with halved levels to choose from.
     sharp: Image,
@@ -98,6 +101,8 @@ struct Probe {
 impl ProbeTable {
     const EMPTY: Self = Self {
         places: [Vec4::ZERO; MAX_PROBES],
+        open: [Vec4::ZERO; MAX_PROBES],
+        light: [Vec4::ZERO; MAX_PROBES],
         cells: [u32::MAX; PROBE_GRID * PROBE_GRID],
         grid: Vec4::ZERO,
     };
@@ -241,6 +246,7 @@ impl Environment {
             .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
             .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
             .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
             .max_lod(vk::LOD_CLAMP_NONE);
         let smooth = unsafe { raw.create_sampler(&info, None)? };
         let smooth = Owned::new(device, smooth, |device, sampler| unsafe {
@@ -258,6 +264,7 @@ impl Environment {
             (combined, 1, fragment | compute),
             (combined, cubes, fragment | compute),
             (vk::DescriptorType::SAMPLER, 1, compute),
+            (combined, 4, fragment),
         ];
         let layout_bindings: Vec<_> = (0..)
             .zip(bindings)
@@ -273,7 +280,7 @@ impl Environment {
         let none = vk::DescriptorBindingFlags::empty();
         let some = vk::DescriptorBindingFlags::PARTIALLY_BOUND
             | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND;
-        let flags = [none, none, some, none];
+        let flags = [none, none, some, none, none];
         let mut flags =
             vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
         let info = vk::DescriptorSetLayoutCreateInfo::default()
@@ -286,7 +293,7 @@ impl Environment {
             descriptor_count,
         };
         let sizes = [
-            size(combined, 2 + cubes),
+            size(combined, 6 + cubes),
             size(vk::DescriptorType::SAMPLER, 1),
         ];
         let info = vk::DescriptorPoolCreateInfo::default()
@@ -349,6 +356,7 @@ impl Environment {
             sky_upload,
             sky_is_new: false,
             sky_cube,
+            volume: GpuVolume::new(device, LightVolume::default())?,
             sharp,
             used: false,
             rough,
@@ -363,6 +371,7 @@ impl Environment {
         environment.write(0, 0, environment.sky_table.view);
         environment.write(1, 0, environment._reflected_part.view);
         environment.write(2, 0, environment.sky_cube.view);
+        environment.write_volume();
         let samplers = [vk::DescriptorImageInfo::default().sampler(*environment.smooth)];
         let write = vk::WriteDescriptorSet::default()
             .dst_set(environment.set)
@@ -371,6 +380,26 @@ impl Environment {
             .image_info(&samplers);
         unsafe { raw.update_descriptor_sets(&[write], &[]) };
         Ok(environment)
+    }
+
+    fn write_volume(&self) {
+        for (i, view) in (0..).zip(self.volume.views()) {
+            self.write(4, i, view);
+        }
+    }
+
+    /// The GPU must be idle.
+    pub fn set_volume(&mut self, volume: LightVolume) -> Result<()> {
+        self.volume = GpuVolume::new(&self.device, volume)?;
+        self.write_volume();
+        // Light it, and capture all reflections again.
+        self.known = None;
+        for probe in &mut self.probes {
+            probe.light = None;
+        }
+        self.current = None;
+        self.table = ProbeTable::EMPTY;
+        Ok(())
     }
 
     pub fn layouts(&self) -> &Arc<Layouts> {
@@ -406,6 +435,7 @@ impl Environment {
                 occlusion_culling: false,
                 occlusion: Occlusion::Off,
                 probe_sides: 0,
+                temporal: false,
                 output: Output::Scene,
             };
             let extent = vk::Extent2D {
@@ -443,7 +473,7 @@ impl Environment {
     }
 
     /// Decides what `record` does in this frame. Must come before `lighting`.
-    pub fn prepare(&mut self, light: &Light, eye: Vec3) {
+    pub fn prepare(&mut self, light: &Light, eye: Vec3) -> Result<()> {
         /// The sky is computed again when the sun has moved so far, in degrees.
         const SKY_STEP: f32 = 0.1;
         let light = Light {
@@ -466,7 +496,12 @@ impl Environment {
             self.current = None;
         }
         self.sky.to_sun = light.sun_direction;
+        self.volume.advance();
+        if self.sky_is_new {
+            self.volume.relight(&self.sky, self.sky.sun * light.sun)?;
+        }
         self.choose_jobs(&light, eye);
+        Ok(())
     }
 
     fn choose_jobs(&mut self, light: &Light, eye: Vec3) {
@@ -515,6 +550,13 @@ impl Environment {
                 .collect();
             self.table = ProbeTable::new(&places);
         }
+        if changed || self.sky_is_new {
+            for (i, probe) in self.probes.iter().enumerate() {
+                let open_field = [Vec4::new(0.5, 0.0, 0.5, 0.0), self.sky.open_field()];
+                let [open, light] = self.volume.at(probe.place).unwrap_or(open_field);
+                (self.table.open[i], self.table.light[i]) = (open, light);
+            }
+        }
     }
 
     pub fn lighting<'a>(&'a self, light: &'a Light) -> Lighting<'a> {
@@ -522,6 +564,7 @@ impl Environment {
             light,
             sky: &self.sky,
             probes: &self.table,
+            volume: self.volume.place(),
             sun_disc: true,
             set: self.set,
         }
@@ -545,6 +588,7 @@ impl Environment {
         let mut view = self.view.take();
         let result = passes.group("reflections", |passes| {
             if self.sky_is_new {
+                self.volume.upload(passes);
                 self.upload_sky(passes);
                 passes.barrier(&[
                     Use::ComputeBuffers,

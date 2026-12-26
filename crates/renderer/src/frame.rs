@@ -14,6 +14,8 @@ pub(crate) const FOLIAGE: usize = 2;
 pub(crate) const BLEND: usize = 3;
 /// Matches `MAX_CASCADES` in scene.glsl.
 pub(crate) const MAX_CASCADES: usize = 4;
+/// Matches `MAX_BLOCKERS` in scene.glsl.
+pub(crate) const MAX_BLOCKERS: usize = 4;
 /// Matches `MAX_PROBES` in scene.glsl.
 pub(crate) const MAX_PROBES: usize = 63;
 /// Matches `PROBE_GRID` in scene.glsl.
@@ -31,6 +33,38 @@ pub struct Instance<'a> {
     pub fixed: bool,
 }
 
+/// A box around a thing that moves, whose shade no baked light can know. Matches `Blocker` in scene.glsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Blocker {
+    /// From the world to the box's middle, where the axes are those of the box. Rows without the last one.
+    pub to_box: [Vec4; 3],
+    /// w is 0 if there is no such thing.
+    pub half_size: Vec4,
+}
+
+impl Blocker {
+    fn new(instance: &Instance) -> Option<Self> {
+        let to_model = instance
+            .model
+            .to_world(&Mat4::IDENTITY, instance.transforms);
+        let start = (Vec3::MAX, Vec3::MIN);
+        let corners = instance
+            .model
+            .meshes()
+            .filter(|(_, item)| item.bucket != BLEND);
+        let (low, high) = corners.fold(start, |(low, high), (_, item)| {
+            let Bounds { center, half_size } = item.bounds.transformed(&to_model[item.node]);
+            (low.min(center - half_size), high.max(center + half_size))
+        });
+        let middle = Mat4::from_translation((low + high) / 2.0);
+        (low.x < high.x).then(|| Self {
+            to_box: rows(&(instance.root * middle).inverse()),
+            half_size: ((high - low) / 2.0).extend(1.0),
+        })
+    }
+}
+
 /// Matches `View` in scene.glsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -42,7 +76,8 @@ pub(crate) struct View {
     pub perspective: u32,
     /// World size of a pixel. For shadows only.
     pub texel: f32,
-    pub unused: u32,
+    /// How many metres the depth goes from 0 to 1. For shadows only.
+    pub reach: f32,
 }
 
 /// Matches `Frame` in scene.glsl.
@@ -51,16 +86,23 @@ pub(crate) struct View {
 pub(crate) struct FrameData {
     pub views: [View; 1 + MAX_CASCADES],
     pub pyramid_matrix: Mat4,
+    pub motion_matrices: [Mat4; 2],
     pub eye: Vec4,
     pub forward: Vec4,
     pub right: Vec4,
     pub up: Vec4,
     pub sun_direction: Vec4,
     pub sun: Vec4,
-    pub harmonics: [Vec4; 9],
+    pub above: [Vec4; 9],
+    pub land: [Vec4; 2],
     pub ground: Vec4,
     pub haze: Vec4,
     pub wind: Vec4,
+    pub wind_before: Vec4,
+    pub transforms_before: [u32; 4],
+    pub volume_corner: Vec4,
+    pub volume_cells: [u32; 4],
+    pub blockers: [Blocker; MAX_BLOCKERS],
     pub buffers: Addresses,
     pub first_block: [u32; BUCKETS + 1],
     pub has_pyramid: u32,
@@ -72,7 +114,9 @@ pub(crate) struct FrameData {
     pub grass_reach: f32,
     pub exposure: f32,
     pub near: f32,
-    pub unused: u32,
+    pub temporal: u32,
+    pub has_history: u32,
+    pub turn: f32,
     pub probes: ProbeTable,
 }
 
@@ -81,6 +125,9 @@ pub(crate) struct FrameData {
 #[derive(Clone, Copy)]
 pub(crate) struct ProbeTable {
     pub places: [Vec4; MAX_PROBES],
+    /// How open the places are and how bright, see `GpuVolume::at`.
+    pub open: [Vec4; MAX_PROBES],
+    pub light: [Vec4; MAX_PROBES],
     pub cells: [u32; PROBE_GRID * PROBE_GRID],
     /// The corner of the grid, 1 / the size of a cell, and 1 if there are any probes.
     pub grid: Vec4,
@@ -100,16 +147,19 @@ pub(crate) struct Addresses {
     pub blocks: vk::DeviceAddress,
     pub totals: vk::DeviceAddress,
     pub draws: vk::DeviceAddress,
+    /// Of the light volume.
+    pub bricks: vk::DeviceAddress,
 }
 
 // A size without padding, which also proves that there is none between the members.
 const _: () = assert!(
     size_of::<FrameData>()
         == size_of::<[View; 1 + MAX_CASCADES]>()
-            + 64
-            + 18 * 16
-            + 10 * 8
-            + (BUCKETS + 1 + 11) * 4
+            + 3 * 64
+            + 24 * 16
+            + size_of::<[Blocker; MAX_BLOCKERS]>()
+            + 11 * 8
+            + (BUCKETS + 1 + 13) * 4
             + size_of::<ProbeTable>()
 );
 unsafe impl Plain for FrameData {}
@@ -142,6 +192,8 @@ pub(crate) struct Objects {
     pub first_block: [u32; BUCKETS + 1],
     /// Everything is within these corners.
     pub corners: (Vec3, Vec3),
+    /// Of the first things that move.
+    pub blockers: [Blocker; MAX_BLOCKERS],
 }
 
 impl Objects {
@@ -182,11 +234,17 @@ impl Objects {
         if corners.0.x > corners.1.x {
             corners = (eye, eye);
         }
+        let mut blockers = [Blocker::default(); MAX_BLOCKERS];
+        let moving = instances.iter().filter(|instance| !instance.fixed);
+        for (entry, blocker) in blockers.iter_mut().zip(moving.filter_map(Blocker::new)) {
+            *entry = blocker;
+        }
         Self {
             objects,
             transforms,
             first_block,
             corners,
+            blockers,
         }
     }
 }

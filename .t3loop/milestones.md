@@ -58,7 +58,7 @@ Exit criteria:
 - The user accepted the new pictures, which replace the references.
 
 ## M8: 3D trackside objects
-Status: active
+Status: done
 Exit criteria:
 - All of Magione's 842 trackside trees are 3D models with leaves, wind and light through the leaves.
   None is a card or a picture of a tree, at any distance.
@@ -69,7 +69,7 @@ Exit criteria:
 - On a track without rules, objects that are not recognised stay as they are.
 
 ## M9: Shadows, occlusion and anti-aliasing
-Status: planned
+Status: active
 Exit criteria:
 - Shadows are sharp at the contact and softer with distance, and small gaps under objects are dark.
 - Sky visibility is baked per track, cached on disk, and used for ambient light and reflections.

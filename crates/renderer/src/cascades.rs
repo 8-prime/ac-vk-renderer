@@ -72,6 +72,7 @@ pub(crate) fn cascades(
             matrix: projection * to_light,
             scale: 1.0 / texel,
             texel,
+            reach: back - front,
             ..Default::default()
         }
     })

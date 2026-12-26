@@ -174,7 +174,7 @@ fn car_on_track() {
         return;
     }
     let mut offscreen = Offscreen::new(960, 540);
-    let (ground, _) = Track::load(&offscreen.renderer, &track(&assets)).unwrap();
+    let (ground, _) = Track::load(&mut offscreen.renderer, &track(&assets)).unwrap();
     let model = load(&offscreen, &Files::car(&car(&assets), Some(SKIN)).unwrap());
     let transforms = model.transforms();
 
@@ -228,7 +228,7 @@ fn car_on_track() {
             let (sunny, shady) = (without.brightness(x, y), with.brightness(x, y));
             // Darker, but not black, as there is ambient light. The windows count too, on both
             // sides.
-            if distance < 4. && shady * 5 < sunny * 4 && shady * 4 > sunny {
+            if distance < 4. && shady * 5 < sunny * 4 && shady * 8 > sunny {
                 *(if away(x, y) > 0. {
                     &mut away_from_sun
                 } else {
@@ -268,7 +268,7 @@ fn the_state_places_car_and_camera() {
     let (track, car) = (track(&assets), car(&assets));
     let (mut world, log) = World::load(renderer, &track, &car, Some(SKIN)).unwrap();
     assert!(log.iter().any(|line| line.starts_with("car: ")), "{log:?}");
-    let (ground, _) = Track::load(&offscreen.renderer, &track).unwrap();
+    let (ground, _) = Track::load(&mut offscreen.renderer, &track).unwrap();
     let model = load(&offscreen, &Files::car(&car, Some(SKIN)).unwrap());
     let mut transforms = model.transforms();
 

@@ -17,6 +17,7 @@ pub mod scene;
 mod storage;
 mod triangle;
 mod view;
+pub mod volume;
 
 pub use ash;
 pub use commands::Commands;
@@ -29,6 +30,7 @@ pub use model::Model;
 pub use renderer::{Occlusion, Output, SceneRenderer, Settings};
 pub use storage::MAX_LODS;
 pub use triangle::Triangle;
+pub use volume::LightVolume;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;

@@ -12,6 +12,7 @@ const uint BUCKETS = 4;
 const uint NO_MESH = ~0u;
 const uint MAX_PROBES = 63;
 const uint PROBE_GRID = 32;
+const uint MAX_BLOCKERS = 4;
 
 struct Lod {
     uint first_index;
@@ -145,14 +146,22 @@ struct Draw {
     uint object;
 };
 
+// A box around a thing that moves.
+struct Blocker {
+    // From the world to the box's middle.
+    Transform to_box;
+    // w is 0 if there is none.
+    vec4 half_size;
+};
+
 struct View {
     mat4 matrix;
     // Pixels for one metre, at a distance of one metre if it is a perspective view.
     float scale;
     uint perspective;
-    // World size of a pixel. For shadows only.
+    // World size of a pixel, and how many metres the depth goes from 0 to 1. For shadows only.
     float texel;
-    uint unused;
+    float reach;
 };
 
 layout(buffer_reference, std430) readonly buffer Meshes { Mesh at[]; };
@@ -166,12 +175,15 @@ layout(buffer_reference, std430) buffer Selected { uint at[]; };
 layout(buffer_reference, std430) buffer Blocks { Block at[]; };
 layout(buffer_reference, std430) buffer Totals { Total at[]; };
 layout(buffer_reference, std430) buffer Draws { Draw at[]; };
+layout(buffer_reference, std430) readonly buffer Bricks { uint at[]; };
 
 layout(buffer_reference, std430) readonly buffer Frame {
     // The camera, then the shadow cascades.
     View views[1 + MAX_CASCADES];
     // The camera's matrix when the depth pyramid was made.
     mat4 pyramid_matrix;
+    // The camera's matrix, and that of the last frame, without the shift that each frame has.
+    mat4 motion_matrices[2];
     vec4 eye;
     // From the eye to the middle of the picture, and from there to its right and upper edge.
     vec4 forward;
@@ -181,13 +193,22 @@ layout(buffer_reference, std430) readonly buffer Frame {
     vec4 sun_direction;
     // The light of the sun on a surface that faces it. Its strength outside of the atmosphere is 4.
     vec4 sun;
-    // The light of the sky and the land on white matt surfaces, as spherical harmonics.
-    vec4 harmonics[9];
+    // The light of an open sky on white matt surfaces, as spherical harmonics.
+    vec4 above[9];
+    // That of the land, on an open field: a value, and what is added for a normal that points up.
+    vec4 land[2];
     vec4 ground;
     // The loss of light in haze per metre, and 1 / the height over which haze thins out.
     vec4 haze;
     // Its velocity, and the time in w.
     vec4 wind;
+    vec4 wind_before;
+    // x: how many transforms further on those of the last frame are.
+    uvec4 transforms_before;
+    // See volume.rs. The last number of `volume_cells` is 0 if there is none.
+    vec4 volume_corner;
+    uvec4 volume_cells;
+    Blocker blockers[MAX_BLOCKERS];
     Meshes meshes;
     Materials materials;
     Leaves leaves;
@@ -198,6 +219,7 @@ layout(buffer_reference, std430) readonly buffer Frame {
     Blocks blocks;
     Totals totals;
     Draws draws;
+    Bricks bricks;
     // The first block of each bucket, and the number of all blocks.
     uint first_block[BUCKETS + 1];
     // 0 if there is no pyramid of an earlier frame.
@@ -213,9 +235,16 @@ layout(buffer_reference, std430) readonly buffer Frame {
     float grass_reach;
     float exposure;
     float near;
-    uint unused;
+    // 1 if pictures are blended over time, and if there is an earlier one.
+    uint temporal;
+    uint has_history;
+    // Another number from 0 to 1 in each frame, or always 0.
+    float turn;
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
+    // How much of the sky they see, and how bright the things around them are.
+    vec4 probe_open[MAX_PROBES];
+    vec4 probe_light[MAX_PROBES];
     // For each cell of a grid over the ground: the closest probes, a byte each, 255 for none.
     uint probe_cells[PROBE_GRID * PROBE_GRID];
     // The corner of the grid, 1 / the size of a cell, and whether there are any probes.
@@ -239,3 +268,11 @@ vec3 transform_point(Transform t, vec3 p) {
 vec3 transform_vector(Transform t, vec3 v) {
     return vec3(dot(t.rows[0].xyz, v), dot(t.rows[1].xyz, v), dot(t.rows[2].xyz, v));
 }
+
+// A number from 0 to 1 that differs between neighbours, and from frame to frame if they are blended.
+#ifndef OWN_CONSTANTS
+float pixel_pattern(vec2 pixel) {
+    float number = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    return frame.temporal != 0 ? fract(number + frame.turn) : number;
+}
+#endif

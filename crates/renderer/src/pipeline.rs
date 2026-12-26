@@ -23,6 +23,8 @@ pub(crate) struct PipelineDesc<'a> {
     /// Back faces are those that are clockwise on the screen.
     pub cull_back: bool,
     pub color: Option<vk::Format>,
+    /// A second target.
+    pub more_color: Option<vk::Format>,
     pub depth: Option<Depth>,
     /// The colour is already multiplied with its alpha.
     pub alpha_blend: bool,
@@ -166,15 +168,17 @@ fn create(
     // The target's alpha keeps the value it was cleared to: many opaque textures use theirs for
     // something else.
     let rgb = vk::ColorComponentFlags::R | vk::ColorComponentFlags::G | vk::ColorComponentFlags::B;
-    let attachments = [vk::PipelineColorBlendAttachmentState::default()
+    let attachment = vk::PipelineColorBlendAttachmentState::default()
         .blend_enable(desc.alpha_blend)
         .src_color_blend_factor(vk::BlendFactor::ONE)
         .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-        .color_write_mask(rgb)];
+        .color_write_mask(rgb);
+    let formats: Vec<_> = desc.color.into_iter().chain(desc.more_color).collect();
+    let attachments = vec![attachment; formats.len()];
     let mut blend = vk::PipelineColorBlendStateCreateInfo::default();
     if desc.color.is_some() {
         blend = blend.attachments(&attachments);
-        rendering = rendering.color_attachment_formats(desc.color.as_slice());
+        rendering = rendering.color_attachment_formats(&formats);
     }
     let dynamic = vk::PipelineDynamicStateCreateInfo::default()
         .dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
