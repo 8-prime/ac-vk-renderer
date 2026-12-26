@@ -59,8 +59,9 @@ M8 goes on branch `m8-trackside`, which exists. Start with T-060.
 ## Iteration 3 of the loop "Renderer improvements" (2026-12-26)
 Worked on: T-060 to T-069
 Outcome: continue
-Notes: M8 is built on branch `m8-trackside` (D-029, D-030, D-031), as a PR waiting for the user's review. T-070 is
-deferred. T-071 and T-051 need the user's benchmark run.
+Notes: M8 is built on branch `m8-trackside` (D-029, D-030, D-031). The user accepted the look and merged PR #8.
+T-070 is deferred. T-071 and T-051 stay open, as the user still cannot reach the PC: remind them at the end of M9.
+M9 goes on branch `m9-shadows-aa`, which exists. Start with T-072.
 - `docs/assets.md` has the assets and the rules for tracks, `docs/renderer.md` how plants are drawn.
 - Magione: 902 trees (the prototype found 842), 36,254 far trees, 480,129 tufts of grass.
 - Rail test: rays from AC's crests hit our face within 2 cm in 96 % of cases. The rest is at 109 ends and corners,
