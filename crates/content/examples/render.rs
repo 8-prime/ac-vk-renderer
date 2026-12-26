@@ -7,10 +7,10 @@ use std::time::Instant;
 
 use acvk_content::Result;
 use acvk_content::models::Files;
-use acvk_content::world::reflection_places;
+use acvk_content::world::{Track, reflection_places};
 use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec3};
-use acvk_renderer::scene::{Camera, Light, Sky};
+use acvk_renderer::scene::{Camera, Light, Sky, Wind};
 use acvk_renderer::{
     Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Model, Occlusion, Output,
     SceneRenderer, Settings,
@@ -31,6 +31,7 @@ fn main() -> Result<()> {
     let (mut fov, mut heading, mut size) = (45.0_f32, 0.0_f32, (1280, 720));
     let mut light = Light::default();
     let mut probes = 4;
+    let mut wind = Wind::default();
     let mut settings = Settings::default();
     while let Some(name) = args.next() {
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
@@ -65,6 +66,15 @@ fn main() -> Result<()> {
                     _ => return Err("--occlusion off, fast or fine".into()),
                 }
             }
+            // In seconds, for a wind of 5 m/s.
+            "--time" => {
+                wind = Wind {
+                    velocity: Vec3::new(4.0, 0.0, 3.0),
+                    time: value.parse()?,
+                }
+            }
+            "--leaf-size" => settings.leaf_size = value.parse()?,
+            "--grass-reach" => settings.grass_reach = value.parse()?,
             "--samples" => settings.samples = value.parse()?,
             "--shadow-size" => settings.shadow_size = value.parse()?,
             "--lod-error" => settings.lod_error = value.parse()?,
@@ -104,23 +114,23 @@ fn main() -> Result<()> {
         Ok(model)
     };
     let places = track.as_deref().map(|t| reflection_places(Path::new(t)));
-    let track = track.map(|t| load("track", Files::track(Path::new(&t))?));
+    let start = Instant::now();
+    let track = track.map(|t| -> Result<Track> {
+        let (track, log) = Track::load(&renderer, Path::new(&t))?;
+        println!("{}\n{:?}", log.join("\n"), start.elapsed());
+        Ok(track)
+    });
     let car = car.map(|c| load("car", Files::car(Path::new(&c), skin.as_deref())?));
     let (track, car) = (track.transpose()?, car.transpose()?);
     let place = Mat4::from_translation(at) * Mat4::from_rotation_y(heading.to_radians());
-    let mut instances = Vec::new();
-    let transforms = [&track, &car].map(|m| m.as_ref().map(Model::transforms).unwrap_or_default());
-    for (model, root, transforms, fixed) in [
-        (&track, Mat4::IDENTITY, &transforms[0], true),
-        (&car, place, &transforms[1], false),
-    ] {
-        instances.extend(model.as_ref().map(|model| Instance {
-            model,
-            root,
-            transforms,
-            fixed,
-        }));
-    }
+    let mut instances = track.as_ref().map(Track::instances).unwrap_or_default();
+    let transforms = car.as_ref().map(Model::transforms).unwrap_or_default();
+    instances.extend(car.as_ref().map(|model| Instance {
+        model,
+        root: place,
+        transforms: &transforms,
+        fixed: false,
+    }));
 
     let image = Image::new(
         &device,
@@ -135,6 +145,7 @@ fn main() -> Result<()> {
         renderer.set_probes(&places.unwrap_or_default())?;
         renderer.catch_up(probes);
     }
+    renderer.set_wind(wind);
     let camera = Camera::look_at(eye, target, fov.to_radians());
     let mut commands = Commands::new(&device)?;
     let start = Instant::now();

@@ -7,6 +7,8 @@ pub mod kn5;
 pub mod lod;
 mod materials;
 pub mod models;
+pub mod plants;
+mod rails;
 pub mod world;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

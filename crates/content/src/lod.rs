@@ -148,6 +148,7 @@ mod tests {
                     normal,
                     uv: at / 32.,
                     tangent: Vec3::X,
+                    sway: Default::default(),
                 });
                 if x < 32 && z < 32 {
                     let i = z * 33 + x;

@@ -9,6 +9,9 @@ use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 
 use crate::kn5::{Blend, Kind, Kn5, Material, Mesh, Node};
+use crate::plants::cards::{self, Card, PlacedTree, TreeRule};
+use crate::plants::{Pictures, forest, grass};
+use crate::rails::{self, RailRule, Strip, Version};
 use crate::{Result, dds, ini, lod, materials};
 
 /// Files that models are made from. Must live as long as the models' data, which borrows from it.
@@ -16,6 +19,17 @@ pub struct Files {
     kn5: Vec<(Vec<u8>, Mat4)>,
     /// Replace textures of the same name. Names are in lower case.
     textures: HashMap<String, Vec<u8>>,
+    /// Which of the pictures of trees on a track we know.
+    trees: Vec<TreeRule>,
+    rails: Vec<RailRule>,
+}
+
+/// A track with plants of its own.
+pub struct TrackData<'a> {
+    /// With grass and distant forests.
+    pub model: ModelData<'a>,
+    pub(crate) trees: Vec<PlacedTree>,
+    pub remarks: Vec<String>,
 }
 
 impl Files {
@@ -41,6 +55,8 @@ impl Files {
         Ok(Self {
             kn5: vec![(read(&model)?, Mat4::IDENTITY)],
             textures,
+            trees: Vec::new(),
+            rails: Vec::new(),
         })
     }
 
@@ -50,9 +66,12 @@ impl Files {
         for (path, transform) in track_models(directory)? {
             kn5.push((read(&path)?, transform));
         }
+        let name = directory.file_name().unwrap_or_default().to_string_lossy();
         Ok(Self {
             kn5,
             textures: HashMap::new(),
+            trees: cards::rules(&name.to_lowercase()),
+            rails: rails::rules(&name.to_lowercase()),
         })
     }
 
@@ -64,6 +83,53 @@ impl Files {
         }
         lod::add(&mut builder.model);
         Ok((builder.model, builder.remarks))
+    }
+
+    /// The track with real plants in place of AC's pictures of them. Pictures that we do not know stay.
+    pub fn track_with_plants(&self, pictures: &Pictures) -> Result<TrackData<'_>> {
+        let mut builder = Builder {
+            cards: Some(Cards {
+                rules: &self.trees,
+                trees: vec![Vec::new(); self.trees.len()],
+                grass: Vec::new(),
+                rail_rules: &self.rails,
+                rails: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        for (data, transform) in &self.kn5 {
+            builder.add(&Kn5::parse(data)?, *transform, &self.textures);
+        }
+        let Builder {
+            mut model,
+            mut remarks,
+            cards,
+            ..
+        } = builder;
+        let cards = cards.expect("set above");
+        rails::add(&mut model, &cards.rails);
+        lod::add(&mut model);
+        grass::add(&mut model, &cards.grass);
+        let mut trees = Vec::new();
+        for (rule, cards) in self.trees.iter().zip(&cards.trees) {
+            let found = cards::trees(cards, rule);
+            remarks.push(format!(
+                "{} trees from {} pictures",
+                found.len(),
+                cards.len()
+            ));
+            if rule.far {
+                forest::add(&mut model, &found, pictures);
+            } else {
+                trees.extend(found);
+            }
+        }
+        remarks.push(format!("{} tufts of grass", cards.grass.len()));
+        Ok(TrackData {
+            model,
+            trees,
+            remarks,
+        })
     }
 }
 
@@ -116,6 +182,29 @@ const MARKERS: [&str; 6] = [
 struct Builder<'a> {
     model: ModelData<'a>,
     remarks: Vec<String>,
+    /// If pictures of plants are collected and not added to the model.
+    cards: Option<Cards<'a>>,
+    /// What the materials of the current file are.
+    replaced: Vec<Replaced>,
+}
+
+struct Cards<'a> {
+    rules: &'a [TreeRule],
+    /// For each rule.
+    trees: Vec<Vec<Card>>,
+    grass: Vec<Card>,
+    rail_rules: &'a [RailRule],
+    rails: Vec<Strip>,
+}
+
+#[derive(Clone, Copy)]
+enum Replaced {
+    None,
+    Grass,
+    /// By the number of the rule.
+    Tree(usize),
+    /// If the distances fit too.
+    Rail(usize),
 }
 
 impl<'a> Builder<'a> {
@@ -134,8 +223,23 @@ impl<'a> Builder<'a> {
             loaded: HashMap::new(),
         };
 
+        self.replaced.clear();
         let first_material = self.model.materials.len();
         for material in &kn5.materials {
+            let rules = self.cards.as_ref().map_or(&[][..], |cards| cards.rules);
+            let rule = rules.iter().position(|rule| rule.is_for(&material.name));
+            self.replaced.push(match rule {
+                Some(rule) => Replaced::Tree(rule),
+                None if material.shader == "ksGrass" => Replaced::Grass,
+                None => {
+                    let rules = self
+                        .cards
+                        .as_ref()
+                        .map_or(&[][..], |cards| cards.rail_rules);
+                    let rule = rules.iter().position(|rule| rule.has(&material.name));
+                    rule.map_or(Replaced::None, Replaced::Rail)
+                }
+            });
             let material = self.material(material, &mut textures);
             self.model.materials.push(material);
         }
@@ -175,6 +279,37 @@ impl<'a> Builder<'a> {
 
     fn mesh(&mut self, mesh: &Mesh, node: usize, first_material: usize) {
         let model = &mut self.model;
+        if let Some(cards) = &mut self.cards {
+            let mut to_world = Mat4::IDENTITY;
+            let mut at = Some(node);
+            while let Some(node) = at {
+                to_world = model.nodes[node].transform * to_world;
+                at = model.nodes[node].parent;
+            }
+            let to_world = |place| to_world.transform_point3(place);
+            match self.replaced[mesh.material] {
+                Replaced::Grass => {
+                    cards.grass.extend(cards::cards(mesh, to_world));
+                    return;
+                }
+                Replaced::Tree(rule) => {
+                    cards.trees[rule].extend(cards::cards(mesh, to_world));
+                    return;
+                }
+                Replaced::Rail(rule) => {
+                    let distances = (mesh.lod_in, mesh.lod_out);
+                    match cards.rail_rules[rule].version(distances) {
+                        Some(Version::Near) => {
+                            cards.rails.extend(rails::strips(mesh, to_world));
+                            return;
+                        }
+                        Some(Version::Far) => return,
+                        None => {}
+                    }
+                }
+                Replaced::None => {}
+            }
+        }
         model.meshes.push(scene::Mesh {
             node,
             material: first_material + mesh.material,
@@ -316,4 +451,149 @@ struct Textures<'a> {
     /// Indices in the model, by the name and whether the texture is read as a colour. `None` if it
     /// cannot be used.
     loaded: HashMap<(String, bool), Option<usize>>,
+}
+
+/// With AC's files. The tests in `tests/` look at pictures of them.
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use acvk_renderer::scene::FoliageKind;
+
+    use super::*;
+
+    fn magione() -> Option<Files> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ac/content");
+        if !root.is_dir() {
+            eprintln!("skipped: assets/ac is empty");
+            return None;
+        }
+        Some(Files::track(&root.join("tracks/magione")).unwrap())
+    }
+
+    /// The triangles of the meshes that `wanted` picks by the material's name and the distances. Nodes do not
+    /// move anything on this track.
+    fn triangles(model: &ModelData, wanted: impl Fn(&scene::Mesh) -> bool) -> Vec<[Vec3; 3]> {
+        let meshes = model.meshes.iter().filter(|mesh| wanted(mesh));
+        let corners = meshes.flat_map(|mesh| {
+            let triangles = model.indices[mesh.index_range()].as_chunks::<3>().0;
+            triangles.iter().map(|triangle| {
+                triangle.map(|i| model.vertices[(mesh.first_vertex + i) as usize].position)
+            })
+        });
+        corners.collect()
+    }
+
+    /// The way along a ray to the first triangle.
+    fn hit(from: Vec3, way: Vec3, triangles: &[[Vec3; 3]], near: &[u32]) -> Option<f32> {
+        let hits = near.iter().filter_map(|i| {
+            let [a, b, c] = triangles[*i as usize];
+            let normal = (b - a).cross(c - a);
+            let along = (a - from).dot(normal) / way.dot(normal);
+            let at = from + way * along;
+            let inside = [(a, b), (b, c), (c, a)]
+                .iter()
+                .all(|(a, b)| (*b - *a).cross(at - *a).dot(normal) >= -1e-9);
+            (along.is_finite() && along >= 0.0 && inside).then_some(along)
+        });
+        hits.min_by(f32::total_cmp)
+    }
+
+    #[test]
+    fn magione_has_no_pictures_of_plants() {
+        let Some(files) = magione() else { return };
+        let data = files.track_with_plants(&Pictures::none()).unwrap();
+        // Fewer were counted by hand, from above. Some of those are two trees that stand close.
+        assert!(
+            (842..950).contains(&data.trees.len()),
+            "{}",
+            data.trees.len()
+        );
+        for tree in &data.trees {
+            assert!((1.0..40.0).contains(&tree.height), "{tree:?}");
+        }
+        let species: HashSet<_> = data.trees.iter().map(|tree| tree.species as u32).collect();
+        assert_eq!(species.len(), 5);
+        let count = |kind: fn(&FoliageKind) -> usize| {
+            let kinds = data.model.foliage.iter().map(|foliage| kind(&foliage.kind));
+            kinds.sum::<usize>()
+        };
+        let far = count(|kind| match kind {
+            FoliageKind::Trees { seeds, .. } => seeds.len(),
+            _ => 0,
+        });
+        let grass = count(|kind| match kind {
+            FoliageKind::Grass { seeds, .. } => seeds.len(),
+            _ => 0,
+        });
+        assert!(far > 30_000 && grass > 400_000, "{far} far, {grass} grass");
+
+        // No mesh is left that shows them.
+        let (original, _) = files.model().unwrap();
+        let names: Vec<String> = files
+            .kn5
+            .iter()
+            .flat_map(|(data, _)| Kn5::parse(data).unwrap().materials)
+            .map(|material| format!("{} {}", material.shader, material.name))
+            .collect();
+        let pictures = |model: &ModelData| {
+            let shows = |mesh: &&scene::Mesh| {
+                names
+                    .get(mesh.material)
+                    .is_some_and(|name| name.starts_with("ksGrass") || name.contains(" Trees"))
+            };
+            model.meshes.iter().filter(shows).count()
+        };
+        assert!(pictures(&original) > 50);
+        assert_eq!(pictures(&data.model), 0);
+    }
+
+    #[test]
+    fn magiones_rails_are_where_the_game_has_them() {
+        let Some(files) = magione() else { return };
+        let (original, _) = files.model().unwrap();
+        let ours = files.track_with_plants(&Pictures::none()).unwrap().model;
+        let names: Vec<String> = files
+            .kn5
+            .iter()
+            .flat_map(|(data, _)| Kn5::parse(data).unwrap().materials)
+            .map(|material| material.name)
+            .collect();
+        let old = triangles(&original, |mesh| {
+            names[mesh.material] == "guardrails" && mesh.distances == (0.0, 100.0)
+        });
+        let node = ours.nodes.iter().position(|node| node.name == "rails");
+        let new = triangles(&ours, |mesh| Some(mesh.node) == node && mesh.cast_shadows);
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let cell = |place: Vec3| (place.x.floor() as i32, place.z.floor() as i32);
+        for (i, [a, b, c]) in new.iter().enumerate() {
+            let low = cell(a.min(*b).min(*c) - 0.2);
+            let high = cell(a.max(*b).max(*c) + 0.2);
+            for x in low.0..=high.0 {
+                for z in low.1..=high.1 {
+                    cells.entry((x, z)).or_default().push(i as u32);
+                }
+            }
+        }
+        let (mut good, mut bad) = (0, 0);
+        for [a, b, c] in &old {
+            let normal = (b - a).cross(c - a);
+            let high = a.y.max(b.y).max(c.y) - a.y.min(b.y).min(c.y);
+            // The crests, which stand upright. The flat backs do as well, but are as high as the rail.
+            if normal.length() < 0.01 || normal.normalize().y.abs() > 0.1 || high > 0.15 {
+                continue;
+            }
+            let normal = normal.normalize().with_y(0.0).normalize();
+            for part in [0.1, 0.5, 0.9] {
+                let place = a.lerp(b.lerp(*c, part), 0.5);
+                let near = cells.get(&cell(place)).map_or(&[][..], |list| list);
+                match hit(place + normal * 0.1, -normal, &new, near) {
+                    Some(way) if (way - 0.1).abs() < 0.02 => good += 1,
+                    _ => bad += 1,
+                }
+            }
+        }
+        // The rest are the ends, at about 100 places, which we bend on our own.
+        assert!(good > 90_000 && bad * 20 < good, "{good} good, {bad} bad");
+    }
 }

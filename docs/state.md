@@ -12,7 +12,7 @@ draws. The code is in `crates/state`; the test app is the first writer (`--drive
 |      0 | u32          | version, now 1. 0 means that nothing was written yet.                |
 |      4 | u32          | sequence. Odd while a write is going on.                             |
 |      8 | u32          | the game's frame number, for logs only                               |
-|     12 | u32          | reserved, 0                                                          |
+|     12 | float        | seconds of the game's time, which moves the plants. 0 if unknown.    |
 |     16 | 3 floats     | camera position                                                      |
 |     28 | 3 floats     | camera forward, any length                                           |
 |     40 | 3 floats     | camera up                                                            |

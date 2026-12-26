@@ -1,8 +1,9 @@
 //! A car on a track, placed as the game says.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use acvk_renderer::scene::{Camera, Light};
+use acvk_renderer::scene::{Camera, Light, ModelData, Wind};
 use acvk_renderer::{Instance, Model, SceneRenderer};
 use acvk_state::{Car, State, Transform};
 use glam::{Mat4, Vec3};
@@ -10,13 +11,108 @@ use glam::{Mat4, Vec3};
 use crate::Result;
 use crate::ai_line::AiLine;
 use crate::models::Files;
+use crate::plants::{Pictures, Random, Species, tree};
 
 /// In the order of `acvk_state::Car::wheels`.
 const WHEELS: [&str; 4] = ["LF", "RF", "LR", "RR"];
 
+/// A track in GPU memory, with its trees.
+pub struct Track {
+    model: Model,
+    transforms: Vec<Mat4>,
+    /// Models of trees, and where each of them stands.
+    trees: Vec<(Model, Vec<Mat4>)>,
+}
+
+/// How many different trees of a species there are.
+fn variants(species: Species) -> u32 {
+    match species {
+        Species::Round | Species::Layered => 4,
+        _ => 2,
+    }
+}
+
+impl Track {
+    /// Also returns lines for a log.
+    pub fn load(renderer: &SceneRenderer, directory: &Path) -> Result<(Self, Vec<String>)> {
+        let files = Files::track(directory)?;
+        let pictures = Pictures::load();
+        let data = files.track_with_plants(&pictures)?;
+        let mut log = vec![describe("track", &data.model)];
+        log.extend(data.remarks.iter().map(|remark| format!("track: {remark}")));
+        log.push(match pictures.directory() {
+            Some(directory) => format!("track: textures from {}", directory.display()),
+            None => "track: no textures for trees, run scripts/setup-assets.sh".into(),
+        });
+        let model = Model::new(renderer, &data.model)?;
+
+        // Which tree stands where depends on the place alone.
+        let mut places = BTreeMap::<_, Vec<_>>::new();
+        for tree in &data.trees {
+            let mut random =
+                Random::new(tree.place.x.to_bits() ^ tree.place.z.to_bits().rotate_left(9));
+            let variant = (random.next() * variants(tree.species) as f32) as u32;
+            let turned = random.between(0.0, std::f32::consts::TAU);
+            let list = places.entry((tree.species, variant)).or_default();
+            list.push((tree.place, tree.height, turned));
+        }
+        let mut trees = Vec::new();
+        let grown: Vec<_> = std::thread::scope(|scope| {
+            let pictures = &pictures;
+            let threads = places
+                .keys()
+                .map(|(species, variant)| scope.spawn(move || tree(*species, *variant, pictures)));
+            let threads: Vec<_> = threads.collect();
+            let grown = threads.into_iter().map(|thread| thread.join());
+            grown.map(|tree| tree.expect("no panic")).collect()
+        });
+        for ((data, height), places) in grown.iter().zip(places.values()) {
+            let roots = places.iter().map(|(place, wanted, turned)| {
+                Mat4::from_translation(*place)
+                    * Mat4::from_rotation_y(*turned)
+                    * Mat4::from_scale(Vec3::splat(wanted / height))
+            });
+            trees.push((Model::new(renderer, data)?, roots.collect()));
+        }
+        let track = Self {
+            transforms: model.transforms(),
+            model,
+            trees,
+        };
+        Ok((track, log))
+    }
+
+    pub fn instances(&self) -> Vec<Instance<'_>> {
+        let track = Instance {
+            model: &self.model,
+            root: Mat4::IDENTITY,
+            transforms: &self.transforms,
+            fixed: true,
+        };
+        let trees = self.trees.iter().flat_map(|(model, roots)| {
+            roots.iter().map(|root| Instance {
+                model,
+                root: *root,
+                transforms: &[Mat4::IDENTITY],
+                fixed: true,
+            })
+        });
+        std::iter::once(track).chain(trees).collect()
+    }
+}
+
+/// A line for a log.
+fn describe(what: &str, data: &ModelData) -> String {
+    format!(
+        "{what}: {} meshes, {} triangles, {} textures",
+        data.meshes.len(),
+        data.triangles(),
+        data.textures.len()
+    )
+}
+
 pub struct World {
-    track: Model,
-    track_transforms: Vec<Mat4>,
+    track: Track,
     car: Model,
     car_transforms: Vec<Mat4>,
     wheels: [Wheel; 4],
@@ -34,7 +130,8 @@ struct Wheel {
 pub struct View<'a> {
     pub camera: Camera,
     pub light: Light,
-    pub instances: [Instance<'a>; 2],
+    pub instances: Vec<Instance<'a>>,
+    pub wind: Wind,
 }
 
 /// Places along the line that the game's own drivers take, where a renderer should capture what
@@ -63,20 +160,12 @@ impl World {
         car: &Path,
         skin: Option<&str>,
     ) -> Result<(Self, Vec<String>)> {
-        let mut log = Vec::new();
-        let mut load = |what: &str, files: Files| -> Result<Model> {
-            let (data, remarks) = files.model()?;
-            log.push(format!(
-                "{what}: {} meshes, {} triangles, {} textures",
-                data.meshes.len(),
-                data.triangles(),
-                data.textures.len()
-            ));
-            log.extend(remarks.iter().map(|remark| format!("{what}: {remark}")));
-            Model::new(renderer, &data)
-        };
-        let track = load("track", Files::track(track_directory)?)?;
-        let car = load("car", Files::car(car, skin)?)?;
+        let (track, mut log) = Track::load(renderer, track_directory)?;
+        let files = Files::car(car, skin)?;
+        let (data, remarks) = files.model()?;
+        log.push(describe("car", &data));
+        log.extend(remarks.iter().map(|remark| format!("car: {remark}")));
+        let car = Model::new(renderer, &data)?;
         let wheels = WHEELS.map(|wheel| {
             let nodes = |kinds: &[&str]| {
                 let names = kinds.iter().map(|kind| format!("{kind}_{wheel}"));
@@ -91,7 +180,6 @@ impl World {
         log.push(format!("track: {} places for reflections", places.len()));
         renderer.set_probes(&places)?;
         let world = Self {
-            track_transforms: track.transforms(),
             car_transforms: car.transforms(),
             track,
             car,
@@ -130,6 +218,13 @@ impl World {
                 self.car_transforms[*node] = rolling;
             }
         }
+        let mut instances = self.track.instances();
+        instances.push(Instance {
+            model: &self.car,
+            root: body,
+            transforms: &self.car_transforms,
+            fixed: false,
+        });
         let camera = &state.camera;
         View {
             camera: Camera {
@@ -140,20 +235,12 @@ impl World {
                 near: 0.1,
             },
             light: Light::default(),
-            instances: [
-                Instance {
-                    model: &self.track,
-                    root: Mat4::IDENTITY,
-                    transforms: &self.track_transforms,
-                    fixed: true,
-                },
-                Instance {
-                    model: &self.car,
-                    root: body,
-                    transforms: &self.car_transforms,
-                    fixed: false,
-                },
-            ],
+            instances,
+            // A light breeze.
+            wind: Wind {
+                velocity: Vec3::new(2.4, 0.0, 1.6),
+                time: state.time,
+            },
         }
     }
 }

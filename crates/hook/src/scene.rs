@@ -121,6 +121,7 @@ impl Scene {
 
     pub fn record(&mut self, commands: vk::CommandBuffer, image: &Image) -> Result<()> {
         let view = self.world.view(&self.state);
+        self.renderer.set_wind(view.wind);
         self.renderer.record(
             commands,
             image,

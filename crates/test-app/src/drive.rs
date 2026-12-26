@@ -55,7 +55,7 @@ pub fn state(frame: u32) -> State {
         version: VERSION,
         sequence: 0,
         frame,
-        reserved: 0,
+        time: frame as f32 / 60.0,
         camera: Camera {
             eye: eye.to_array(),
             forward: (car - eye).to_array(),
