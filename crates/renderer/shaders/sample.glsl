@@ -3,8 +3,10 @@ layout(set = 0, binding = 0) uniform sampler2D textures[];
 // Like texture(), but also right where `uv` is constant. lavapipe's anisotropic filter gives NaN
 // without a gradient.
 vec4 sample_map(uint map, vec2 uv) {
-    vec2 dx = dFdx(uv);
-    vec2 dy = dFdy(uv);
+    // Blended pictures have more samples, so they can show finer textures.
+    float finer = frame.temporal != 0 ? 0.7 : 1.0;
+    vec2 dx = dFdx(uv) * finer;
+    vec2 dy = dFdy(uv) * finer;
     if (max(dot(dx, dx), dot(dy, dy)) < 1e-20) {
         return textureLod(textures[nonuniformEXT(map)], uv, 0.0);
     }

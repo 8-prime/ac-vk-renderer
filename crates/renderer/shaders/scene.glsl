@@ -182,6 +182,8 @@ layout(buffer_reference, std430) readonly buffer Frame {
     View views[1 + MAX_CASCADES];
     // The camera's matrix when the depth pyramid was made.
     mat4 pyramid_matrix;
+    // The camera's matrix, and that of the last frame, without the shift that each frame has.
+    mat4 motion_matrices[2];
     vec4 eye;
     // From the eye to the middle of the picture, and from there to its right and upper edge.
     vec4 forward;
@@ -200,6 +202,9 @@ layout(buffer_reference, std430) readonly buffer Frame {
     vec4 haze;
     // Its velocity, and the time in w.
     vec4 wind;
+    vec4 wind_before;
+    // x: how many transforms further on those of the last frame are.
+    uvec4 transforms_before;
     // See volume.rs. The last number of `volume_cells` is 0 if there is none.
     vec4 volume_corner;
     uvec4 volume_cells;
@@ -230,7 +235,11 @@ layout(buffer_reference, std430) readonly buffer Frame {
     float grass_reach;
     float exposure;
     float near;
-    uint unused[3];
+    // 1 if pictures are blended over time, and if there is an earlier one.
+    uint temporal;
+    uint has_history;
+    // Another number from 0 to 1 in each frame, or always 0.
+    float turn;
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // How much of the sky they see, and how bright the things around them are.
@@ -259,3 +268,11 @@ vec3 transform_point(Transform t, vec3 p) {
 vec3 transform_vector(Transform t, vec3 v) {
     return vec3(dot(t.rows[0].xyz, v), dot(t.rows[1].xyz, v), dot(t.rows[2].xyz, v));
 }
+
+// A number from 0 to 1 that differs between neighbours, and from frame to frame if they are blended.
+#ifndef OWN_CONSTANTS
+float pixel_pattern(vec2 pixel) {
+    float number = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    return frame.temporal != 0 ? fract(number + frame.turn) : number;
+}
+#endif

@@ -435,6 +435,7 @@ impl Environment {
                 occlusion_culling: false,
                 occlusion: Occlusion::Off,
                 probe_sides: 0,
+                temporal: false,
                 output: Output::Scene,
             };
             let extent = vk::Extent2D {

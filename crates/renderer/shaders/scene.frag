@@ -46,11 +46,6 @@ vec3 bumped_normal(vec3 n, vec3 bumps) {
     return dot(mapped, mapped) < 1e-8 ? n : normalize(mapped);
 }
 
-// Another turn for each pixel, from 0 to 1, so that neighbours together have many different samples.
-float pixel_pattern() {
-    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-}
-
 // Spreads `count` points evenly over a disc.
 vec2 on_disc(int i, int count, float turn) {
     float angle = 2.39996323 * float(i) + 6.2831853 * turn;
@@ -112,7 +107,7 @@ float sunlight(vec3 place, vec3 n, float facing) {
     const float FADE = 0.1;
     // The largest place that the filter can handle.
     float limit = 1.0 - 4.0 / textureSize(shadow_map, 0).x;
-    float turn = pixel_pattern();
+    float turn = pixel_pattern(gl_FragCoord.xy);
     float lit = 0.0;
     float weight = 1.0;
     // The first map that has the point is the finest one.

@@ -63,3 +63,17 @@ Notes: M4 is done on branch `m4-draw-filter` (D-013), as a PR waiting for the us
   with no hook installed yet. Not reproduced in about 520 launches. Suspected, not shown: Wine's
   desktop closing between two tests. If it returns, try keeping one Wine window open in
   `test-wine.sh`. The full suite passed when run again.
+
+## Iteration 5 (2026-12-24)
+Worked on: T-017 to T-027
+Outcome: continue
+Notes: M5 is done on branch `m5-kn5-renderer` (D-014, D-015, D-016), as a PR waiting for the user's
+merge. That merge is the last open point of the definition of done; then report `complete`.
+- Demo: `scripts/demo.sh`. Follow-up notes for real AC: `docs/real-ac.md`.
+- `crates/e2e/tests/scene.rs` compares the app's frames with a native render of the same state.
+- lavapipe's anisotropic filter gives NaN (black) where the uv is constant. All material textures
+  go through `sample_map` in `sample.glsl` for this reason.
+- Pictures from assets are compared with `out/reference/`, which is local and made by the first
+  run. After an intended change, look at the new pictures and use `ACVK_BLESS=1`.
+- `kn5_info --details` and `render` (examples of `acvk-content`) are the tools to inspect models.
+- The test flake noted in iteration 4 did not occur.

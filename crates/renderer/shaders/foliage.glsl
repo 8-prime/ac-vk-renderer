@@ -71,14 +71,17 @@ uint drawn_items(Mesh mesh, Transform to_world, uint view) {
     return uint(ceil(min(share, 1.0) * float(mesh.items))) * mesh.seeds;
 }
 
+// `Frame::wind`, or that of the last frame.
+vec4 wind;
+
 // Where the wind moves a point of a plant that stands at `root`. `amount` and `phase` are those of `Sway`.
 vec3 swayed(vec3 place, vec2 root, float amount, float phase) {
-    float speed = length(frame.wind.xz);
+    float speed = length(wind.xz);
     if (amount <= 0.0 || speed < 1e-3) {
         return place;
     }
-    vec2 along = frame.wind.xz / speed;
-    float time = frame.wind.w;
+    vec2 along = wind.xz / speed;
+    float time = wind.w;
     // Gusts travel with the wind.
     float way = dot(root, along);
     float gust = 0.6 + 0.25 * sin(0.7 * time - 0.07 * way) + 0.15 * sin(1.7 * time - 0.19 * way);

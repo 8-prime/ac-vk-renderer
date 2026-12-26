@@ -31,6 +31,9 @@ pub struct Settings {
     /// Leave out what is hidden behind other things. Only tests turn this off.
     pub occlusion_culling: bool,
     pub occlusion: Occlusion,
+    /// Blend each picture with the earlier ones. Fine things flicker less, but it needs memory and time, and fast
+    /// things get a bit softer.
+    pub temporal: bool,
     /// Each frame captures so many sides of the cubes that reflections come from, until all are done.
     pub probe_sides: u32,
     pub output: Output,
@@ -62,6 +65,7 @@ impl Default for Settings {
             grass_reach: 100.0,
             occlusion_culling: true,
             occlusion: Occlusion::Fine,
+            temporal: false,
             probe_sides: 1,
             output: Output::Scene,
         }

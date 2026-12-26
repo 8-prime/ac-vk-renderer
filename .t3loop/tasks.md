@@ -102,14 +102,14 @@
 - [!] T-071 Ask the user for a benchmark run with trees and grass, and tune to the target (blocked: needs a run on the user's PC)
 
 ## M9: Shadows, occlusion and anti-aliasing
-- [ ] T-072 Soften shadows with distance from the caster, and add contact shadows
-- [ ] T-073 Bake sky visibility per track on the CPU, cached on disk with a key of its inputs
+- [x] T-072 Soften shadows with distance from the caster, and add contact shadows
+- [x] T-073 Bake sky visibility per track on the CPU, cached on disk with a key of its inputs
   - The prototype's ray caster in `out/prototype/src/main.rs` shows the effect.
-- [ ] T-074 Bake probes for bounced light that can be relit for any sun position
-- [ ] T-075 Use both in ambient light and reflections, for track, trees and the moving car
-- [ ] T-076 Add optional temporal anti-aliasing on top of MSAA, with motion vectors for wind and wheels
-- [ ] T-077 Measure shimmer in a slow camera video, before and after
-- [ ] T-078 Show the user the views and a video
+- [x] T-074 Bake probes for bounced light that can be relit for any sun position
+- [x] T-075 Use both in ambient light and reflections, for track, trees and the moving car
+- [x] T-076 Add optional temporal anti-aliasing on top of MSAA, with motion vectors for wind and wheels
+- [x] T-077 Measure shimmer in a slow camera video, before and after
+- [~] T-078 Show the user the views and a video
 
 ## M10: Reflections, wet road and night
 - [ ] T-079 Render a live cubemap around the car, a few faces per frame, and reflect it in paint and glass

@@ -86,6 +86,7 @@ pub(crate) struct View {
 pub(crate) struct FrameData {
     pub views: [View; 1 + MAX_CASCADES],
     pub pyramid_matrix: Mat4,
+    pub motion_matrices: [Mat4; 2],
     pub eye: Vec4,
     pub forward: Vec4,
     pub right: Vec4,
@@ -97,6 +98,8 @@ pub(crate) struct FrameData {
     pub ground: Vec4,
     pub haze: Vec4,
     pub wind: Vec4,
+    pub wind_before: Vec4,
+    pub transforms_before: [u32; 4],
     pub volume_corner: Vec4,
     pub volume_cells: [u32; 4],
     pub blockers: [Blocker; MAX_BLOCKERS],
@@ -111,7 +114,9 @@ pub(crate) struct FrameData {
     pub grass_reach: f32,
     pub exposure: f32,
     pub near: f32,
-    pub unused: [u32; 3],
+    pub temporal: u32,
+    pub has_history: u32,
+    pub turn: f32,
     pub probes: ProbeTable,
 }
 
@@ -150,8 +155,8 @@ pub(crate) struct Addresses {
 const _: () = assert!(
     size_of::<FrameData>()
         == size_of::<[View; 1 + MAX_CASCADES]>()
-            + 64
-            + 22 * 16
+            + 3 * 64
+            + 24 * 16
             + size_of::<[Blocker; MAX_BLOCKERS]>()
             + 11 * 8
             + (BUCKETS + 1 + 13) * 4

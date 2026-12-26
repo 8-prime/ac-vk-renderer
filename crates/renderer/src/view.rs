@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ash::vk;
 use glam::camera::rh;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::atmosphere::{HAZE_HEIGHT, SkyLight, haze_loss};
 use crate::buffer::bytes;
@@ -26,6 +26,7 @@ const NORMAL_FORMAT: vk::Format = vk::Format::A2B10G10R10_UNORM_PACK32;
 const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 /// How much is open, and whether nothing close is before the sun.
 const OCCLUSION_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const MOTION_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const PYRAMID_FORMAT: vk::Format = vk::Format::R32_SFLOAT;
 /// Enough for pictures of 32768 pixels.
 const MAX_PYRAMID_LEVELS: usize = 15;
@@ -77,7 +78,7 @@ impl Layouts {
         let target = layout(&[
             (vk::DescriptorType::COMBINED_IMAGE_SAMPLER, fragment),
             (texture, compute),
-            (texture, fragment),
+            (texture, fragment | compute),
             (texture, fragment | compute),
             (texture, fragment),
             (image, compute),
@@ -85,8 +86,9 @@ impl Layouts {
             (texture, compute),
             (image, compute),
             (texture, fragment),
+            (texture, compute),
         ])?;
-        let step = layout(&[(texture, compute), (image, compute)])?;
+        let step = layout(&[(texture, fragment | compute), (image, compute)])?;
         let constants = [vk::PushConstantRange {
             stage_flags: CONSTANT_STAGES,
             offset: 0,
@@ -130,6 +132,21 @@ pub(crate) struct SceneView {
     pyramid_matrix: Option<Mat4>,
     /// That of the frame that was uploaded last.
     matrix: Mat4,
+    before: Option<Before>,
+    /// The same for the frame that was uploaded last.
+    next: Option<Before>,
+    /// Counts the frames, if they are blended.
+    number: u32,
+}
+
+/// What blending needs to know of the last frame.
+struct Before {
+    /// Without the shift.
+    matrix: Mat4,
+    wind: Vec4,
+    transforms: Vec<[Vec4; 3]>,
+    /// Of the images in `Targets::blended`.
+    image: usize,
 }
 
 struct Pipelines {
@@ -144,6 +161,10 @@ struct Pipelines {
     pyramid: Owned<vk::Pipeline>,
     pyramid_from_depth: Owned<vk::Pipeline>,
     output: Owned<vk::Pipeline>,
+    /// Blends with the earlier frames, and shows the result.
+    temporal: Option<[Owned<vk::Pipeline>; 2]>,
+    /// How blended surfaces move.
+    motion: [Owned<vk::Pipeline>; 1],
 }
 
 /// Images of the size of the picture, and the descriptor sets for them.
@@ -153,6 +174,10 @@ struct Targets {
     light: Image,
     normals: Multisampled,
     depth: Image,
+    /// How things move, and the last two blended pictures.
+    temporal: Option<(Image, [Image; 2])>,
+    /// For each of the blended pictures: the other one, and itself to write.
+    blend: Vec<vk::DescriptorSet>,
     /// Before and after smoothing. Of one pixel if there is no occlusion.
     occlusion: [Image; 2],
     pyramid: Image,
@@ -255,6 +280,13 @@ fn depth_target(view: vk::ImageView, clear: Option<f32>) -> vk::RenderingAttachm
         })
 }
 
+/// For testing depth without a change.
+fn tested(view: vk::ImageView) -> vk::RenderingAttachmentInfo<'static> {
+    depth_target(view, None)
+        .image_layout(vk::ImageLayout::DEPTH_READ_ONLY_OPTIMAL)
+        .store_op(vk::AttachmentStoreOp::NONE)
+}
+
 impl SceneView {
     pub fn new(
         device: &Arc<Device>,
@@ -312,6 +344,9 @@ impl SceneView {
             targets,
             pyramid_matrix: None,
             matrix: Mat4::IDENTITY,
+            before: None,
+            next: None,
+            number: 0,
         })
     }
 
@@ -336,6 +371,7 @@ impl SceneView {
                 (&self.shadow, *self.shadow_sampler),
             )?;
             self.pyramid_matrix = None;
+            self.before = None;
         }
         Ok(())
     }
@@ -354,12 +390,54 @@ impl SceneView {
         wind: &Wind,
         instances: &[Instance],
     ) -> Result<vk::DeviceAddress> {
-        let objects = Objects::collect(instances, camera.eye);
+        let mut objects = Objects::collect(instances, camera.eye);
+        if self.settings.temporal {
+            self.number = self.number.wrapping_add(1);
+            self.add_last_transforms(&mut objects);
+        }
         self.culling.prepare(&objects)?;
         let frame = self.frame_data(camera, lighting, wind, &objects);
         self.matrix = frame.views[0].matrix;
         self.culling.upload(passes, &frame, &objects);
+        if self.settings.temporal {
+            let mut transforms = objects.transforms;
+            transforms.truncate(transforms.len() / 2);
+            self.next = Some(Before {
+                matrix: frame.motion_matrices[0],
+                wind: frame.wind,
+                transforms,
+                image: 0,
+            });
+        }
         Ok(self.culling.constants(0).frame)
+    }
+
+    /// Puts the transforms of the last frame behind those of this one.
+    fn add_last_transforms(&self, objects: &mut Objects) {
+        let now = &mut objects.transforms;
+        let last = self.before.as_ref().map(|before| &before.transforms);
+        // If models came or went, nobody knows which ones belong together.
+        let last = last.filter(|last| last.len() == now.len()).cloned();
+        let last = last.unwrap_or_else(|| now.clone());
+        now.extend(last);
+    }
+
+    /// How far the picture is shifted in this frame, in pixels, so that the blended ones have more samples.
+    fn shift(&self) -> Vec2 {
+        if !self.settings.temporal {
+            return Vec2::ZERO;
+        }
+        // The numbers of J. Halton for the bases 2 and 3.
+        let number = |base: u32| {
+            let (mut rest, mut part, mut sum) = (self.number % 16 + 1, 1.0, 0.0);
+            while rest > 0 {
+                part /= base as f32;
+                sum += (rest % base) as f32 * part;
+                rest /= base;
+            }
+            sum
+        };
+        Vec2::new(number(2), number(3)) - 0.5
     }
 
     /// Draws what was uploaded.
@@ -378,12 +456,7 @@ impl SceneView {
         let shadow = &self.shadow;
         passes.run("shadows", &[Use::DrawBuffers, Use::Depth(shadow)], || {
             for (i, view) in shadow.parts.iter().enumerate() {
-                self.begin(
-                    commands,
-                    None,
-                    depth_target(*view, Some(1.0)),
-                    shadow.extent,
-                );
+                self.begin(commands, &[], depth_target(*view, Some(1.0)), shadow.extent);
                 let (view, selection) = (1 + i as u32, SHADOWS + i as u32);
                 self.draw_buckets(commands, view, selection, 0, &self.pipelines.shadow);
                 unsafe { raw.cmd_end_rendering(commands) };
@@ -397,12 +470,31 @@ impl SceneView {
             normals,
             resolved,
         ];
+        let mut uses = uses.to_vec();
+        uses.extend(
+            targets
+                .temporal
+                .iter()
+                .map(|(motion, _)| Use::Color(motion)),
+        );
         let depth_pass = |selection, clear: bool| {
             let normals = targets
                 .normals
                 .attachment(clear.then_some(Vec3::ZERO), !clear);
             let depth = depth_target(targets.depth.view, clear.then_some(0.0));
-            self.begin(commands, Some(normals), depth, targets.extent);
+            let motion = targets.temporal.as_ref().map(|(motion, _)| {
+                vk::RenderingAttachmentInfo::default()
+                    .image_view(motion.view)
+                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(if clear {
+                        vk::AttachmentLoadOp::CLEAR
+                    } else {
+                        vk::AttachmentLoadOp::LOAD
+                    })
+                    .store_op(vk::AttachmentStoreOp::STORE)
+            });
+            let colors: Vec<_> = std::iter::once(normals).chain(motion).collect();
+            self.begin(commands, &colors, depth, targets.extent);
             self.draw_buckets(commands, 0, selection, 0, &self.pipelines.depth);
             unsafe { raw.cmd_end_rendering(commands) };
         };
@@ -411,6 +503,28 @@ impl SceneView {
         // The pyramid's shaders use other push constants.
         culling.second(passes, layout, pyramid);
         passes.run("depth", &uses, || depth_pass(SECOND, false));
+        if let Some((motion, _)) = &targets.temporal {
+            let uses = [
+                Use::DrawBuffers,
+                Use::DepthTest(&targets.depth),
+                Use::Color(motion),
+            ];
+            passes.run("depth", &uses, || {
+                let motion = vk::RenderingAttachmentInfo::default()
+                    .image_view(motion.view)
+                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::STORE);
+                self.begin(
+                    commands,
+                    &[motion],
+                    tested(targets.depth.view),
+                    targets.extent,
+                );
+                self.draw_buckets(commands, 0, VISIBLE, BLEND, &self.pipelines.motion);
+                unsafe { raw.cmd_end_rendering(commands) };
+            });
+        }
         self.occlusion(passes);
 
         // The shader names the occlusion even where it does not read it.
@@ -428,10 +542,8 @@ impl SceneView {
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .load_op(vk::AttachmentLoadOp::DONT_CARE)
                 .store_op(vk::AttachmentStoreOp::STORE);
-            let depth = depth_target(targets.depth.view, None)
-                .image_layout(vk::ImageLayout::DEPTH_READ_ONLY_OPTIMAL)
-                .store_op(vk::AttachmentStoreOp::NONE);
-            self.begin(commands, Some(light), depth, targets.extent);
+            let depth = tested(targets.depth.view);
+            self.begin(commands, &[light], depth, targets.extent);
             self.draw_buckets(commands, 0, VISIBLE, 0, &self.pipelines.solid);
             self.push_constants(commands, 0, *self.pipelines.sky);
             unsafe { raw.cmd_draw(commands, 3, 1, 0, 0) };
@@ -440,6 +552,57 @@ impl SceneView {
         });
         if self.settings.occlusion_culling {
             self.pyramid_matrix = Some(self.matrix);
+        }
+        self.blend(passes);
+    }
+
+    /// Blends the picture with the last one, into the image that is not that.
+    fn blend(&mut self, passes: &mut Passes) {
+        let Some((pipelines, (motion, blended))) = self
+            .pipelines
+            .temporal
+            .as_ref()
+            .zip(self.targets.temporal.as_ref())
+        else {
+            return;
+        };
+        let commands = passes.commands;
+        let last = self.before.as_ref().map(|before| before.image);
+        let image = last.map_or(0, |last| 1 - last);
+        let old = Use::Compute(&blended[1 - image]);
+        if last.is_some() {
+            passes.keep(Use::Fragment(&blended[1 - image]));
+        }
+        let uses = [
+            Use::ComputeBuffers,
+            Use::Compute(&self.targets.light),
+            Use::Compute(motion),
+            old,
+            Use::Storage(&blended[image]),
+        ];
+        let vk::Extent2D { width, height } = self.targets.extent;
+        passes.run("temporal", &uses, || unsafe {
+            let raw = &self.device.raw;
+            let point = vk::PipelineBindPoint::COMPUTE;
+            raw.cmd_bind_pipeline(commands, point, *pipelines[0]);
+            self.bind_blend(commands, point, image);
+            let constants = [self.culling.constants(0)];
+            let (layout, stages) = (*self.layouts.pipeline, CONSTANT_STAGES);
+            raw.cmd_push_constants(commands, layout, stages, 0, bytes(&constants));
+            raw.cmd_dispatch(commands, width.div_ceil(8), height.div_ceil(8), 1);
+        });
+        if let Some(next) = &mut self.next {
+            next.image = image;
+        }
+        self.before = self.next.take();
+    }
+
+    fn bind_blend(&self, commands: vk::CommandBuffer, point: vk::PipelineBindPoint, image: usize) {
+        let sets = [self.targets.blend[image]];
+        let layout = *self.layouts.pipeline;
+        unsafe {
+            let raw = &self.device.raw;
+            raw.cmd_bind_descriptor_sets(commands, point, layout, 2, &sets, &[]);
         }
     }
 
@@ -489,9 +652,14 @@ impl SceneView {
         let half = (camera.fov / 2.0).tan();
         let [right, up] = [to_view.row(0), to_view.row(1)].map(|row| row.truncate());
         let sun = light.sun_direction.normalize_or(Vec3::Y);
+        // In clip space, where the picture is 2 wide.
+        let shift = self.shift() * 2.0 / Vec2::new(extent.width as f32, extent.height as f32);
+        let motion_matrix = projection * to_view;
+        let before = self.before.as_ref();
+        let wind = wind.velocity.with_y(0.0).extend(wind.time);
         let mut views = [View::default(); 1 + MAX_CASCADES];
         views[0] = View {
-            matrix: projection * to_view,
+            matrix: Mat4::from_translation(shift.extend(0.0)) * projection * to_view,
             scale: extent.height as f32 / (2.0 * half),
             perspective: 1,
             ..Default::default()
@@ -508,6 +676,10 @@ impl SceneView {
         FrameData {
             views,
             pyramid_matrix: self.pyramid_matrix.unwrap_or_default(),
+            motion_matrices: [
+                motion_matrix,
+                before.map_or(motion_matrix, |before| before.matrix),
+            ],
             eye: camera.eye.extend(1.0),
             sun_direction: sun.extend(f32::from(u8::from(lighting.sun_disc))),
             forward: forward.extend(0.0),
@@ -521,7 +693,9 @@ impl SceneView {
                 Sky::Clear { haze } => haze_loss(haze).extend(1e-3 / HAZE_HEIGHT),
                 Sky::Even(_) => Vec4::ZERO,
             },
-            wind: wind.velocity.with_y(0.0).extend(wind.time),
+            wind,
+            wind_before: before.map_or(wind, |before| before.wind),
+            transforms_before: [(objects.transforms.len() / 2) as u32, 0, 0, 0],
             volume_corner: lighting.volume.corner,
             volume_cells: lighting.volume.cells,
             blockers: objects.blockers,
@@ -533,7 +707,9 @@ impl SceneView {
             lod_error: self.settings.lod_error,
             leaf_size: self.settings.leaf_size,
             grass_reach: self.settings.grass_reach,
-            unused: [0; 3],
+            temporal: self.settings.temporal.into(),
+            has_history: before.is_some().into(),
+            turn: (self.number % 1024) as f32 * 0.618_034 % 1.0,
             exposure: sky.exposure() * 2_f32.powf(light.exposure),
             near: camera.near,
             has_occlusion: self.pipelines.occlusion.is_some().into(),
@@ -565,7 +741,7 @@ impl SceneView {
     fn begin(
         &self,
         commands: vk::CommandBuffer,
-        color: Option<vk::RenderingAttachmentInfo>,
+        colors: &[vk::RenderingAttachmentInfo],
         depth: vk::RenderingAttachmentInfo,
         extent: vk::Extent2D,
     ) {
@@ -577,7 +753,7 @@ impl SceneView {
         let info = vk::RenderingInfo::default()
             .render_area(area)
             .layer_count(1)
-            .color_attachments(color.as_slice())
+            .color_attachments(colors)
             .depth_attachment(&depth);
         let viewport = vk::Viewport {
             width: extent.width as f32,
@@ -651,6 +827,19 @@ impl SceneView {
     /// Turns the light into the picture that people see. It ends in the `GENERAL` layout.
     pub fn output(&self, passes: &mut Passes, image: &Image, shared: bool) {
         let commands = passes.commands;
+        if self.settings.output == Output::Scene
+            && let Some(before) = &self.before
+            && let Some((_, blended)) = &self.targets.temporal
+        {
+            let uses = [Use::Fragment(&blended[before.image])];
+            passes.run("output", &uses, || {
+                // The set of the other picture reads this one.
+                self.bind_blend(commands, vk::PipelineBindPoint::GRAPHICS, 1 - before.image);
+                self.draw_output(commands, image);
+                image.end_rendering(commands, shared);
+            });
+            return;
+        }
         let uses = [
             Use::DrawBuffers,
             Use::Fragment(&self.targets.light),
@@ -687,7 +876,11 @@ impl SceneView {
         unsafe {
             raw.cmd_begin_rendering(commands, &info);
             // Viewport and scissor are still those of the scene, which has the same size.
-            self.push_constants(commands, 0, *self.pipelines.output);
+            let pipeline = match &self.pipelines.temporal {
+                Some([_, output]) if self.settings.output == Output::Scene => output,
+                _ => &self.pipelines.output,
+            };
+            self.push_constants(commands, 0, **pipeline);
             raw.cmd_draw(commands, 3, 1, 0, 0);
             raw.cmd_end_rendering(commands);
         }
@@ -720,6 +913,23 @@ impl Targets {
             ..Default::default()
         };
         let depth = Image::new(device, &desc)?;
+        let temporal = if settings.temporal {
+            let motion = ImageDesc {
+                format: MOTION_FORMAT,
+                usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+                ..desc
+            };
+            let blended = ImageDesc {
+                format: COLOR_FORMAT,
+                samples: 1,
+                usage: vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+                ..desc
+            };
+            let new = |desc| Image::new(device, desc);
+            Some((new(&motion)?, [new(&blended)?, new(&blended)?]))
+        } else {
+            None
+        };
         let desc = ImageDesc {
             format: OCCLUSION_FORMAT,
             extent: match settings.occlusion {
@@ -760,17 +970,19 @@ impl Targets {
         let count = MAX_PYRAMID_LEVELS as u32;
         let sizes = [
             pool_size(vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 1),
-            pool_size(vk::DescriptorType::SAMPLED_IMAGE, 7 + count),
-            pool_size(vk::DescriptorType::STORAGE_IMAGE, 2 + count),
+            pool_size(vk::DescriptorType::SAMPLED_IMAGE, 8 + 2 + count),
+            pool_size(vk::DescriptorType::STORAGE_IMAGE, 2 + 2 + count),
         ];
         let info = vk::DescriptorPoolCreateInfo::default()
-            .max_sets(1 + count)
+            .max_sets(1 + 2 + count)
             .pool_sizes(&sizes);
         let target = *layouts.target;
-        let mut layouts = vec![*layouts.step; 1 + level_views.len()];
+        let blended = if settings.temporal { 2 } else { 0 };
+        let mut layouts = vec![*layouts.step; 1 + level_views.len() + blended];
         layouts[0] = target;
         let (pool, sets) = descriptor_sets(device, &info, &layouts)?;
-        let (set, levels) = (sets[0], sets[1..].to_vec());
+        let (blend, levels) = sets[1..].split_at(blended);
+        let (set, blend, levels) = (sets[0], blend.to_vec(), levels.to_vec());
 
         let write = |set, binding, kind, view, layout| {
             let images = [vk::DescriptorImageInfo::default()
@@ -800,6 +1012,13 @@ impl Targets {
         write(set, 7, texture, depth.view, read_depth);
         write(set, 8, storage, occlusion[1].view, general);
         write(set, 9, texture, shadow.view, read_depth);
+        if let Some((motion, blended)) = &temporal {
+            write(set, 10, texture, motion.view, read);
+            for (i, set) in blend.iter().enumerate() {
+                write(*set, 0, texture, blended[1 - i].view, read);
+                write(*set, 1, storage, blended[i].view, general);
+            }
+        }
         for (i, set) in levels.iter().enumerate() {
             let (view, layout) = match i {
                 0 => (depth.view, read_depth),
@@ -813,6 +1032,8 @@ impl Targets {
             light,
             normals,
             depth,
+            temporal,
+            blend,
             occlusion,
             pyramid,
             _pool: pool,
@@ -861,11 +1082,16 @@ impl Pipelines {
         let depth = PipelineDesc {
             layout,
             vertex: spirv!("scene.vert"),
-            fragment: Some(spirv!("depth.frag")),
+            fragment: Some(if settings.temporal {
+                spirv!("depth_motion.frag")
+            } else {
+                spirv!("depth.frag")
+            }),
             bindings: &bindings,
             attributes: &attributes,
             cull_back: true,
             color: Some(NORMAL_FORMAT),
+            more_color: settings.temporal.then_some(MOTION_FORMAT),
             depth: Some(depth_state),
             samples: settings.samples,
             ..Default::default()
@@ -887,6 +1113,7 @@ impl Pipelines {
             fragment: Some(spirv!("scene.frag")),
             constants: [false, multisampled, true],
             color: Some(COLOR_FORMAT),
+            more_color: None,
             depth: test(vk::CompareOp::GREATER_OR_EQUAL),
             ..depth
         };
@@ -917,6 +1144,7 @@ impl Pipelines {
             // Thin parts are not closed, so both sides count.
             cull_back: false,
             color: None,
+            more_color: None,
             depth: Some(Depth {
                 format: DEPTH_FORMAT,
                 compare: vk::CompareOp::LESS,
@@ -942,6 +1170,16 @@ impl Pipelines {
             constants: [settings.output == Output::Normals, false, false],
             color: Some(format),
             ..Default::default()
+        };
+        let motion = PipelineDesc {
+            fragment: Some(spirv!("motion.frag")),
+            color: Some(MOTION_FORMAT),
+            alpha_blend: false,
+            ..blend
+        };
+        let output_temporal = PipelineDesc {
+            fragment: Some(spirv!("output_temporal.frag")),
+            ..output
         };
         let from_depth: &[u8] = if multisampled {
             spirv!("pyramid_ms.comp")
@@ -999,6 +1237,19 @@ impl Pipelines {
             },
             pyramid: compute(spirv!("pyramid.comp"))?,
             pyramid_from_depth: compute(from_depth)?,
+            temporal: if settings.temporal {
+                Some([
+                    compute(if multisampled {
+                        spirv!("temporal_ms.comp")
+                    } else {
+                        spirv!("temporal.comp")
+                    })?,
+                    pipeline(&output_temporal)?,
+                ])
+            } else {
+                None
+            },
+            motion: [pipeline(&motion)?],
             output: pipeline(&output)?,
         })
     }

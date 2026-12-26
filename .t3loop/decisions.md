@@ -277,3 +277,21 @@ Status: accepted
 Context: Only a person can say what species a picture shows, and which steel parts are guardrails.
 Decision: `crates/content/tracks/<track>.ini`, built into the program. Grass is found by its shader on any track.
 Consequences: Without a file, trees and rails stay as AC has them.
+
+## D-032: Baked light as bricks of points, with patches that are lit again
+Date: 2026-12-26
+Status: accepted
+Context: Shade under trees, stands and roofs needs to know the sky from every place, for the car too, and bounced light
+must follow the sun. Vertices and textures of tracks are too irregular to keep this.
+Decision: Bricks of points near AC's line (`docs/renderer.md`). Our own ray caster in `content` bakes them on the CPU, without a
+dependency. The renderer only gets data, and lights the patches again on the CPU when the sun moves.
+Consequences: The first start with a track takes tens of seconds longer, later ones do not. About 50 MB on disk for Magione. Tracks
+without AC's line have no baked light. Walls thinner than about 2 m may leak.
+
+## D-033: Temporal anti-aliasing is a setting on top of MSAA
+Date: 2026-12-26
+Status: accepted
+Context: `goal.md` forbids that an effect is the only anti-aliasing and depends on earlier frames.
+Decision: `Settings::temporal`, off by default, with 4x MSAA in both cases. Blended surfaces that hide what is behind them write
+their motion too, as fences did smear without that.
+Consequences: Without it, leaves and thin wires still flicker a bit. The user can turn it on with `ACVK_TEMPORAL=1`.

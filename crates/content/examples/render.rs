@@ -73,6 +73,8 @@ fn main() -> Result<()> {
                     time: value.parse()?,
                 }
             }
+            // Blends some frames.
+            "--temporal" => settings.temporal = value.parse()?,
             "--leaf-size" => settings.leaf_size = value.parse()?,
             "--grass-reach" => settings.grass_reach = value.parse()?,
             "--samples" => settings.samples = value.parse()?,
@@ -154,8 +156,10 @@ fn main() -> Result<()> {
     let camera = Camera::look_at(eye, target, fov.to_radians());
     let mut commands = Commands::new(&device)?;
     let start = Instant::now();
-    commands.submit(|c| renderer.record(c, &image, &camera, &light, &instances, false))?;
-    commands.wait()?;
+    for _ in 0..if settings.temporal { 24 } else { 1 } {
+        commands.submit(|c| renderer.record(c, &image, &camera, &light, &instances, false))?;
+        commands.wait()?;
+    }
     println!("rendered in {:?}", start.elapsed());
     println!("{:#?}", renderer.statistics()?);
 

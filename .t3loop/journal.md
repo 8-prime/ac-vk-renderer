@@ -1,19 +1,5 @@
 # Journal
 
-## Iteration 5 (2026-12-24)
-Worked on: T-017 to T-027
-Outcome: continue
-Notes: M5 is done on branch `m5-kn5-renderer` (D-014, D-015, D-016), as a PR waiting for the user's
-merge. That merge is the last open point of the definition of done; then report `complete`.
-- Demo: `scripts/demo.sh`. Follow-up notes for real AC: `docs/real-ac.md`.
-- `crates/e2e/tests/scene.rs` compares the app's frames with a native render of the same state.
-- lavapipe's anisotropic filter gives NaN (black) where the uv is constant. All material textures
-  go through `sample_map` in `sample.glsl` for this reason.
-- Pictures from assets are compared with `out/reference/`, which is local and made by the first
-  run. After an intended change, look at the new pictures and use `ACVK_BLESS=1`.
-- `kn5_info --details` and `render` (examples of `acvk-content`) are the tools to inspect models.
-- The test flake noted in iteration 4 did not occur.
-
 ## Iteration 6 (2026-12-25)
 Worked on: planning with the user, no tasks
 Outcome: continue
@@ -71,3 +57,18 @@ M9 goes on branch `m9-shadows-aa`, which exists. Start with T-072.
 - Two models in one renderer get different blades, as the random numbers depend on the place in the seed buffer.
 - `scripts/test-wine.sh` takes 11 minutes now, 7 of them in `scene.rs`: the debug DLL loads Magione slowly there.
 - Loading Magione takes about 12 s in a release build. M9's cache on disk could hold the trees and rails too.
+
+## Iteration 4 of the loop "Renderer improvements" (2026-12-26)
+Worked on: T-072 to T-078
+Outcome: continue
+Notes: M9 is built on branch `m9-shadows-aa` (D-032, D-033).
+- `docs/renderer.md` describes the light volume, the cache, contact shadows and temporal anti-aliasing.
+- Baked light is in `~/.cache/ac-vk`. After a change in `bake/`, raise `VERSION` there or delete the files: old results
+  hid my changes once.
+- Flicker, from the `shimmer` example (4x MSAA, then temporal too): leaves 6.7 to 3.7, wires 0.69 to 0.39, grass 3.6 to 3.0,
+  a fence close by 4.4 to 4.2. In fast motion, temporal makes grass and asphalt softer.
+- The renderer lights the volume on the CPU whenever the sky is computed, so M10's thread for the sky must do that too.
+- `Blocker` boxes stand for the car's shade on the ground. M10's mirrors and live cubes can use `SceneView` as it is: temporal is
+  off for views other than the camera's.
+- Pictures are in `out/m9/`, with `shimmer.mp4` and `drive.mp4`. M8's references are in `out/reference-m8/`.
+- Never use `pkill -f` or `pgrep -f` with a pattern that is in the command itself: it finds its own shell.
