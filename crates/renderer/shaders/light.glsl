@@ -41,10 +41,11 @@ struct Arriving {
 
 const vec4 OPEN_FIELD = vec4(0.5, 0.0, 0.5, 0.0);
 
-// The texel of the light volume's textures for a place in a brick, from 0 to 1. `row` bricks are side by side.
-vec3 in_atlas(uint brick, uint row, float edge, vec3 part) {
+// Where a place in a brick, from 0 to 1, is in one of the light volume's textures. Matches `Atlas` in volume.rs.
+vec3 in_atlas(uint brick, ivec3 size, uint edge, vec3 part) {
+    uint row = uint(size.x) / edge;
     uvec3 at = uvec3(brick % row, brick / row % row, brick / (row * row));
-    return vec3(at) * edge + 0.5 + part * (edge - 1.0);
+    return (vec3(at * edge) + 0.5 + part * float(edge - 1u)) / vec3(size);
 }
 
 Arriving arriving_light(vec3 place) {
@@ -52,13 +53,17 @@ Arriving arriving_light(vec3 place) {
     uvec3 cells = frame.volume_cells.xyz;
     if (frame.volume_cells.w != 0 && all(greaterThanEqual(at, vec3(0.0))) && all(lessThan(at, vec3(cells)))) {
         uvec3 cell = uvec3(at);
-        uint brick = frame.bricks.at[(cell.z * cells.y + cell.y) * cells.x + cell.x];
-        if (brick != ~0u) {
+        // The lowest brick of the column, and which cells have one. See `Grid` in volume.rs.
+        uvec2 column = frame.columns.at[cell.z * cells.x + cell.x];
+        // Too large below the lowest one, as there are no negative numbers.
+        uint up = cell.y - (column.y & 0xffffu);
+        if (up < column.y >> 16) {
+            uint brick = column.x + up;
             vec3 part = at - vec3(cell);
-            vec3 texel = in_atlas(brick, 51, 5.0, part) / vec3(textureSize(light_volume[0], 0));
+            vec3 texel = in_atlas(brick, textureSize(light_volume[0], 0), 5u, part);
             vec4 open = textureLod(light_volume[0], texel, 0.0);
             open.yzw = (open.yzw * 255.0 - 128.0) / 254.0;
-            texel = in_atlas(brick, 85, 3.0, part) / vec3(textureSize(light_volume[1], 0));
+            texel = in_atlas(brick, textureSize(light_volume[1], 0), 3u, part);
             return Arriving(open, textureLod(light_volume[1], texel, 0.0),
                 textureLod(light_volume[2], texel, 0.0), textureLod(light_volume[3], texel, 0.0));
         }

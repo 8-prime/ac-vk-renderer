@@ -423,3 +423,13 @@ Decision: `graded` in `tone.glsl` brightens sunlit things more than shaded ones 
 light before it stays physical, and is what is compared with Blender. The gloss of asphalt is scaled to the same mean on all
 tracks, so that its glare is that of class R3. Paint on roads is brightened to 55 %. Kerbs and concrete are matt, by name.
 Consequences: Baked light is made again once per track, as colours of the ground have changed. Pictures are in `out/tone-and-roads/`.
+
+## D-047: The graphics card decides how large the light volume is
+Date: 2026-12-27
+Status: accepted
+Context: The Nordschleife had no baked light, as its bricks did not fit into textures of 256 texels, the least that Vulkan allows. The
+user wants it, but the renderer must go on working on weaker cards.
+Decision: Textures are as large as the bricks need. Before baking, the renderer asks the card what it can do. If that is too little,
+the volume gets narrower in two steps, and then goes away. The size of the card's memory counts, not what is free: otherwise a
+volume might not fit the next time and would be baked again. Trees are kept once each while baking.
+Consequences: All tracks bake once more, as the files have a new format. A height map as a cheap substitute is put off.

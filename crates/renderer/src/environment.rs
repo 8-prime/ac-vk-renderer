@@ -186,12 +186,12 @@ impl Drop for Environment {
     }
 }
 
-fn compute_sky(light: &Light, volume: &LightVolume) -> (SkyLight, Relit) {
+fn compute_sky(light: &Light, volume: &LightVolume, threads: usize) -> (SkyLight, Relit) {
     let sky = match light.sky {
         Sky::Real { haze, clouds } => SkyLight::new(light.sun_direction, haze, clouds),
         Sky::Even(even) => SkyLight::even(light.sun_direction, even),
     };
-    let relit = Relit::new(volume, &sky, sky.sun * light.sun);
+    let relit = Relit::new(volume, &sky, sky.sun * light.sun, threads);
     (sky, relit)
 }
 
@@ -502,6 +502,8 @@ impl Environment {
         const SKY_STEP: f32 = 0.1;
         /// And from here on, the old one is not good enough to wait for the new one.
         const SKY_JUMP: f32 = 1.5;
+        /// If the sun got so far before the last sky was finished, time passes quickly.
+        const SKY_LATE: f32 = 0.3;
         let light = Light {
             sun_direction: light.sun_direction.normalize_or(Vec3::Y),
             // It does not change the light.
@@ -511,9 +513,10 @@ impl Environment {
         self.volume.advance();
         // How far the sun is from where the sky was computed for.
         let off = self.known.map_or(f32::MAX, |known| moved(&known, &light));
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
         if off > SKY_JUMP {
             self.wait_for_sky();
-            let (sky, relit) = compute_sky(&light, &self.volume.volume());
+            let (sky, relit) = compute_sky(&light, &self.volume.volume(), threads);
             self.take_sky(light, sky, relit)?;
         } else if let Some(coming) = self.coming.take_if(|coming| coming.thread.is_finished()) {
             let done = coming.thread.join();
@@ -521,9 +524,15 @@ impl Environment {
             self.take_sky(coming.light, sky, relit)?;
         } else if off > SKY_STEP && self.coming.is_none() {
             let volume = self.volume.volume();
+            // For the longest tracks this takes seconds on one processor. The game needs them more.
+            let threads = if off > SKY_LATE {
+                threads
+            } else {
+                threads.div_ceil(4)
+            };
             self.coming = Some(Coming {
                 light,
-                thread: std::thread::spawn(move || compute_sky(&light, &volume)),
+                thread: std::thread::spawn(move || compute_sky(&light, &volume, threads)),
             });
         }
         // The sky changes slowly, but shadows would jump.

@@ -184,7 +184,7 @@ pub(crate) struct Addresses {
     pub totals: vk::DeviceAddress,
     pub draws: vk::DeviceAddress,
     /// Of the light volume.
-    pub bricks: vk::DeviceAddress,
+    pub columns: vk::DeviceAddress,
     /// See lamps.rs.
     pub lamps: vk::DeviceAddress,
     pub lamp_cells: vk::DeviceAddress,

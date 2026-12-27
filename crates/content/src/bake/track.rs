@@ -5,17 +5,19 @@ use std::time::Instant;
 
 use acvk_renderer::LightVolume;
 use acvk_renderer::scene::ModelData;
-use acvk_renderer::volume::{Patch, RAYS, ray_directions, sun_directions};
-use glam::{IVec3, Mat4, UVec3, Vec2, Vec3, Vec4};
+use acvk_renderer::volume::{Grid, Patch, RAYS, ray_directions, sun_directions};
+use glam::{IVec3, Mat4, Vec2, Vec3, Vec4};
 
-use super::bvh::Triangle;
 use super::solid::{Builder, Solid};
 use super::{Digest, cache, parallel};
 
-/// The volume ends so far from the line that cars drive, in metres.
-const REACH: f32 = 80.0;
-/// From here on it turns into an open field.
-const FADE: f32 = 55.0;
+/// The volume ends so far from the line that cars drive, in metres: the first of these with which it is not too large
+/// for the graphics card.
+const REACHES: [f32; 3] = [80.0, 60.0, 45.0];
+/// So far from its end it starts to turn into an open field, and so far from it, it is one.
+const FADE: [f32; 2] = [25.0, 12.0];
+/// Changes when the file of a volume does.
+const FORMAT: u32 = 2;
 /// Not higher over the lowest ground than this.
 const HIGHEST: f32 = 24.0;
 /// Room below and above surfaces. Points below a surface are filled from those above.
@@ -32,44 +34,16 @@ const INSIDE: f32 = 0.12;
 const EDGE: i32 = LightVolume::OPEN_EDGE as i32;
 const STEPS: i32 = EDGE - 1;
 
-/// Lines with more places than this belong to tracks that may be too large. That is found out before the leaves of a
-/// whole forest are looked at.
-const LONG: usize = 4000;
 /// Models at more places than this only count where they are close to the line.
 const MANY: usize = 300;
 
-/// Two crossed cards for each place of a model, that need no more bricks than the model itself.
-fn stand_ins(model: &ModelData, roots: &[Mat4], triangles: &mut Vec<Triangle>) {
-    let start = (Vec3::MAX, Vec3::MIN);
-    let (low, high) = model.leaves.iter().fold(start, |(low, high), leaf| {
-        (low.min(leaf.position), high.max(leaf.position))
-    });
-    if low.x > high.x {
-        return;
-    }
-    let wide = 0.35 * (high.x - low.x).min(high.z - low.z);
-    for root in roots {
-        for side in [Vec3::X, Vec3::Z] {
-            let corner =
-                |across: f32, y: f32| root.transform_point3(side * across * wide + Vec3::Y * y);
-            let [a, b, c, d] = [(-1.0, 0.0), (1.0, 0.0), (1.0, high.y), (-1.0, high.y)]
-                .map(|(across, y)| corner(across, y));
-            triangles.push(Triangle::new([a, b, c], 0));
-            triangles.push(Triangle::new([a, c, d], 0));
-        }
-    }
-}
-
-fn too_large(bricks: usize) -> String {
-    format!("no light volume, as one with {bricks} bricks is too large")
-}
-
 /// Models with all the places where they stand, and places along the track's line. Returns nothing if there is
-/// no line, and lines for a log. `name` is that of the file that keeps the result.
+/// no line, and lines for a log. `name` is that of the file that keeps the result. The volume has at most `most` bricks.
 pub fn light_volume(
     name: &str,
     models: &[(&ModelData, &[Mat4])],
     line: &[Vec3],
+    most: usize,
 ) -> (Option<LightVolume>, Vec<String>) {
     if line.is_empty() {
         return (
@@ -78,118 +52,136 @@ pub fn light_volume(
         );
     }
     let start = Instant::now();
-    let near = Line::new(line);
+    let near = Line::new(line, REACHES[0]);
     let mut builder = Builder::default();
-    for (i, (model, roots)) in models.iter().enumerate() {
+    for (model, roots) in models {
         // A forest has more trees than are worth a look. Those that are far away change little.
         if roots.len() > MANY {
-            let close = |root: &&Mat4| near.distance(root.w_axis.truncate()) < REACH;
+            let close = |root: &&Mat4| near.distance(root.w_axis.truncate()) < near.reach;
             let close: Vec<_> = roots.iter().filter(close).copied().collect();
             builder.add(model, &close);
         } else {
             builder.add(model, roots);
         }
-        if i == 0 && line.len() > LONG {
-            let mut triangles = builder.triangles().to_vec();
-            for (model, roots) in &models[1..] {
-                stand_ins(model, roots, &mut triangles);
-            }
-            let count = bricks(&triangles, &near).len();
-            if count > LightVolume::MAX_BRICKS {
-                return (None, vec![too_large(count)]);
-            }
-        }
     }
     let mut digest = Digest::new();
+    digest.add(FORMAT);
     builder.digest(&mut digest);
     builder.digest_colors(&mut digest);
     line.iter().for_each(|place| digest.add_vector(*place));
-    let cached = cache::load(name, &digest).and_then(|data| cache::from_bytes(&data));
-    // Earlier versions also kept volumes that are too large.
-    if let Some(volume) = cached.filter(|v| v.brick_count() <= LightVolume::MAX_BRICKS) {
-        let log = format!(
-            "light volume with {} bricks from the cache in {} ms",
+
+    let mut log = Vec::new();
+    for reach in REACHES {
+        let mut digest = digest;
+        digest.add(reach.to_bits());
+        let cached = cache::load(name, &digest).and_then(|data| cache::from_bytes(&data));
+        if let Some(volume) = cached.filter(|volume| volume.brick_count() <= most) {
+            log.push(format!(
+                "light volume with {} bricks up to {reach} m away from the cache in {} ms",
+                volume.brick_count(),
+                start.elapsed().as_millis()
+            ));
+            return (Some(volume), log);
+        }
+        let near = Line::new(line, reach);
+        let bricks = bricks(&builder, &near);
+        if bricks.len() > most {
+            log.push(format!(
+                "a light volume up to {reach} m away has {} bricks, but {most} is the most for this graphics card",
+                bricks.len()
+            ));
+            continue;
+        }
+        let volume = bake(builder, &near, &bricks);
+        log.push(format!(
+            "light volume with {} bricks up to {reach} m away, {} points and {} patches made in {} ms",
             volume.brick_count(),
+            volume.rays.len(),
+            volume.patches.len(),
             start.elapsed().as_millis()
+        ));
+        log.push(
+            match cache::store(name, &digest, &cache::to_bytes(&volume)) {
+                Ok(path) => format!("light volume kept in {}", path.display()),
+                Err(error) => format!("light volume not kept: {error}"),
+            },
         );
-        return (Some(volume), vec![log]);
+        return (Some(volume), log);
     }
-    let volume = match bake(builder, line) {
-        Ok(volume) => volume,
-        Err(error) => return (None, vec![error]),
-    };
-    let mut log = vec![format!(
-        "light volume with {} bricks, {} points and {} patches made in {} ms",
-        volume.brick_count(),
-        volume.rays.len(),
-        volume.patches.len(),
-        start.elapsed().as_millis()
-    )];
-    log.push(
-        match cache::store(name, &digest, &cache::to_bytes(&volume)) {
-            Ok(path) => format!("light volume kept in {}", path.display()),
-            Err(error) => format!("light volume not kept: {error}"),
-        },
-    );
-    (Some(volume), log)
+    log.push("no light volume, everything is lit as on an open field".into());
+    (None, log)
+}
+
+/// Of a grid as wide as the reach.
+fn cell(place: Vec3, reach: f32) -> (i32, i32) {
+    let cell = (place / reach).floor().as_ivec3();
+    (cell.x, cell.z)
 }
 
 /// Tells how far places are from the line, as seen from above.
 struct Line<'a> {
+    reach: f32,
     cells: HashMap<(i32, i32), Vec<&'a Vec3>>,
 }
 
 impl<'a> Line<'a> {
-    fn new(line: &'a [Vec3]) -> Self {
+    fn new(line: &'a [Vec3], reach: f32) -> Self {
         let mut cells = HashMap::<_, Vec<_>>::new();
         for place in line {
-            cells.entry(Self::cell(*place)).or_default().push(place);
+            cells.entry(cell(*place, reach)).or_default().push(place);
         }
-        Self { cells }
+        Self { reach, cells }
     }
 
-    fn cell(place: Vec3) -> (i32, i32) {
-        let cell = (place / REACH).floor().as_ivec3();
-        (cell.x, cell.z)
-    }
-
-    /// Up to `REACH`.
+    /// Up to `reach`.
     fn distance(&self, place: Vec3) -> f32 {
-        let (x, z) = Self::cell(place);
+        let (x, z) = cell(place, self.reach);
         let near = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x + i, z + j)));
         let near = near.filter_map(|cell| self.cells.get(&cell)).flatten();
         let flat = |p: Vec3| Vec2::new(p.x, p.z);
         near.map(|p| flat(**p).distance(flat(place)))
-            .fold(REACH, f32::min)
+            .fold(self.reach, f32::min)
     }
 
     /// How much a place belongs to the open field.
     fn faded(&self, place: Vec3) -> f32 {
-        let t = ((self.distance(place) - FADE) / (REACH - 12.0 - FADE)).clamp(0.0, 1.0);
+        let before = self.reach - self.distance(place);
+        let t = ((FADE[0] - before) / (FADE[0] - FADE[1])).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     }
 }
 
-/// Fails for the longest tracks, before the part that takes long. They only look flatter without a volume.
-pub(super) fn bake(builder: Builder, line: &[Vec3]) -> Result<LightVolume, String> {
-    let near = Line::new(line);
-    let bricks = bricks(builder.triangles(), &near);
-    if bricks.len() > LightVolume::MAX_BRICKS {
-        return Err(too_large(bricks.len()));
-    }
+/// `bricks` are those of `bricks`.
+fn bake(builder: Builder, near: &Line, bricks: &[IVec3]) -> LightVolume {
     let solid = builder.build();
-    let lattice = Lattice::new(&bricks);
-    let seen = look_around(&solid, &lattice);
-    Ok(fill(&lattice, seen, &bricks, &near, &solid))
+    let lattice = Lattice::new(bricks);
+    let seen = look_around(&solid, &lattice, near);
+    fill(&lattice, seen, bricks, near, &solid)
 }
 
-/// The cells that need bricks, in the order of the volume's cells.
-fn bricks(triangles: &[Triangle], line: &Line) -> Vec<IVec3> {
+/// The cells that need bricks, in the order that `Grid` wants.
+fn bricks(builder: &Builder, line: &Line) -> Vec<IVec3> {
     let size = LightVolume::BRICK;
     // The lowest and highest surface in each column of cells.
     let mut columns = HashMap::<(i32, i32), (f32, f32)>::new();
     let mut known = HashMap::<(i32, i32), bool>::new();
-    for triangle in triangles {
+    let mut is_used = |x: i32, z: i32| {
+        *known.entry((x, z)).or_insert_with(|| {
+            let middle = (Vec3::new(x as f32, 0.0, z as f32) + 0.5) * size;
+            line.distance(middle) < line.reach
+        })
+    };
+    let mut add = |x: i32, z: i32, low: f32, high: f32| {
+        let column = columns.entry((x, z)).or_insert((f32::MAX, f32::MIN));
+        *column = (column.0.min(low), column.1.max(high));
+    };
+    builder.outlines(|point| {
+        let cell = (point / size).floor().as_ivec3();
+        if is_used(cell.x, cell.z) {
+            add(cell.x, cell.z, point.y, point.y);
+        }
+    });
+    for triangle in builder.triangles() {
         let corners = triangle.corners();
         let low = corners[0].min(corners[1]).min(corners[2]);
         let high = corners[0].max(corners[1]).max(corners[2]);
@@ -197,11 +189,7 @@ fn bricks(triangles: &[Triangle], line: &Line) -> Vec<IVec3> {
         let last = (high / size).floor().as_ivec3();
         for z in first.z..=last.z {
             for x in first.x..=last.x {
-                let used = *known.entry((x, z)).or_insert_with(|| {
-                    let middle = (Vec3::new(x as f32, 0.0, z as f32) + 0.5) * size;
-                    line.distance(middle) < REACH
-                });
-                if !used {
+                if !is_used(x, z) {
                     continue;
                 }
                 let inside = if first.x == last.x && first.z == last.z {
@@ -210,8 +198,7 @@ fn bricks(triangles: &[Triangle], line: &Line) -> Vec<IVec3> {
                     heights(corners, Vec2::new(x as f32, z as f32) * size.x, size.x)
                 };
                 if let Some((low, high)) = inside {
-                    let column = columns.entry((x, z)).or_insert((f32::MAX, f32::MIN));
-                    *column = (column.0.min(low), column.1.max(high));
+                    add(x, z, low, high);
                 }
             }
         }
@@ -224,7 +211,7 @@ fn bricks(triangles: &[Triangle], line: &Line) -> Vec<IVec3> {
             (level(low - BELOW)..=level(high)).map(move |y| IVec3::new(x, y, z))
         })
         .collect();
-    bricks.sort_unstable_by_key(|b| (b.z, b.y, b.x));
+    bricks.sort_unstable_by_key(|b| (b.z, b.x, b.y));
     bricks
 }
 
@@ -293,6 +280,9 @@ fn in_brick(edge: i32) -> impl Iterator<Item = IVec3> {
     (0..edge.pow(3)).map(move |i| IVec3::new(i % edge, i / edge % edge, i / (edge * edge)))
 }
 
+/// What all points of an open field see, as in `Seen::open`.
+const OPEN_FIELD: Vec4 = Vec4::new(0.0, 0.5, 0.0, 0.5);
+
 /// What a point sees.
 #[derive(Clone, Copy)]
 struct Seen {
@@ -300,7 +290,7 @@ struct Seen {
     open: Vec4,
     /// Not inside of anything.
     valid: bool,
-    /// An index of rays, or `NONE`.
+    /// An index of rays, or `NONE` for points on the open field and those that never have any.
     rays: u32,
 }
 
@@ -345,7 +335,7 @@ impl Patches {
 
 type Rays = Vec<[u32; RAYS]>;
 
-fn look_around(solid: &Solid, lattice: &Lattice) -> (Vec<Seen>, Rays, Patches) {
+fn look_around(solid: &Solid, lattice: &Lattice, near: &Line) -> (Vec<Seen>, Rays, Patches) {
     let directions = ray_directions();
     // So that an open field is exactly that.
     let open_sum = directions.iter().filter(|d| d.y > 0.0);
@@ -357,6 +347,14 @@ fn look_around(solid: &Solid, lattice: &Lattice) -> (Vec<Seen>, Rays, Patches) {
         for i in range {
             let point = lattice.points[i];
             let from = Lattice::place(point);
+            if near.faded(from) >= 1.0 {
+                seen.push(Seen {
+                    open: OPEN_FIELD,
+                    valid: true,
+                    rays: LightVolume::NONE,
+                });
+                continue;
+            }
             let mut open = Vec4::ZERO;
             let mut inside = 0;
             let mut hits = [LightVolume::SKY; RAYS];
@@ -430,23 +428,51 @@ fn neighbours() -> Vec<IVec3> {
     all
 }
 
+/// Drops all entries but those with the given numbers. Returns the new number of each, for those that are left.
+fn keep_used<T>(entries: &mut Vec<T>, used: impl Iterator<Item = u32>) -> Vec<u32> {
+    let mut numbers = vec![LightVolume::NONE; entries.len()];
+    used.for_each(|number| numbers[number as usize] = 0);
+    let (mut old, mut next) = (0, 0);
+    entries.retain(|_| {
+        let number: &mut u32 = &mut numbers[old];
+        old += 1;
+        let keep = *number == 0;
+        if keep {
+            *number = next;
+            next += 1;
+        }
+        keep
+    });
+    entries.shrink_to_fit();
+    numbers
+}
+
 /// Gives points inside of things what those outside see, and puts everything together.
 fn fill(
     lattice: &Lattice,
-    (mut seen, mut rays, patches): (Vec<Seen>, Rays, Patches),
+    (mut seen, mut rays, mut patches): (Vec<Seen>, Rays, Patches),
     bricks: &[IVec3],
     line: &Line,
     solid: &Solid,
 ) -> LightVolume {
     /// Points that are deeper inside of things than so many steps are never used.
     const ROUNDS: usize = 3;
+    // For points on the open field, and for patches that are far from all points.
+    let mut nowhere = rays.len() as u32;
+    rays.push([LightVolume::SKY; RAYS]);
+    for seen in &mut seen {
+        if seen.rays == LightVolume::NONE {
+            seen.rays = nowhere;
+        }
+    }
     let neighbours = neighbours();
+    let mut unknown: Vec<_> = (0..seen.len()).filter(|i| !seen[*i].valid).collect();
     for round in 0..ROUNDS {
-        let before = seen.clone();
-        for (i, point) in lattice.points.iter().enumerate() {
-            if before[i].valid {
-                continue;
-            }
+        let before = &seen;
+        let mut found = Vec::new();
+        for i in unknown {
+            let point = &lattice.points[i];
+            let mut entry = before[i];
             let near = |step: i32| {
                 let near = neighbours.iter().filter_map(move |n| {
                     let number = *lattice.numbers.get(&(*point + *n * step))?;
@@ -460,19 +486,42 @@ fn fill(
             });
             let found_open = weight > 0.0;
             if found_open {
-                seen[i].open = sum / weight;
+                entry.open = sum / weight;
             }
             // Those with rays are two steps apart. This looks once more in the first round.
             let mut found_rays = !Lattice::has_rays(*point);
             if !found_rays && let Some((number, _)) = near(2).next() {
-                rays[seen[i].rays as usize] = rays[before[number].rays as usize];
+                entry.rays = before[number].rays;
                 found_rays = true;
             }
-            seen[i].valid = (found_open && found_rays) || round + 1 == ROUNDS;
+            entry.valid = (found_open && found_rays) || round + 1 == ROUNDS;
+            found.push((i, entry));
+        }
+        for (i, entry) in &found {
+            seen[*i] = *entry;
+        }
+        let left = found.into_iter().filter(|(_, entry)| !entry.valid);
+        unknown = left.map(|(i, _)| i).collect();
+    }
+
+    // Those of points inside of things are not needed any more, and neither is what only these saw.
+    let used = seen.iter().map(|seen| seen.rays).chain([nowhere]);
+    let numbers = keep_used(&mut rays, used);
+    for seen in &mut seen {
+        seen.rays = numbers[seen.rays as usize];
+    }
+    nowhere = numbers[nowhere as usize];
+    let hits = rays.as_flattened().iter().copied();
+    let numbers = keep_used(
+        &mut patches.sums,
+        hits.filter(|hit| *hit < LightVolume::LAND),
+    );
+    for hit in rays.as_flattened_mut() {
+        if *hit < LightVolume::LAND {
+            *hit = numbers[*hit as usize];
         }
     }
 
-    let open_field = Vec4::new(0.0, 0.5, 0.0, 0.5);
     let mut volume = LightVolume::default();
     let low = bricks
         .iter()
@@ -486,22 +535,16 @@ fn fill(
         .unwrap_or_default();
     if !bricks.is_empty() {
         volume.corner = low.as_vec3() * LightVolume::BRICK;
-        volume.cells = (high - low + 1).as_uvec3();
-        volume.bricks = vec![LightVolume::NONE; volume.cells.element_product() as usize];
+        let cells = bricks.iter().map(|brick| (brick - low).as_uvec3());
+        volume.grid = Grid::new((high - low + 1).as_uvec3(), cells);
     }
-    // For patches that are far from all points.
-    let nowhere = rays.len() as u32;
-    rays.push([LightVolume::SKY; RAYS]);
-    volume.faded = vec![1.0; rays.len()];
-    for (number, brick) in (0..).zip(bricks) {
-        let UVec3 { x, y, z } = (brick - low).as_uvec3();
-        let cell = (z * volume.cells.y + y) * volume.cells.x + x;
-        volume.bricks[cell as usize] = number;
+    volume.faded = vec![0.0; rays.len()];
+    for brick in bricks {
         for point in in_brick(EDGE) {
             let point = *brick * STEPS + point;
             let seen = &seen[lattice.numbers[&point] as usize];
             let faded = line.faded(Lattice::place(point));
-            let open = seen.open.lerp(open_field, faded);
+            let open = seen.open.lerp(OPEN_FIELD, faded);
             let change = |x: f32| (x * 254.0 + 128.0).round().clamp(1.0, 255.0) as u8;
             let value = (open.w * 255.0).round().clamp(0.0, 255.0) as u8;
             volume
@@ -512,14 +555,17 @@ fn fill(
             let point = *brick * STEPS + point * 2;
             let number = seen[lattice.numbers[&point] as usize].rays;
             volume.points.push(number);
-            volume.faded[number as usize] = line.faded(Lattice::place(point));
+            // Points inside of things share those of a neighbour.
+            let faded = &mut volume.faded[number as usize];
+            *faded = line.faded(Lattice::place(point)).max(*faded);
         }
     }
+    volume.faded[nowhere as usize] = 1.0;
     volume.rays = rays;
 
     // Which suns reach the patches.
     let suns = sun_directions();
-    let patches = &patches.sums;
+    let patches = patches.sums;
     let finished = parallel(patches.len(), 1 << 10, |range| {
         let finish = |i: usize| {
             let sum = &patches[i];
@@ -603,13 +649,12 @@ pub(super) mod tests {
     fn open_above(volume: &LightVolume, place: Vec3) -> f32 {
         let at = (place - volume.corner) / LightVolume::BRICK;
         let cell = at.floor().as_uvec3();
-        let brick =
-            volume.bricks[((cell.z * volume.cells.y + cell.y) * volume.cells.x + cell.x) as usize];
+        let brick = volume.grid.brick(cell).unwrap();
         let point = (at.fract() * STEPS as f32).round().as_uvec3();
         let edge = LightVolume::OPEN_EDGE as u32;
         let point = (point.z * edge + point.y) * edge + point.x;
         let [value, _, up, _] =
-            volume.open[brick as usize * LightVolume::OPEN_POINTS + point as usize].map(f32::from);
+            volume.open[brick * LightVolume::OPEN_POINTS + point as usize].map(f32::from);
         value / 255. + (up - 128.) / 254.
     }
 
@@ -625,7 +670,9 @@ pub(super) mod tests {
         let mut builder = Builder::default();
         builder.add(&track, &[Mat4::IDENTITY]);
         let line: Vec<_> = (-50..50).map(|i| Vec3::X * i as f32 * 2.).collect();
-        let volume = bake(builder, &line).unwrap();
+        let near = Line::new(&line, REACHES[0]);
+        let bricks = bricks(&builder, &near);
+        let volume = bake(builder, &near, &bricks);
         volume.check().unwrap();
 
         let below = open_above(&volume, Vec3::new(0., 1., 0.));
@@ -653,6 +700,41 @@ pub(super) mod tests {
         let roof = volume.patches.iter().filter(|patch| patch.normal.y < -0.9);
         assert!(roof.clone().count() > 10 && roof.clone().all(|patch| suns(patch) == 0));
         assert!(roof.clone().all(|patch| (patch.color.x - 0.3).abs() < 1e-3));
+    }
+
+    #[test]
+    fn a_narrower_volume_ends_as_an_open_field_too() {
+        let (x, z) = (Vec3::X, Vec3::Z);
+        let track = model(&[
+            (Vec3::ZERO, x * 200., -z * 200., 0.3),
+            (Vec3::Y * 5., x * 12., -z * 100., 0.3),
+            (Vec3::Y * 4.9, x * 12., z * 100., 0.3),
+        ]);
+        let line: Vec<_> = (-50..50).map(|i| Vec3::X * i as f32 * 2.).collect();
+        let mut wider = usize::MAX;
+        for reach in REACHES {
+            let mut builder = Builder::default();
+            builder.add(&track, &[Mat4::IDENTITY]);
+            let near = Line::new(&line, reach);
+            let bricks = bricks(&builder, &near);
+            assert!(bricks.len() < wider, "{reach}");
+            wider = bricks.len();
+            let volume = bake(builder, &near, &bricks);
+            volume.check().unwrap();
+            // The roof goes on to the end of the volume, but it takes less and less of the sky.
+            let open = |z: f32| open_above(&volume, Vec3::new(0., 1., z));
+            assert!(open(0.) < 0.1 && open(reach - 28.) < 0.1, "{reach}");
+            assert!((open(reach - 8.) - 1.).abs() < 0.01, "{reach}");
+        }
+    }
+
+    #[test]
+    fn unused_entries_go_and_the_others_get_new_numbers() {
+        let mut entries = vec!['a', 'b', 'c', 'd'];
+        let numbers = keep_used(&mut entries, [3, 1, 3].into_iter());
+        assert_eq!(entries, ['b', 'd']);
+        let none = LightVolume::NONE;
+        assert_eq!(numbers, [none, 0, none, 1]);
     }
 
     #[test]

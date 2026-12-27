@@ -59,7 +59,7 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   truth. All light is then multiplied by up to 1024 (`SkyLight::boost`), as 16-bit colours have no room for such small numbers.
 - **Glow**: 4 % of the light (`Settings::glow`) spreads around bright things.
 - **Light volume** (`volume.rs`, baked by `crates/content/src/bake/`): bricks of 8 x 4 x 8 m fill the space up to
-  80 m from AC's line. Points every 2 x 1 x 2 m know how much of the sky they see. Those every 4 x 2 x 4 m know what
+  80 m from AC's line. Each column of them has no gaps, so columns are all that is looked up. Points every 2 x 1 x 2 m know how much of the sky they see. Those every 4 x 2 x 4 m know what
   64 rays hit: the sky, or a patch of the track, which knows its colour and from which directions the sun
   reaches it. When the sun moves, the CPU lights the patches and then the points, twice, so that light bounces twice.
   Outside of the bricks everything is on an open field, and the last metres fade into that.
@@ -100,8 +100,14 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   direction. They are too rough to tell. With cubes, leaves were greyish at night.
 - **Forests** (`Forest` in `crates/content/src/world.rs`): on tracks with more than 2500 trees, groups of them that are more than
   270 m away are drawn from one seed for each tree, with fewer and larger leaves. The Nordschleife has 30,000 trees.
-- **Large tracks** have no light volume, as it would not fit into the texture. That is the Nordschleife alone so far. Its
-  ambient light and reflections do not know what is around them.
+- **How large the light volume may be** depends on the graphics card (`LightVolume::most_bricks`): the sides of its 3D textures,
+  its largest buffer, and a sixteenth of its memory. All cards may have 132,651 bricks. The Nordschleife has 225,532, which
+  takes textures of 305 texels and 260 MB, so a card with 4 GB is enough. If a track needs more than the card may have, the volume
+  ends 60 m or 45 m from the line. If that is still too much, there is none, and everything is lit as on an open field.
+  Never more than 300,000 bricks, as they take a gigabyte of the computer's memory.
+- **Baking a forest**: each kind of tree is kept once, and rays visit the places where it stands (`Solid` in `bake/solid.rs`).
+  With a copy of each tree, the Nordschleife took 12 GB of memory, and now 4 GB while it loads. It takes about three minutes,
+  once, and a file of 640 MB.
 - **Grass** is not lit like a flat field, as its blades shade each other: `light_on_grass` in `scene.frag` is a formula for
   fields of leaves, with its scale taken from path traced pictures.
 - **Temporal anti-aliasing** (`temporal.glsl`) is off by default. The camera is shifted within a pixel in each frame, and the

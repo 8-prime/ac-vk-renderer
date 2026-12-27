@@ -16,6 +16,7 @@ use glam::Vec3;
 const VERSION: u32 = 1;
 
 /// Tells inputs apart. After G. Fowler, L. Noll and K. Vo.
+#[derive(Clone, Copy)]
 pub struct Digest(u64);
 
 impl Digest {

@@ -1067,7 +1067,7 @@ impl SceneView {
         buffers.materials = models.materials.address;
         buffers.leaves = models.leaves.address;
         buffers.seeds = models.seeds.address;
-        buffers.bricks = lighting.volume.bricks;
+        buffers.columns = lighting.volume.columns;
         FrameData {
             views,
             pyramid_matrix: self.pyramid_matrix.unwrap_or_default(),

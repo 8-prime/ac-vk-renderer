@@ -22,10 +22,7 @@ pub const RAYS: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LightVolume {
     pub corner: Vec3,
-    /// The number of bricks along each axis.
-    pub cells: UVec3,
-    /// For each cell, along x first, then y, then z: the number of its brick or `NONE`.
-    pub bricks: Vec<u32>,
+    pub grid: Grid,
     /// For `OPEN_POINTS` of each brick: how much light of an even sky a surface gets. The first number is 255
     /// for 1, the others are 0 at 128 and 0.5 at 255.
     pub open: Vec<[u8; 4]>,
@@ -37,6 +34,148 @@ pub struct LightVolume {
     /// this is 1, so that nobody sees the border.
     pub faded: Vec<f32>,
     pub patches: Vec<Patch>,
+}
+
+/// What a device can do with the textures of a volume.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    /// The longest side of a 3D texture, in texels.
+    side: u32,
+    /// For one texture or one buffer.
+    bytes: u64,
+    /// The memory of the graphics card.
+    memory: u64,
+}
+
+impl Limits {
+    fn of(device: &Device) -> Self {
+        let (instance, physical) = (&device.instance, device.physical);
+        let mut general = vk::PhysicalDeviceVulkan11Properties::default();
+        let mut newer = vk::PhysicalDeviceVulkan13Properties::default();
+        let mut properties = vk::PhysicalDeviceProperties2::default()
+            .push_next(&mut general)
+            .push_next(&mut newer);
+        unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
+        let mut limits = Self {
+            side: properties.properties.limits.max_image_dimension3_d,
+            bytes: general
+                .max_memory_allocation_size
+                .min(newer.max_buffer_size),
+            memory: 0,
+        };
+        // Some formats can do less than others.
+        for format in [OPEN_FORMAT, LIGHT_FORMAT] {
+            let of_format = unsafe {
+                instance.get_physical_device_image_format_properties(
+                    physical,
+                    format,
+                    vk::ImageType::TYPE_3D,
+                    vk::ImageTiling::OPTIMAL,
+                    USAGE,
+                    vk::ImageCreateFlags::empty(),
+                )
+            };
+            // All devices can do this much.
+            let most = of_format.map_or((256, 1 << 31), |most| {
+                let size = most.max_extent;
+                (
+                    size.width.min(size.height).min(size.depth),
+                    most.max_resource_size,
+                )
+            });
+            limits.side = limits.side.min(most.0);
+            limits.bytes = limits.bytes.min(most.1);
+        }
+        let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
+        let own = memory.memory_heaps_as_slice().iter();
+        let own = own.filter(|heap| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL));
+        limits.memory = own.map(|heap| heap.size).max().unwrap_or(0);
+        limits
+    }
+
+    /// See `LightVolume::most_bricks`.
+    fn bricks(self) -> usize {
+        /// The part of the graphics card's memory that a volume may take. Not of what is free, as light that was baked
+        /// for one size must fit the next time too.
+        const PART: u64 = 16;
+        /// So many are fine whatever the memory is: 150 MB.
+        const ALWAYS: u64 = 51 * 51 * 51;
+        /// They take 1 GB of the computer's memory, and minutes to bake.
+        const MOST: u64 = 300_000;
+        let cube = |edge: usize| u64::from(self.side / edge as u32).pow(3);
+        let points = (LightVolume::OPEN_POINTS, LightVolume::LIGHT_POINTS);
+        let (open, color) = (points.0 as u64 * 4, points.1 as u64 * 8);
+        // The light of all three colours is sent in one buffer. A bit is left over in the last layer of a texture.
+        let one_piece = self.bytes / open.max(3 * color) * 9 / 10;
+        let memory = (self.memory / PART / (open + 3 * color)).max(ALWAYS);
+        cube(LightVolume::OPEN_EDGE)
+            .min(cube(LightVolume::LIGHT_EDGE))
+            .min(one_piece)
+            .min(memory)
+            .min(MOST) as usize
+    }
+}
+
+/// Which cells have bricks. Those above each other have no gaps between them, so a track of 20 km needs only
+/// some hundred thousand columns.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grid {
+    /// The number of cells along each axis.
+    pub cells: UVec3,
+    /// Along x first, then z.
+    pub columns: Vec<Column>,
+}
+
+/// The bricks above each other in a grid.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Column {
+    /// The number of the lowest one.
+    pub first: u32,
+    /// Its cell along y.
+    pub low: u16,
+    pub count: u16,
+}
+
+impl Grid {
+    /// `cells` are those with bricks, along y first, then x, then z. The bricks are numbered in this order.
+    pub fn new(size: UVec3, cells: impl IntoIterator<Item = UVec3>) -> Self {
+        let mut columns = vec![Column::default(); (size.x * size.z) as usize];
+        for (number, cell) in (0..).zip(cells) {
+            let column = &mut columns[(cell.z * size.x + cell.x) as usize];
+            if column.count == 0 {
+                (column.first, column.low) = (number, cell.y as u16);
+            }
+            column.count += 1;
+            debug_assert_eq!(column.first + u32::from(column.count) - 1, number);
+            debug_assert_eq!(u32::from(column.low + column.count) - 1, cell.y);
+        }
+        Self {
+            cells: size,
+            columns,
+        }
+    }
+
+    /// The number of the brick in a cell. light.glsl does the same.
+    pub fn brick(&self, cell: UVec3) -> Option<usize> {
+        if cell.cmpge(self.cells).any() {
+            return None;
+        }
+        let column = self.columns[(cell.z * self.cells.x + cell.x) as usize];
+        let up = cell.y.checked_sub(u32::from(column.low))?;
+        (up < u32::from(column.count)).then_some((column.first + up) as usize)
+    }
+
+    fn check(&self, bricks: usize) -> bool {
+        let count = u64::from(self.cells.x) * u64::from(self.cells.z);
+        let inside = |column: &Column| {
+            let end = u64::from(column.first) + u64::from(column.count);
+            column.count == 0
+                || end <= bricks as u64
+                    && u32::from(column.low) + u32::from(column.count) <= self.cells.y
+        };
+        count == self.columns.len() as u64 && self.columns.iter().all(inside)
+    }
 }
 
 /// A piece of the track's surface, a few metres wide.
@@ -61,8 +200,6 @@ type Light = [Vec3; 4];
 impl LightVolume {
     /// In metres.
     pub const BRICK: Vec3 = Vec3::new(8.0, 4.0, 8.0);
-    /// What fits into a texture, as all Vulkan devices can have 256 texels along each side.
-    pub const MAX_BRICKS: usize = OPEN_ROW.pow(3);
     /// Points along each edge of a brick, with those at both ends.
     pub const OPEN_EDGE: usize = 5;
     pub const OPEN_POINTS: usize = Self::OPEN_EDGE.pow(3);
@@ -73,6 +210,12 @@ impl LightVolume {
     /// Below the horizon, where nothing was hit.
     pub const LAND: u32 = u32::MAX - 1;
 
+    /// How many bricks a volume for a device may have: what its textures can hold without taking too much of its
+    /// memory. Always the same for the same device.
+    pub fn most_bricks(device: &Device) -> usize {
+        Limits::of(device).bricks()
+    }
+
     pub fn brick_count(&self) -> usize {
         self.open.len() / Self::OPEN_POINTS
     }
@@ -80,19 +223,12 @@ impl LightVolume {
     /// Whether all parts have the right size and refer to something that exists.
     pub fn check(&self) -> Result<()> {
         let bricks = self.brick_count();
-        let cells = self.cells.to_array().map(u64::from);
-        let cells = cells[0].checked_mul(cells[1]);
-        let cells = cells.and_then(|c| c.checked_mul(u64::from(self.cells.z)));
         let points = self.rays.len();
-        let valid = cells == Some(self.bricks.len() as u64)
+        let valid = self.grid.check(bricks)
             && self.open.len() == bricks * Self::OPEN_POINTS
             && self.points.len() == bricks * Self::LIGHT_POINTS
             && self.faded.len() == points
             && self.corner.is_finite()
-            && self
-                .bricks
-                .iter()
-                .all(|b| *b == Self::NONE || (*b as usize) < bricks)
             && self.points.iter().all(|p| (*p as usize) < points)
             && self.patches.iter().all(|p| (p.point as usize) < points)
             && self
@@ -108,11 +244,10 @@ impl LightVolume {
     }
 
     /// The light at all points, for a sky and a sun. `sun` is the light on a surface that faces it.
-    fn lit(&self, sky: &SkyLight, sun: Vec3) -> Vec<Light> {
+    fn lit(&self, sky: &SkyLight, sun: Vec3, threads: usize) -> Vec<Light> {
         let weights = sun_weights(sky.to_sun);
         let [land, land_up] = sky.land();
         let open_field = [land, Vec3::ZERO, land_up, Vec3::ZERO];
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
         let directions = ray_directions();
         let mut points = vec![[Vec3::ZERO; 4]; self.rays.len()];
         // The second time, the patches reflect what they got from others the first time.
@@ -207,16 +342,10 @@ impl LightVolume {
     /// Which brick a place is in, and where in it, from 0 to 1.
     fn brick(&self, place: Vec3) -> Option<(usize, Vec3)> {
         let at = (place - self.corner) / Self::BRICK;
-        if at.min_element() < 0.0 || at.cmpge(self.cells.as_vec3()).any() {
+        if at.min_element() < 0.0 {
             return None;
         }
-        let cell = at.as_uvec3();
-        let index = (cell.z * self.cells.y + cell.y) * self.cells.x + cell.x;
-        let brick = self.bricks[index as usize];
-        if brick == Self::NONE {
-            return None;
-        }
-        Some((brick as usize, at.fract()))
+        Some((self.grid.brick(at.as_uvec3())?, at.fract()))
     }
 }
 
@@ -317,20 +446,27 @@ fn half_float(value: f32) -> u16 {
     sign | ((value.to_bits() + 0x1000 - (112 << 23)) >> 13).min(0x7bff) as u16
 }
 
-/// Bricks side by side in a 3D texture. Its size stays below what every GPU can do.
+const OPEN_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const LIGHT_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::SAMPLED.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+);
+
+/// Bricks side by side in a 3D texture.
 struct Atlas {
     /// Points along an edge of a brick.
     edge: usize,
+    /// Bricks in a row and rows in a layer. light.glsl takes it from the width of the texture.
+    row: usize,
     /// In texels.
     size: UVec3,
 }
 
-/// Bricks in a row and rows in a layer. Match those in light.glsl.
-const OPEN_ROW: usize = 51;
-const LIGHT_ROW: usize = 85;
-
 impl Atlas {
-    fn new(edge: usize, row: usize, bricks: usize) -> Self {
+    fn new(edge: usize, bricks: usize) -> Self {
+        // As close to a cube as possible, so that no side is longer than it must be.
+        let row = (1..).find(|row: &usize| row.pow(3) >= bricks);
+        let row = row.expect("numbers do not end");
         let layers = bricks.div_ceil(row * row).max(1);
         let rows = if layers > 1 {
             row
@@ -338,9 +474,10 @@ impl Atlas {
             bricks.div_ceil(row).max(1)
         };
         let size = UVec3::new(row as u32, rows as u32, layers as u32) * edge as u32;
-        Self { edge, size }
+        Self { edge, row, size }
     }
 
+    /// Fails if it is more than the device can do, see `Limits`.
     fn image(&self, device: &Arc<Device>, format: vk::Format) -> Result<Image> {
         let desc = ImageDesc {
             format,
@@ -349,7 +486,7 @@ impl Atlas {
                 height: self.size.y,
             },
             depth: self.size.z,
-            usage: vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            usage: USAGE,
             ..Default::default()
         };
         Image::new(device, &desc)
@@ -360,8 +497,8 @@ impl Atlas {
     }
 
     /// The place of a brick's point in the texture's data.
-    fn index(&self, row: usize, brick: usize, point: usize) -> usize {
-        let edge = self.edge;
+    fn index(&self, brick: usize, point: usize) -> usize {
+        let (edge, row) = (self.edge, self.row);
         let brick = [brick % row, brick / row % row, brick / (row * row)];
         let point = [point % edge, point / edge % edge, point / (edge * edge)];
         let [x, y, z]: [usize; 3] = std::array::from_fn(|i| brick[i] * edge + point[i]);
@@ -377,7 +514,7 @@ pub(crate) struct GpuVolume {
     open: Image,
     /// For red, green and blue.
     pub colors: [Image; 3],
-    bricks: Buffer,
+    columns: Buffer,
     /// With the frames since then. Several may be on their way to the GPU.
     uploads: Vec<(u32, Buffer)>,
 }
@@ -387,32 +524,38 @@ impl GpuVolume {
     pub fn new(device: &Arc<Device>, volume: LightVolume) -> Result<Self> {
         volume.check()?;
         let count = volume.brick_count();
-        let atlas = Atlas::new(LightVolume::OPEN_EDGE, OPEN_ROW, count);
-        if count > LightVolume::MAX_BRICKS {
-            return Err(format!("a light volume with {count} bricks is too large").into());
+        let most = LightVolume::most_bricks(device);
+        if count > most {
+            return Err(
+                format!("a light volume with {count} bricks, but {most} is the most").into(),
+            );
         }
+        let atlas = Atlas::new(LightVolume::OPEN_EDGE, count);
         let mut texels = vec![[0_u8; 4]; atlas.texels()];
         for (i, open) in volume.open.iter().enumerate() {
             let points = LightVolume::OPEN_POINTS;
-            texels[atlas.index(OPEN_ROW, i / points, i % points)] = *open;
+            texels[atlas.index(i / points, i % points)] = *open;
         }
-        let open = atlas.image(device, vk::Format::R8G8B8A8_UNORM)?;
-        let light = Atlas::new(LightVolume::LIGHT_EDGE, LIGHT_ROW, count);
-        let color = || light.image(device, vk::Format::R16G16B16A16_SFLOAT);
+        let open = atlas.image(device, OPEN_FORMAT)?;
+        let light = Atlas::new(LightVolume::LIGHT_EDGE, count);
+        let color = || light.image(device, LIGHT_FORMAT);
         let colors = [color()?, color()?, color()?];
 
         // Never empty, as buffers must not be.
-        let mut bricks = volume.bricks.clone();
-        bricks.push(LightVolume::NONE);
+        let columns = volume.grid.columns.iter();
+        let mut columns: Vec<_> = columns
+            .map(|c| [c.first, u32::from(c.low) | u32::from(c.count) << 16])
+            .collect();
+        columns.push([0; 2]);
         let buffer = Buffer::new(
             device,
-            size_of_val(&*bricks) as u64,
+            size_of_val(&*columns) as u64,
             vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
                 | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
-        let (bricks, texels) = (
-            Buffer::staging(device, bytes(&bricks))?,
+        let (columns, texels) = (
+            Buffer::staging(device, bytes(columns.as_flattened()))?,
             Buffer::staging(device, texels.as_flattened())?,
         );
         let mut commands = Commands::new(device)?;
@@ -420,7 +563,7 @@ impl GpuVolume {
         commands.submit(|commands| {
             unsafe {
                 let raw = &device.raw;
-                raw.cmd_copy_buffer(commands, bricks.raw, buffer.raw, &[copied]);
+                raw.cmd_copy_buffer(commands, columns.raw, buffer.raw, &[copied]);
             }
             let start = vk::ImageMemoryBarrier2::default()
                 .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
@@ -445,7 +588,7 @@ impl GpuVolume {
             light: Vec::new(),
             open,
             colors,
-            bricks: buffer,
+            columns: buffer,
             uploads: Vec::new(),
         })
     }
@@ -457,11 +600,11 @@ impl GpuVolume {
     }
 
     pub fn place(&self) -> VolumePlace {
-        let exists = u32::from(!self.volume.bricks.is_empty());
+        let exists = u32::from(!self.volume.grid.columns.is_empty());
         VolumePlace {
             corner: self.volume.corner.extend(0.0),
-            cells: self.volume.cells.extend(exists).to_array(),
-            bricks: self.bricks.address,
+            cells: self.volume.grid.cells.extend(exists).to_array(),
+            columns: self.columns.address,
         }
     }
 
@@ -516,16 +659,16 @@ pub(crate) struct Relit {
 }
 
 impl Relit {
-    /// `sun` is the light on a surface that faces it. Takes some milliseconds.
-    pub fn new(volume: &LightVolume, sky: &SkyLight, sun: Vec3) -> Self {
-        let all = volume.lit(sky, sun);
+    /// `sun` is the light on a surface that faces it. Takes up to half a second with 20 threads.
+    pub fn new(volume: &LightVolume, sky: &SkyLight, sun: Vec3, threads: usize) -> Self {
+        let all = volume.lit(sky, sun, threads);
         let count = volume.brick_count();
-        let atlas = Atlas::new(LightVolume::LIGHT_EDGE, LIGHT_ROW, count);
+        let atlas = Atlas::new(LightVolume::LIGHT_EDGE, count);
         let texels = atlas.texels();
         let mut data = vec![[0_u16; 4]; 3 * texels];
         for (i, point) in volume.points.iter().enumerate() {
             let points = LightVolume::LIGHT_POINTS;
-            let at = atlas.index(LIGHT_ROW, i / points, i % points);
+            let at = atlas.index(i / points, i % points);
             let light = &all[*point as usize];
             for color in 0..3 {
                 data[color * texels + at] = light.map(|part| half_float(part[color]));
@@ -545,7 +688,7 @@ pub(crate) struct VolumePlace {
     pub corner: Vec4,
     /// The last number is 0 if there is none.
     pub cells: [u32; 4],
-    pub bricks: vk::DeviceAddress,
+    pub columns: vk::DeviceAddress,
 }
 
 fn copy(device: &Device, commands: vk::CommandBuffer, from: vk::Buffer, offset: u64, to: &Image) {
@@ -566,5 +709,67 @@ fn copy(device: &Device, commands: vk::CommandBuffer, from: vk::Buffer, offset: 
         device
             .raw
             .cmd_copy_buffer_to_image(commands, from, to.raw, layout, &[region]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GB: u64 = 1 << 30;
+
+    #[test]
+    fn the_device_decides_how_large_a_volume_may_be() {
+        let bricks = |side, bytes, memory| {
+            let limits = Limits {
+                side,
+                bytes,
+                memory,
+            };
+            let bricks = limits.bricks();
+            // Whatever the answer is, it must fit.
+            for edge in [LightVolume::OPEN_EDGE, LightVolume::LIGHT_EDGE] {
+                let size = Atlas::new(edge, bricks).size;
+                assert!(size.max_element() <= side, "{limits:?} {size}");
+            }
+            bricks
+        };
+        // The least that Vulkan allows: as much as Monza needs, and not the Nordschleife.
+        assert_eq!(bricks(256, GB, GB), 132_651);
+        // Small textures or little memory limit each other, whatever else there is.
+        assert_eq!(bricks(256, 4 * GB, 24 * GB), 132_651);
+        assert_eq!(bricks(16384, 4 * GB, 2 * GB), 132_651);
+        // 4 GB are enough for the 228,518 bricks of the Nordschleife.
+        assert!((228_518..240_000).contains(&bricks(2048, 2 * GB, 4 * GB)));
+        assert_eq!(bricks(16384, 4 * GB, 12 * GB), 300_000);
+        assert!(bricks(2048, GB / 16, 12 * GB) < 100_000);
+    }
+
+    #[test]
+    fn bricks_have_their_own_places_in_a_texture() {
+        for count in [1, 7, 8, 9, 130] {
+            let atlas = Atlas::new(3, count);
+            let mut used = vec![false; atlas.texels()];
+            for (brick, point) in (0..count).flat_map(|b| (0..27).map(move |p| (b, p))) {
+                let texel = &mut used[atlas.index(brick, point)];
+                assert!(!*texel, "{count}: {brick} {point}");
+                *texel = true;
+            }
+            assert_eq!(atlas.size.x as usize, atlas.row * 3);
+        }
+    }
+
+    #[test]
+    fn a_grid_knows_its_bricks() {
+        let cells = [(0, 1, 0), (0, 2, 0), (2, 0, 0), (1, 3, 1), (1, 4, 1)];
+        let cells = cells.map(|(x, y, z)| UVec3::new(x, y, z));
+        let size = UVec3::new(3, 5, 2);
+        let grid = Grid::new(size, cells);
+        for i in 0..size.element_product() {
+            let cell = UVec3::new(i % 3, i / 3 % 5, i / 15);
+            assert_eq!(grid.brick(cell), cells.iter().position(|c| *c == cell));
+        }
+        assert_eq!(grid.brick(UVec3::new(3, 0, 0)), None);
+        assert!(grid.check(5) && !grid.check(4));
     }
 }

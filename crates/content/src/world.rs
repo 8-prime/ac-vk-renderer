@@ -267,7 +267,7 @@ impl Track {
         };
         const SPACING: f32 = 2.0;
         let line = places_along(directory, layout, SPACING, usize::MAX);
-        let (volume, lines) = bake::light_volume(&name, &models, &line);
+        let (volume, lines) = bake::light_volume(&name, &models, &line, renderer.most_bricks());
         log.extend(lines.iter().map(|line| format!("track: {line}")));
         let shade = volume.as_ref();
         let shade = shade.map(|volume| Shade::new(volume, &line, SPACING));

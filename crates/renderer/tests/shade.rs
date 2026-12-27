@@ -6,7 +6,7 @@ use acvk_renderer::glam::{Mat4, UVec3, Vec2, Vec3};
 use acvk_renderer::scene::{
     Camera, Lenses, Light, Material, Mesh, ModelData, Node, Sky, Surface, Vertex,
 };
-use acvk_renderer::volume::{Patch, RAYS, ray_directions, sun_directions};
+use acvk_renderer::volume::{Grid, Patch, RAYS, ray_directions, sun_directions};
 use acvk_renderer::{Instance, LightVolume, Model, Occlusion, Settings};
 use common::{Offscreen, Picture};
 
@@ -189,8 +189,7 @@ fn volume(open: bool, wall: Vec3) -> LightVolume {
     });
     LightVolume {
         corner: Vec3::new(-4., -1., -4.),
-        cells: UVec3::ONE,
-        bricks: vec![0],
+        grid: Grid::new(UVec3::ONE, [UVec3::ZERO]),
         open: vec![
             if open {
                 [128, 128, 255, 128]

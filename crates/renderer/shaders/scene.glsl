@@ -240,7 +240,7 @@ layout(buffer_reference, std430) buffer Selected { uint at[]; };
 layout(buffer_reference, std430) buffer Blocks { Block at[]; };
 layout(buffer_reference, std430) buffer Totals { Total at[]; };
 layout(buffer_reference, std430) buffer Draws { Draw at[]; };
-layout(buffer_reference, std430) readonly buffer Bricks { uint at[]; };
+layout(buffer_reference, std430) readonly buffer Columns { uvec2 at[]; };
 
 layout(buffer_reference, std430) readonly buffer Frame {
     // The camera, then the shadow cascades.
@@ -291,7 +291,7 @@ layout(buffer_reference, std430) readonly buffer Frame {
     Blocks blocks;
     Totals totals;
     Draws draws;
-    Bricks bricks;
+    Columns columns;
     Lamps lamps;
     LampCells lamp_cells;
     uvec2 unused;

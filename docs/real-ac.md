@@ -201,8 +201,9 @@ A track with layouts has a `models_<layout>.ini` for each instead of `models.ini
 files of a layout, such as `ai/fast_lane.ai`, are in a directory with its name. A track with neither file is the
 one model named after it. In `ROTATION`, the first angle is the heading.
 
-The baked light of the longest tracks does not fit into its textures (Trento-Bondone, and the Nordschleife). They
-are drawn without it, as on an open field.
+The first start on a track bakes its light, meanwhile AC shows its own picture. That takes about a minute for Monza and three
+to four for the Nordschleife. On graphics cards with little memory, the light of the longest tracks ends closer to the road, see
+[renderer.md](renderer.md).
 
 ## Open, in the order in which they matter
 

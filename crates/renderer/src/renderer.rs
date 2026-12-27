@@ -182,6 +182,11 @@ impl SceneRenderer {
         self.environment.set_probes(places)
     }
 
+    /// See `LightVolume::most_bricks`.
+    pub fn most_bricks(&self) -> usize {
+        LightVolume::most_bricks(&self.device)
+    }
+
     /// Sets what is known about the light around a track. Without it, the renderer takes every place to be on an
     /// open field. Waits until the GPU is idle.
     pub fn set_light_volume(&mut self, volume: LightVolume) -> Result<()> {
