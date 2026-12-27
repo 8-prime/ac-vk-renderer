@@ -1,11 +1,13 @@
 //! Finds how much of its surroundings each vertex of a car sees past the rest of the car.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use acvk_renderer::scene::{ModelData, Surface};
 use glam::{Mat4, Vec3};
 
-use super::solid::{Builder, Solid, around};
+use super::solid::{Builder, Solid, around, small_textures};
+use super::texels::Small;
 use super::{Digest, cache, parallel};
 
 const RAYS: usize = 96;
@@ -24,14 +26,15 @@ const TURNING: [&str; 2] = ["WHEEL_", "DISC_"];
 pub fn shade(name: &str, model: &mut ModelData) -> Vec<String> {
     let start = Instant::now();
     let mut builder = Builder::default();
-    builder.add(model, &[Mat4::IDENTITY]);
+    let small = small_textures(model);
+    builder.add_some(model, &small, &[Mat4::IDENTITY], |_| true);
     let mut digest = Digest::new();
     builder.digest(&mut digest);
     let kept = cache::load(name, &digest).filter(|shades| shades.len() == model.vertices.len());
     let known = kept.is_some();
     let mut log = Vec::new();
     let shades = kept.unwrap_or_else(|| {
-        let shades = trace(model, &builder.build());
+        let shades = trace(model, &small, &builder.build());
         if let Err(error) = cache::store(name, &digest, &shades) {
             log.push(format!("shades of the car not kept: {error}"));
         }
@@ -59,7 +62,7 @@ fn turning(model: &ModelData) -> Vec<Option<usize>> {
     found
 }
 
-fn trace(model: &ModelData, all: &Solid) -> Vec<u8> {
+fn trace(model: &ModelData, small: &[Option<Arc<Small>>], all: &Solid) -> Vec<u8> {
     let turning = turning(model);
     // Each turning part alone.
     let mut parts: Vec<(usize, Solid)> = Vec::new();
@@ -78,7 +81,9 @@ fn trace(model: &ModelData, all: &Solid) -> Vec<u8> {
             && parts.iter().all(|(known, _)| *known != part)
         {
             let mut builder = Builder::default();
-            builder.add_some(model, &[Mat4::IDENTITY], |node| turning[node] == Some(part));
+            builder.add_some(model, small, &[Mat4::IDENTITY], |node| {
+                turning[node] == Some(part)
+            });
             parts.push((part, builder.build()));
         }
         let mut used: Vec<_> = model.indices[mesh.index_range()]
@@ -140,7 +145,7 @@ mod tests {
         car.meshes[3].node = 1;
         let mut builder = Builder::default();
         builder.add(&car, &[Mat4::IDENTITY]);
-        let shades = trace(&car, &builder.build());
+        let shades = trace(&car, &[], &builder.build());
         let of = |mesh: usize| *shades[mesh * 4..][..4].iter().max().unwrap();
         assert!(of(0) > 150 && f32::from(of(0)) <= MOST * 255.0, "{}", of(0));
         assert_eq!((of(2), of(3)), (0, 0));

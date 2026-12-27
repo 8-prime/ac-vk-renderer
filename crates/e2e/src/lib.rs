@@ -107,6 +107,11 @@ impl App {
                 .arg(windows_path(Path::new(&variable("ACVK_HOOK"))))
                 .env("ACVK_HOOK_LOG", windows_path(&dir.join("hook.log")));
         }
+        // A path of this side, as the tests use the variable themselves.
+        if let Some(cache) = env::var_os("ACVK_CACHE") {
+            let cache = std::path::absolute(cache).expect("a path");
+            command.env("ACVK_CACHE", windows_path(&cache));
+        }
         let child = command
             .arg(variable("ACVK_APP"))
             .args(args.split_whitespace())
@@ -155,6 +160,16 @@ impl App {
         let adapter = adapter.expect("the app prints its adapter");
         assert!(adapter.contains(&driver), "wrong driver: {adapter}");
         println!("ran on DXVK, {adapter}");
+    }
+
+    /// Ends an app that would go on. Killing Wine's loader alone leaves the app behind it, whose state others would see.
+    pub fn stop(mut self) {
+        let end = Command::new("wine")
+            .args(["taskkill", "/F", "/IM", "acvk-test-app.exe"])
+            .stdout(Stdio::null())
+            .status();
+        assert!(end.expect("run wine").success(), "taskkill failed");
+        self.child.wait().expect("wait for wine");
     }
 
     pub fn is_running(&mut self) -> bool {

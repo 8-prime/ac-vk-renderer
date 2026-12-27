@@ -3,7 +3,7 @@
 mod common;
 
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
-use acvk_renderer::scene::{Camera, Light, Lod, Material, Mesh, ModelData, Node, Vertex};
+use acvk_renderer::scene::{Camera, Lenses, Light, Lod, Material, Mesh, ModelData, Node, Vertex};
 use acvk_renderer::{Instance, Model, Settings};
 use common::Offscreen;
 
@@ -102,6 +102,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         root: Mat4::from_translation(place),
         transforms: HERE,
         fixed: true,
+        lenses: Lenses::ALL,
     }
 }
 

@@ -2,6 +2,7 @@
 //! with all textures. So one draw call can draw many meshes of many models.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -9,6 +10,7 @@ use ash::vk;
 use glam::{Vec2, Vec3};
 
 use crate::buffer::{Buffer, Plain, bytes};
+use crate::culling::READ_BACKS;
 use crate::device::Owned;
 use crate::scene::{Leaf, Seed, Texture, Vertex};
 use crate::{Commands, Device, Image, Result};
@@ -91,7 +93,22 @@ pub(crate) struct Storage {
     /// The array of all textures.
     pub set: vk::DescriptorSet,
     white: Option<Image>,
+    /// Never locked for long, as frames are drawn while another thread adds models.
     arrays: Mutex<Arrays>,
+    /// Locked while a model is added. Only one at a time can be.
+    adding: Mutex<()>,
+    /// What the last frames use, as growing arrays leave their old buffers behind. The newest is the last.
+    frames: Mutex<VecDeque<Arc<Buffers>>>,
+}
+
+/// The buffers of all arrays at one moment.
+pub(crate) struct Buffers {
+    pub vertices: Arc<Buffer>,
+    pub indices: Arc<Buffer>,
+    pub meshes: Arc<Buffer>,
+    pub materials: Arc<Buffer>,
+    pub leaves: Arc<Buffer>,
+    pub seeds: Arc<Buffer>,
 }
 
 pub(crate) struct Arrays {
@@ -106,7 +123,7 @@ pub(crate) struct Arrays {
     textures: Ranges,
 }
 
-/// The parts that belong to one model.
+/// The parts that belong to one model or some of its textures.
 #[derive(Default)]
 pub(crate) struct Parts {
     pub vertices: Range<u32>,
@@ -179,6 +196,8 @@ impl Storage {
                 patterns: None,
                 textures: Ranges::new(MAX_TEXTURES),
             }),
+            adding: Mutex::new(()),
+            frames: Mutex::default(),
         };
         let white = Texture {
             format: vk::Format::R8G8B8A8_UNORM,
@@ -188,7 +207,8 @@ impl Storage {
             levels: vec![Cow::Borrowed(&[255; 4])],
         };
         let mut commands = Commands::new(device)?;
-        let white = crate::model::upload_texture(device, &mut commands, &white)?;
+        let mut white = crate::upload::upload_textures(device, &mut commands, &[white])?;
+        let white = white.pop().ok_or("no texture")?;
         let place = storage.arrays().textures.take(1);
         debug_assert_eq!(place, Some(WHITE..WHITE + 1));
         storage.write_textures(WHITE, std::slice::from_ref(&white));
@@ -196,9 +216,42 @@ impl Storage {
         Ok(Arc::new(storage))
     }
 
-    /// The buffers may be replaced by larger ones, but only while this is not locked.
-    pub fn arrays(&self) -> MutexGuard<'_, Arrays> {
+    fn arrays(&self) -> MutexGuard<'_, Arrays> {
         self.arrays.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps the current buffers for this frame. So many frames may overlap as `culling::READ_BACKS` says.
+    pub fn begin_frame(&self) {
+        let arrays = self.arrays();
+        let buffers = Buffers {
+            vertices: arrays.vertices.buffer.clone(),
+            indices: arrays.indices.buffer.clone(),
+            meshes: arrays.meshes.buffer.clone(),
+            materials: arrays.materials.buffer.clone(),
+            leaves: arrays.leaves.buffer.clone(),
+            seeds: arrays.seeds.buffer.clone(),
+        };
+        drop(arrays);
+        let mut frames = self.frames.lock().unwrap_or_else(PoisonError::into_inner);
+        frames.push_back(Arc::new(buffers));
+        if frames.len() > READ_BACKS as usize {
+            frames.pop_front();
+        }
+    }
+
+    /// Those of the frame that is being recorded.
+    pub fn buffers(&self) -> Arc<Buffers> {
+        let frames = self.frames.lock().unwrap_or_else(PoisonError::into_inner);
+        frames.back().expect("a frame has begun").clone()
+    }
+
+    /// To add things to the arrays. Waits while another thread does.
+    pub fn adder(&self) -> Result<Adder<'_>> {
+        Ok(Adder {
+            storage: self,
+            commands: Commands::new(&self.device)?,
+            _adding: self.adding.lock().unwrap_or_else(PoisonError::into_inner),
+        })
     }
 
     /// Takes a place for each texture. The images must live as long as the place is taken.
@@ -227,8 +280,8 @@ impl Storage {
             .dst_array_element(first)
             .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
             .image_info(&images);
-        // A set must not be written by two threads at once.
-        let _arrays = self.arrays();
+        // A frame may use the set right now, but not these places. The layout's flags allow that, also from
+        // several threads.
         unsafe { self.device.raw.update_descriptor_sets(&[write], &[]) };
     }
 
@@ -273,15 +326,65 @@ impl Pattern {
     }
 }
 
-impl Arrays {
-    /// The place of the pattern's first index.
-    pub fn pattern(
+/// Adds things to the arrays, and waits until they are there.
+pub(crate) struct Adder<'a> {
+    storage: &'a Storage,
+    commands: Commands,
+    _adding: MutexGuard<'a, ()>,
+}
+
+impl Adder<'_> {
+    /// Copies the items to a free place of an array.
+    pub fn add<T: Plain>(
         &mut self,
-        device: &Arc<Device>,
-        commands: &mut Commands,
-        pattern: Pattern,
-    ) -> Result<u32> {
-        let first = match self.patterns {
+        array: fn(&mut Arrays) -> &mut Array<T>,
+        items: &[T],
+    ) -> Result<Range<u32>> {
+        let count = u32::try_from(items.len())?;
+        if count == 0 {
+            return Ok(0..0);
+        }
+        let place = array(&mut self.storage.arrays()).ranges.take(count);
+        let place = match place {
+            Some(place) => place,
+            None => {
+                self.grow(array, count)?;
+                let place = array(&mut self.storage.arrays()).ranges.take(count);
+                place.ok_or("no space after growing")?
+            }
+        };
+        let staging = Buffer::staging(&self.storage.device, bytes(items))?;
+        let buffer = array(&mut self.storage.arrays()).buffer.clone();
+        self.copy(&staging, &buffer, Array::<T>::size(place.start))?;
+        Ok(place)
+    }
+
+    fn grow<T: Plain>(
+        &mut self,
+        array: fn(&mut Arrays) -> &mut Array<T>,
+        count: u32,
+    ) -> Result<()> {
+        let (old, usage, capacity) = {
+            let mut arrays = self.storage.arrays();
+            let array = array(&mut arrays);
+            (array.buffer.clone(), array.usage, array.ranges.capacity)
+        };
+        let needed = capacity.checked_add(count).ok_or("too much geometry")?;
+        let capacity = needed.checked_next_power_of_two().unwrap_or(needed);
+        let buffer = Buffer::new(&self.storage.device, Array::<T>::size(capacity), usage)?;
+        // Nobody else writes to the old one meanwhile. Frames may read it, now and later.
+        self.copy(&old, &buffer, 0)?;
+        let mut arrays = self.storage.arrays();
+        let array = array(&mut arrays);
+        array.buffer = Arc::new(buffer);
+        array.ranges.grow(capacity);
+        Ok(())
+    }
+
+    /// The place of the pattern's first index.
+    pub fn pattern(&mut self, pattern: Pattern) -> Result<u32> {
+        let known = self.storage.arrays().patterns;
+        let first = match known {
             Some(first) => first,
             None => {
                 let all = Pattern::ALL.iter().flat_map(|pattern| {
@@ -290,19 +393,44 @@ impl Arrays {
                         .flat_map(move |item| shape.iter().map(move |i| item * corners + i))
                 });
                 let all: Vec<u32> = all.collect();
-                let place = self.indices.add(device, commands, &all)?;
-                *self.patterns.insert(place.start)
+                let place = self.add(|arrays| &mut arrays.indices, &all)?;
+                self.storage.arrays().patterns = Some(place.start);
+                place.start
             }
         };
         let before = Pattern::ALL.iter().take_while(|other| **other != pattern);
         let before: u32 = before.map(|other| other.indices_per_item()).sum();
         Ok(first + before * Pattern::ITEMS)
     }
+
+    /// Copies all of `from`, and waits until that is done.
+    fn copy(&mut self, from: &Buffer, to: &Buffer, offset: u64) -> Result<()> {
+        let raw = &self.storage.device.raw;
+        self.commands.submit(|commands| {
+            let region = vk::BufferCopy {
+                dst_offset: offset,
+                size: from.size,
+                ..Default::default()
+            };
+            let barrier = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COPY)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                .dst_access_mask(vk::AccessFlags2::MEMORY_READ)];
+            let barrier = vk::DependencyInfo::default().memory_barriers(&barrier);
+            unsafe {
+                raw.cmd_copy_buffer(commands, from.raw, to.raw, &[region]);
+                raw.cmd_pipeline_barrier2(commands, &barrier);
+            }
+            Ok(())
+        })?;
+        self.commands.wait()
+    }
 }
 
 /// A growing buffer of `T`.
 pub(crate) struct Array<T> {
-    pub buffer: Buffer,
+    buffer: Arc<Buffer>,
     usage: vk::BufferUsageFlags,
     ranges: Ranges,
     items: std::marker::PhantomData<T>,
@@ -315,7 +443,7 @@ impl<T: Plain> Array<T> {
             | vk::BufferUsageFlags::TRANSFER_SRC
             | vk::BufferUsageFlags::TRANSFER_DST;
         Ok(Self {
-            buffer: Buffer::new(device, Self::size(capacity), usage)?,
+            buffer: Arc::new(Buffer::new(device, Self::size(capacity), usage)?),
             usage,
             ranges: Ranges::new(capacity),
             items: std::marker::PhantomData,
@@ -325,79 +453,6 @@ impl<T: Plain> Array<T> {
     fn size(count: u32) -> u64 {
         u64::from(count) * size_of::<T>() as u64
     }
-
-    /// Copies the items to a free place, and waits until that is done.
-    pub fn add(
-        &mut self,
-        device: &Arc<Device>,
-        commands: &mut Commands,
-        items: &[T],
-    ) -> Result<Range<u32>> {
-        let count = u32::try_from(items.len())?;
-        if count == 0 {
-            return Ok(0..0);
-        }
-        let place = match self.ranges.take(count) {
-            Some(place) => place,
-            None => {
-                self.grow(device, commands, count)?;
-                self.ranges.take(count).ok_or("no space after growing")?
-            }
-        };
-        let staging = Buffer::staging(device, bytes(items))?;
-        copy(
-            device,
-            commands,
-            &staging,
-            &self.buffer,
-            Self::size(place.start),
-        )?;
-        Ok(place)
-    }
-
-    fn grow(&mut self, device: &Arc<Device>, commands: &mut Commands, count: u32) -> Result<()> {
-        let old = self.ranges.capacity;
-        let needed = old.checked_add(count).ok_or("too much geometry")?;
-        let capacity = needed.checked_next_power_of_two().unwrap_or(needed);
-        let buffer = Buffer::new(device, Self::size(capacity), self.usage)?;
-        // Frames that are still running use the old buffer.
-        device.wait_idle()?;
-        copy(device, commands, &self.buffer, &buffer, 0)?;
-        self.buffer = buffer;
-        self.ranges.grow(capacity);
-        Ok(())
-    }
-}
-
-/// Copies all of `from`, and waits until that is done.
-fn copy(
-    device: &Device,
-    commands: &mut Commands,
-    from: &Buffer,
-    to: &Buffer,
-    offset: u64,
-) -> Result<()> {
-    commands.submit(|commands| {
-        let region = vk::BufferCopy {
-            dst_offset: offset,
-            size: from.size,
-            ..Default::default()
-        };
-        let barrier = [vk::MemoryBarrier2::default()
-            .src_stage_mask(vk::PipelineStageFlags2::COPY)
-            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-            .dst_access_mask(vk::AccessFlags2::MEMORY_READ)];
-        let barrier = vk::DependencyInfo::default().memory_barriers(&barrier);
-        unsafe {
-            device
-                .raw
-                .cmd_copy_buffer(commands, from.raw, to.raw, &[region]);
-            device.raw.cmd_pipeline_barrier2(commands, &barrier);
-        }
-        Ok(())
-    })?;
-    commands.wait()
 }
 
 /// Which parts of an array are free.

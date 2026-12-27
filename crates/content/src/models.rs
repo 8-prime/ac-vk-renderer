@@ -2,13 +2,15 @@
 //!
 //! `docs/materials.md` describes how AC's shaders are mapped to ours.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture};
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 
-use crate::kn5::{Blend, Kind, Kn5, Material, Mesh, Node};
+use crate::kn5::{self, Blend, Kind, Kn5, Material, Mesh, Node};
 use crate::lamps::{self, MastRule};
 use crate::plants::cards::{self, Card, PlacedTree, TreeRule};
 use crate::plants::{Pictures, forest, grass};
@@ -39,39 +41,25 @@ pub struct TrackData<'a> {
 }
 
 impl Files {
-    /// A car directory, with the textures of one of its skins.
+    /// The most detailed model of a car directory, with the textures of one of its skins.
     pub fn car(directory: &Path, skin: Option<&str>) -> Result<Self> {
-        let name = directory.file_name().ok_or("not a car directory")?;
-        let model = directory.join(name).with_extension("kn5");
-        let mut textures = HashMap::new();
-        if let Some(skin) = skin {
-            let directory = directory.join("skins").join(skin);
-            let entries = std::fs::read_dir(&directory);
-            for entry in entries.map_err(|e| format!("{}: {e}", directory.display()))? {
-                let path = entry?.path();
-                if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("dds"))
-                {
-                    let name = path.file_name().expect("a file").to_string_lossy();
-                    textures.insert(name.to_lowercase(), read(&path)?);
-                }
-            }
-        }
+        let model = &car_models(directory)?[0];
+        let textures = skin.map(|skin| read_skin(directory, skin)).transpose()?;
         Ok(Self {
             is_car: true,
-            kn5: vec![(read(&model)?, Mat4::IDENTITY)],
-            textures,
+            kn5: vec![(read(model)?, Mat4::IDENTITY)],
+            textures: textures.unwrap_or_default(),
             trees: Vec::new(),
             rails: Vec::new(),
             masts: Vec::new(),
         })
     }
 
-    /// A track directory: the models in `models.ini`, or the one named after the track.
-    pub fn track(directory: &Path) -> Result<Self> {
+    /// A track directory: the models in `models_<layout>.ini`. Without a layout, those in `models.ini`,
+    /// or the one named after the track.
+    pub fn track(directory: &Path, layout: Option<&str>) -> Result<Self> {
         let mut kn5 = Vec::new();
-        for (path, transform) in track_models(directory)? {
+        for (path, transform) in track_models(directory, layout)? {
             kn5.push((read(&path)?, transform));
         }
         let name = directory.file_name().unwrap_or_default().to_string_lossy();
@@ -87,17 +75,17 @@ impl Files {
 
     /// Returns the model and remarks about things that are missing or were left out.
     pub fn model(&self) -> Result<(ModelData<'_>, Vec<String>)> {
-        let mut builder = Builder {
-            is_car: self.is_car,
-            ..Default::default()
-        };
-        for (data, transform) in &self.kn5 {
-            builder.add(&Kn5::parse(data)?, *transform, &self.textures);
-        }
         if self.is_car {
-            // Inside of it is dry, and drops on the paint are something else.
-            let materials = builder.model.materials.iter_mut();
-            materials.for_each(|material| material.porosity = 0.0);
+            let kn5 = Kn5::parse(&self.kn5[0].0)?;
+            let CarData {
+                mut model, remarks, ..
+            } = CarData::new(&kn5, 0, &kn5, &self.textures);
+            lod::add(&mut model);
+            return Ok((model, remarks));
+        }
+        let mut builder = Builder::default();
+        for (data, transform) in &self.kn5 {
+            builder.add(&Kn5::parse(data)?, *transform, &[], &self.textures);
         }
         lod::add(&mut builder.model);
         Ok((builder.model, builder.remarks))
@@ -116,7 +104,7 @@ impl Files {
             ..Default::default()
         };
         for (data, transform) in &self.kn5 {
-            builder.add(&Kn5::parse(data)?, *transform, &self.textures);
+            builder.add(&Kn5::parse(data)?, *transform, &[], &self.textures);
         }
         let Builder {
             mut model,
@@ -154,37 +142,145 @@ impl Files {
     }
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
+/// One of a car's models, without simpler versions of its meshes.
+pub(crate) struct CarData<'a> {
+    pub model: ModelData<'a>,
+    /// Of each of the model's textures.
+    pub textures: Vec<TextureName>,
+    pub remarks: Vec<String>,
+}
+
+/// Tells a car's textures apart.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TextureName {
+    pub origin: Origin,
+    /// In lower case.
+    pub name: String,
+    /// Whether it is read as a colour.
+    pub color: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Origin {
+    /// A file of `car_models`, by its place.
+    Model(usize),
+    Skin,
+}
+
+impl<'a> CarData<'a> {
+    /// `number` is the place of `kn5` among the car's models. The simpler ones have few textures of their own, and use
+    /// those of the best one.
+    pub fn new(
+        kn5: &Kn5<'a>,
+        number: usize,
+        best: &Kn5<'a>,
+        skin: &'a HashMap<String, Vec<u8>>,
+    ) -> Self {
+        let mut builder = Builder {
+            is_car: true,
+            number,
+            ..Default::default()
+        };
+        builder.add(kn5, Mat4::IDENTITY, &best.textures, skin);
+        // Inside of it is dry, and drops on the paint are something else.
+        let materials = builder.model.materials.iter_mut();
+        materials.for_each(|material| material.porosity = 0.0);
+        Self {
+            model: builder.model,
+            textures: builder.names,
+            remarks: builder.remarks,
+        }
+    }
+}
+
+/// The models of a car directory, from the most detailed to the simplest. AC has a list of them, but in most cars that
+/// is encrypted, and most first ones are not named like the car. Their sizes tell.
+pub(crate) fn car_models(directory: &Path) -> Result<Vec<PathBuf>> {
+    /// AC has no more.
+    const MOST: usize = 4;
+    let entries = std::fs::read_dir(directory);
+    let mut models = Vec::new();
+    for entry in entries.map_err(|e| format!("{}: {e}", directory.display()))? {
+        let path = entry?.path();
+        let has = |part: Option<&OsStr>, text| part.is_some_and(|p| p.eq_ignore_ascii_case(text));
+        // The collider is only for the physics.
+        if has(path.extension(), "kn5") && !has(path.file_name(), "collider.kn5") {
+            let size = std::fs::metadata(&path)?.len();
+            models.push((Reverse(size), path));
+        }
+    }
+    if models.is_empty() {
+        return Err(format!("{}: no KN5 file", directory.display()).into());
+    }
+    models.sort();
+    let models = models.into_iter().map(|(_, path)| path);
+    Ok(models.take(MOST).collect())
+}
+
+/// The textures of a skin, by their names in lower case.
+pub(crate) fn read_skin(directory: &Path, skin: &str) -> Result<HashMap<String, Vec<u8>>> {
+    let mut textures = HashMap::new();
+    let directory = directory.join("skins").join(skin);
+    let entries = std::fs::read_dir(&directory);
+    for entry in entries.map_err(|e| format!("{}: {e}", directory.display()))? {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("dds"))
+        {
+            let name = path.file_name().expect("a file").to_string_lossy();
+            textures.insert(name.to_lowercase(), read(&path)?);
+        }
+    }
+    Ok(textures)
+}
+
+pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
-fn track_models(directory: &Path) -> Result<Vec<(PathBuf, Mat4)>> {
-    let list = directory.join("models.ini");
-    if !list.exists() {
+/// Whether a name from outside stays in the directory that it is looked up in.
+fn is_file_name(name: &str) -> bool {
+    !name.contains(['/', '\\', ':'])
+}
+
+fn track_models(directory: &Path, layout: Option<&str>) -> Result<Vec<(PathBuf, Mat4)>> {
+    let list = match layout {
+        Some(layout) if !is_file_name(layout) => {
+            return Err(format!("{layout:?} is not the name of a layout").into());
+        }
+        // The game needs this file as well, and does not start without it.
+        Some(layout) => format!("models_{layout}.ini"),
+        None => "models.ini".into(),
+    };
+    let path = directory.join(&list);
+    if layout.is_none() && !path.exists() {
         let name = directory.file_name().ok_or("not a track directory")?;
-        let model = directory.join(name).with_extension("kn5");
+        let model = directory.join(format!("{}.kn5", name.to_string_lossy()));
         return Ok(vec![(model, Mat4::IDENTITY)]);
     }
-    let text = String::from_utf8_lossy(&read(&list)?).into_owned();
+    let text = String::from_utf8_lossy(&read(&path)?).into_owned();
     let mut models = Vec::new();
     for section in ini::parse(&text) {
         if !section.name.starts_with("MODEL_") {
             continue;
         }
-        let file = section.get("FILE").ok_or("models.ini: no FILE")?;
+        let file = section.get("FILE").ok_or(format!("{list}: no FILE"))?;
         // The name comes from a mod's author: do not leave the track's directory.
-        if file.contains(['/', '\\', ':']) {
-            return Err(format!("models.ini: {file:?} is not a file name").into());
+        if !is_file_name(file) {
+            return Err(format!("{list}: {file:?} is not a file name").into());
         }
         let vector = |key| section.vector(key).unwrap_or(Vec3::ZERO);
-        let [x, y, z] = vector("ROTATION").to_array().map(f32::to_radians);
-        // The order of the angles is a guess. All tracks here have zeros.
-        let transform =
-            Mat4::from_translation(vector("POSITION")) * Mat4::from_euler(EulerRot::YXZ, y, x, z);
+        // The first angle turns to the right: this way, the start lights of Barcelona, the Highlands and
+        // the Nordschleife face the grid. The others are zero on all of the game's tracks, so what they do is
+        // a guess.
+        let [heading, x, z] = vector("ROTATION").to_array().map(f32::to_radians);
+        let transform = Mat4::from_translation(vector("POSITION"))
+            * Mat4::from_euler(EulerRot::YXZ, -heading, x, z);
         models.push((directory.join(file), transform));
     }
     if models.is_empty() {
-        return Err("models.ini lists no models".into());
+        return Err(format!("{list} lists no models").into());
     }
     Ok(models)
 }
@@ -208,6 +304,10 @@ struct Builder<'a> {
     /// What the materials of the current file are.
     replaced: Vec<Replaced>,
     is_car: bool,
+    /// Of a car's model.
+    number: usize,
+    /// Of the textures in the model.
+    names: Vec<TextureName>,
     /// Materials that shine, made from others.
     lenses: HashMap<(usize, scene::Lens), usize>,
     pits: Vec<Vec3>,
@@ -233,15 +333,24 @@ enum Replaced {
 }
 
 impl<'a> Builder<'a> {
-    fn add(&mut self, kn5: &Kn5<'a>, transform: Mat4, replacements: &'a HashMap<String, Vec<u8>>) {
+    /// `fallback` is for textures that the file does not have.
+    fn add(
+        &mut self,
+        kn5: &Kn5<'a>,
+        transform: Mat4,
+        fallback: &[kn5::Texture<'a>],
+        replacements: &'a HashMap<String, Vec<u8>>,
+    ) {
         let mut textures = HashMap::new();
-        for texture in &kn5.textures {
-            let name = texture.name.to_lowercase();
-            let data = replacements.get(&name).map_or(texture.data, |data| data);
-            textures.insert(name, data);
+        for (origin, list) in [(0, fallback), (self.number, &kn5.textures)] {
+            let list = list.iter().map(|texture| {
+                let file = (Origin::Model(origin), texture.data);
+                (texture.name.to_lowercase(), file)
+            });
+            textures.extend(list);
         }
         for (name, data) in replacements {
-            textures.entry(name.clone()).or_insert(data);
+            textures.insert(name.clone(), (Origin::Skin, &**data));
         }
         let mut textures = Textures {
             files: textures,
@@ -479,13 +588,20 @@ impl<'a> Builder<'a> {
         if let Some(index) = textures.loaded.get(&key) {
             return *index;
         }
-        let texture: Result<Texture> = match textures.files.get(&key.0) {
-            Some(data) => dds::parse(data).map(|texture| Texture { color, ..texture }),
+        let texture: Result<_> = match textures.files.get(&key.0) {
+            Some((origin, data)) => {
+                dds::parse(data).map(|texture| (*origin, Texture { color, ..texture }))
+            }
             None => Err("not found".into()),
         };
         let index = match texture {
-            Ok(texture) => {
+            Ok((origin, texture)) => {
                 self.model.textures.push(texture);
+                self.names.push(TextureName {
+                    origin,
+                    name: key.0.clone(),
+                    color,
+                });
                 Some(self.model.textures.len() - 1)
             }
             Err(error) => {
@@ -501,7 +617,7 @@ impl<'a> Builder<'a> {
 
 /// The textures of one KN5 file.
 struct Textures<'a> {
-    files: HashMap<String, &'a [u8]>,
+    files: HashMap<String, (Origin, &'a [u8])>,
     /// Indices in the model, by the name and whether the texture is read as a colour. `None` if it
     /// cannot be used.
     loaded: HashMap<(String, bool), Option<usize>>,
@@ -522,7 +638,7 @@ mod tests {
             eprintln!("skipped: assets/ac is empty");
             return None;
         }
-        Some(Files::track(&root.join("tracks/magione")).unwrap())
+        Some(Files::track(&root.join("tracks/magione"), None).unwrap())
     }
 
     /// The triangles of the meshes that `wanted` picks by the material's name and the distances. Nodes do not
@@ -551,6 +667,40 @@ mod tests {
             (along.is_finite() && along >= 0.0 && inside).then_some(along)
         });
         hits.min_by(f32::total_cmp)
+    }
+
+    #[test]
+    fn models_are_listed_for_each_layout() {
+        let root = std::env::temp_dir().join(format!("acvk-layouts-{}", std::process::id()));
+        let track = root.join("some.track");
+        std::fs::create_dir_all(&track).unwrap();
+        // Neither file.
+        let files = |layout| -> Vec<_> {
+            let models = track_models(&track, layout).unwrap().into_iter();
+            let name = |path: PathBuf| path.file_name().unwrap().to_str().unwrap().to_string();
+            models.map(|(path, place)| (name(path), place)).collect()
+        };
+        assert_eq!(files(None), [("some.track.kn5".into(), Mat4::IDENTITY)]);
+
+        let write = |name: &str, text: &str| std::fs::write(track.join(name), text).unwrap();
+        write("models.ini", "[MODEL_0]\nFILE=all.kn5");
+        write(
+            "models_gp.ini",
+            "[MODEL_0]\r\nFILE=1.kn5\r\n[MODEL_1]\r\nFILE=2.kn5\r\nPOSITION=1,2,3\r\n\
+             ROTATION=90,0,0\r\n[DYNAMIC_OBJECT_0]\r\nFILE=3.kn5",
+        );
+        write("models_none.ini", "");
+        write("models_out.ini", "[MODEL_0]\nFILE=..\\2.kn5");
+        assert_eq!(files(None), [("all.kn5".into(), Mat4::IDENTITY)]);
+        let layout = files(Some("gp"));
+        let names: Vec<_> = layout.iter().map(|(name, _)| &**name).collect();
+        assert_eq!(names, ["1.kn5", "2.kn5"]);
+        let turned = layout[1].1.transform_point3(Vec3::Z);
+        assert!(turned.distance(Vec3::new(0., 2., 3.)) < 1e-6, "{turned}");
+        for bad in ["no-such", "none", "out", "", "../some.track/gp"] {
+            assert!(track_models(&track, Some(bad)).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

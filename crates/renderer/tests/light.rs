@@ -5,7 +5,7 @@ mod common;
 use std::f32::consts::PI;
 
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
-use acvk_renderer::scene::{Camera, Light, Material, Mesh, ModelData, Node, Sky, Vertex};
+use acvk_renderer::scene::{Camera, Lenses, Light, Material, Mesh, ModelData, Node, Sky, Vertex};
 use acvk_renderer::{Instance, Model, Occlusion, Settings};
 use common::{Offscreen, Picture};
 
@@ -91,6 +91,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         root: Mat4::from_translation(place),
         transforms: HERE,
         fixed: true,
+        lenses: Lenses::ALL,
     }
 }
 
@@ -354,10 +355,12 @@ fn probes_show_the_surroundings() {
     };
     let moving = Instance {
         fixed: false,
+        lenses: Lenses::ALL,
         ..at(&other, Vec3::ZERO)
     };
     let ball = Instance {
         fixed: false,
+        lenses: Lenses::ALL,
         ..at(&mirror, Vec3::ZERO)
     };
     let instances = [at(&wall, Vec3::ZERO), moving, ball];
@@ -436,6 +439,7 @@ fn moving_things_mirror_what_is_around_them() {
         let camera = Camera::look_at(place + Vec3::Z * 5., place, 0.5);
         let ball = Instance {
             fixed: false,
+            lenses: Lenses::ALL,
             ..at(&mirror, place)
         };
         let picture = offscreen.render(&camera, &light, &[at(&wall, Vec3::ZERO), ball]);
@@ -474,6 +478,7 @@ fn moving_things_do_not_mirror_stars() {
     let camera = Camera::look_at(Vec3::new(0., 5., 1.), Vec3::ZERO, 0.4);
     let ball = Instance {
         fixed: false,
+        lenses: Lenses::ALL,
         ..at(&mirror, Vec3::ZERO)
     };
     let picture = offscreen.render(&camera, &light, &[ball]);

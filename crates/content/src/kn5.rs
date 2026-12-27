@@ -19,6 +19,9 @@ pub struct Kn5<'a> {
     pub textures: Vec<Texture<'a>>,
     pub materials: Vec<Material>,
     pub root: Node,
+    /// How many bytes come after the last node. Protected mods have their own data there, which is not a part of
+    /// the format. The surfaces before it are scrambled then.
+    pub rest: usize,
 }
 
 /// An image file, mostly DDS.
@@ -147,11 +150,8 @@ impl<'a> Kn5<'a> {
         }
         let materials = reader.list(22, Reader::material)?;
         let root = reader.node(materials.len(), 0)?;
-        if reader.at != data.len() {
-            let rest = data.len() - reader.at;
-            return Err(reader.error(format!("{rest} bytes after the last node")));
-        }
         Ok(Self {
+            rest: data.len() - reader.at,
             version,
             textures,
             materials,

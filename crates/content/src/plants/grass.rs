@@ -160,7 +160,7 @@ pub(crate) fn add(model: &mut ModelData, cards: &[Card]) {
         })
     };
     // Every tuft needs some look-ups, and there are half a million of them.
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = crate::threads();
     let part = cards.len().div_ceil(threads).max(1);
     let seeds: Vec<Seed> = std::thread::scope(|scope| {
         let parts = cards

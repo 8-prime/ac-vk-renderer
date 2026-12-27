@@ -281,8 +281,13 @@ fn create_device(
         // Vulkan 1.3 guarantees this one and those of 1.3.
         .buffer_device_address(true);
     let mut features_13 = vk::PhysicalDeviceVulkan13Features::default()
+        // Newer compilers use it for `discard`. Every device with Vulkan 1.3 has it.
+        .shader_demote_to_helper_invocation(true)
         .dynamic_rendering(true)
-        .synchronization2(true);
+        .synchronization2(true)
+        // What `discard` becomes in SPIR-V, depending on the version of glslc.
+        .shader_demote_to_helper_invocation(true)
+        .shader_terminate_invocation(true);
     let info = vk::DeviceCreateInfo::default()
         .enabled_features(&features)
         .queue_create_infos(&queues)

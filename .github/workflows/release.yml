@@ -1,0 +1,52 @@
+# Builds the zips of a pushed tag v* and publishes them as a prerelease.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    # The mingw-w64 of Ubuntu 24.04 links programs that crash, see docs/real-ac.md.
+    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # In a variable, so that the shell does not read the tag's name as code.
+      TAG: ${{ github.ref_name }}
+      RUSTUP_TOOLCHAIN: 1.101.0
+    steps:
+      # Before the checkout, which only makes a repository if there is git.
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl gcc gh git glslc \
+            g++ g++-mingw-w64-x86-64 imagemagick libc6-dev python3 rustup unzip
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-gnu
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The files belong to the user outside of the container.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Build
+        run: scripts/release.sh --name "$TAG"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # `scripts/release.sh --publish` makes the tag together with a release.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "there is a release $TAG already"
+            exit 0
+          fi
+          cd out/release
+          gh release create "$TAG" acvk-windows-x64.zip acvk-assettocorsa.zip SHA256SUMS \
+            --verify-tag --prerelease --title "$TAG" --notes-file notes.md

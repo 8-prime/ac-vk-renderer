@@ -120,9 +120,18 @@ const uint LENSES = 5;
 struct Object {
     uint transform;
     uint mesh;
-    // 1 if it is not seen, but throws shadows.
-    uint hidden;
+    // See the constants below.
+    uint flags;
 };
+
+// It is not seen, but throws shadows.
+const uint HIDDEN = 1;
+// The first of one flag for each kind of lamp's glass: whether it shines.
+const uint LENS_ON = 2;
+
+// The vertex shaders pass a material on together with the flags for the lamps' glass, above so many bits.
+const uint MATERIAL_BITS = 27;
+const uint MATERIAL_MASK = (1 << MATERIAL_BITS) - 1;
 
 // The rows of a matrix without the last one.
 struct Transform {

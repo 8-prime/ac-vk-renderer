@@ -6,7 +6,7 @@ use std::f32::consts::PI;
 
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
 use acvk_renderer::scene::{
-    Beam, Camera, Lamp, Lamps, Light, Material, Mesh, ModelData, Node, Vertex,
+    Beam, Camera, Lamp, Lamps, Lenses, Light, Material, Mesh, ModelData, Node, Vertex,
 };
 use acvk_renderer::{Instance, Model, Settings};
 use common::{Offscreen, Picture};
@@ -76,6 +76,7 @@ fn still(model: &Model) -> Instance<'_> {
         root: Mat4::IDENTITY,
         transforms: &[Mat4::IDENTITY],
         fixed: true,
+        lenses: Lenses::ALL,
     }
 }
 

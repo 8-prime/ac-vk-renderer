@@ -1,18 +1,18 @@
 //! A model in GPU memory.
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use ash::vk;
 use glam::{Mat4, Vec2, Vec3};
 
-use crate::buffer::Buffer;
 use crate::frame::{BLEND, FOLIAGE};
 use crate::mirrors::{Glass, glasses};
-use crate::scene::{
-    Foliage, FoliageKind, Material, ModelData, Node, Projection, Seed, Surface, Texture,
+use crate::scene::{Foliage, FoliageKind, Material, ModelData, Node, Projection, Seed, Surface};
+use crate::storage::{
+    Adder, GpuLod, GpuMaterial, GpuMesh, MAX_LODS, Parts, Pattern, Storage, WHITE,
 };
-use crate::storage::{GpuLod, GpuMaterial, GpuMesh, MAX_LODS, Parts, Pattern, Storage, WHITE};
-use crate::{Commands, Device, Image, ImageDesc, Result, SceneRenderer};
+use crate::upload::SharedTexture;
+use crate::{Result, SceneRenderer};
 
 // Match the constants in scene.glsl.
 const NORMAL_MAP: u32 = 1;
@@ -31,13 +31,37 @@ const LEAVES: u32 = 1;
 const TREES: u32 = 2;
 const GRASS: u32 = 3;
 
+/// Its geometry may be that of other models, too, and so may its textures.
 pub struct Model {
+    geometry: Arc<Geometry>,
+    /// Only the materials and meshes.
+    own: OwnParts,
+    _textures: Vec<SharedTexture>,
+}
+
+/// Gives its parts back in the end.
+struct OwnParts {
     storage: Arc<Storage>,
     parts: Parts,
+}
+
+impl Drop for OwnParts {
+    fn drop(&mut self) {
+        self.storage.free(&self.parts);
+    }
+}
+
+/// What models with other materials can share.
+struct Geometry {
+    storage: Arc<Storage>,
+    /// Without materials and meshes.
+    parts: Parts,
     nodes: Vec<Node>,
-    meshes: Vec<Item>,
+    items: Vec<Item>,
     mirrors: Vec<Glass>,
-    _textures: Vec<Image>,
+    body_box: Option<(Vec3, Vec3)>,
+    /// With numbers of materials that start at 0.
+    meshes: Vec<GpuMesh>,
 }
 
 /// What the CPU needs to know of a mesh.
@@ -86,36 +110,37 @@ impl Bounds {
 impl Model {
     /// Uploads everything and waits until that is done.
     pub fn new(renderer: &SceneRenderer, data: &ModelData) -> Result<Self> {
-        check(data)?;
-        let (device, storage) = (&renderer.device, &renderer.storage);
-        let mut commands = Commands::new(device)?;
-        // Made first, so that `Drop` gives the places back if a later step fails.
-        let mut model = Self {
+        renderer.uploader().model(data, &[])
+    }
+
+    /// See [`crate::Uploader::model`].
+    pub(crate) fn upload(
+        storage: &Arc<Storage>,
+        data: &ModelData,
+        textures: &[SharedTexture],
+    ) -> Result<Self> {
+        check(data, textures.len())?;
+        let mut adder = storage.adder()?;
+        // These are made first, so that `Drop` gives the places back if a later step fails.
+        let mut geometry = Geometry {
             storage: storage.clone(),
             parts: Parts::default(),
             nodes: data.nodes.clone(),
-            meshes: Vec::with_capacity(data.meshes.len()),
+            items: Vec::with_capacity(data.meshes.len()),
             mirrors: glasses(data),
-            _textures: Vec::with_capacity(data.textures.len()),
+            body_box: None,
+            meshes: Vec::with_capacity(data.meshes.len()),
         };
-        for texture in &data.textures {
-            let texture = upload_texture(device, &mut commands, texture)?;
-            model._textures.push(texture);
-        }
-        model.parts.textures = storage.add_textures(&model._textures)?;
+        let mut own = OwnParts {
+            storage: storage.clone(),
+            parts: Parts::default(),
+        };
+        own.parts.materials = add_materials(&mut adder, data, textures)?;
+        let first_material = own.parts.materials.start;
 
-        let first_texture = model.parts.textures.start;
-        let materials = data
-            .materials
-            .iter()
-            .map(|m| gpu_material(m, first_texture));
-        let materials: Vec<_> = materials.collect();
-        let mut arrays = storage.arrays();
-        let parts = &mut model.parts;
-        parts.vertices = arrays.vertices.add(device, &mut commands, &data.vertices)?;
-        parts.indices = arrays.indices.add(device, &mut commands, &data.indices)?;
-        parts.materials = arrays.materials.add(device, &mut commands, &materials)?;
-        let mut meshes = Vec::with_capacity(data.meshes.len());
+        let parts = &mut geometry.parts;
+        parts.vertices = adder.add(|arrays| &mut arrays.vertices, &data.vertices)?;
+        parts.indices = adder.add(|arrays| &mut arrays.indices, &data.indices)?;
         for mesh in &data.meshes {
             let surface = data.materials[mesh.material].surface;
             let lods = mesh.all_lods().map(|lod| GpuLod {
@@ -131,15 +156,15 @@ impl Model {
                 center: bounds.center,
                 first_vertex: parts.vertices.start + mesh.first_vertex,
                 half_size: bounds.half_size,
-                material: parts.materials.start + mesh.material as u32,
+                material: mesh.material as u32,
                 distances: Vec2::from(mesh.distances),
                 lod_count: lods.len() as u32,
                 casts_shadows: (mesh.cast_shadows && surface != Surface::Blend).into(),
                 ..Default::default()
             };
             gpu.lods[..lods.len()].copy_from_slice(&lods);
-            meshes.push(gpu);
-            model.meshes.push(Item {
+            geometry.meshes.push(gpu);
+            geometry.items.push(Item {
                 node: mesh.node,
                 bucket: match surface {
                     Surface::Opaque => 0,
@@ -156,73 +181,149 @@ impl Model {
                 ..*seed
             };
             let mut seeds = data.seeds.clone();
-            parts.leaves = arrays.leaves.add(device, &mut commands, &data.leaves)?;
+            parts.leaves = adder.add(|arrays| &mut arrays.leaves, &data.leaves)?;
             for foliage in &data.foliage {
                 let (range, by) = match &foliage.kind {
                     FoliageKind::Leaves(_) => continue,
                     FoliageKind::Trees { seeds, .. } => (seeds, parts.leaves.start),
-                    FoliageKind::Grass { seeds, .. } => (seeds, parts.materials.start),
+                    FoliageKind::Grass { seeds, .. } => (seeds, first_material),
                 };
                 let range = range.start as usize..range.end as usize;
                 for (to, from) in seeds[range.clone()].iter_mut().zip(&data.seeds[range]) {
                     *to = shift(from, by);
                 }
             }
-            parts.seeds = arrays.seeds.add(device, &mut commands, &seeds)?;
+            parts.seeds = adder.add(|arrays| &mut arrays.seeds, &seeds)?;
             for foliage in &data.foliage {
                 let (min, max) = foliage.corners;
                 let bounds = Bounds::around([min, max].into_iter());
-                let mesh = gpu_foliage(foliage, bounds, parts, |pattern| {
-                    arrays.pattern(device, &mut commands, pattern)
-                })?;
-                meshes.push(mesh);
-                model.meshes.push(Item {
+                let mesh = gpu_foliage(foliage, bounds, parts, |pattern| adder.pattern(pattern))?;
+                geometry.meshes.push(mesh);
+                geometry.items.push(Item {
                     node: foliage.node,
                     bucket: FOLIAGE,
                     bounds,
                 });
             }
         }
-        parts.meshes = arrays.meshes.add(device, &mut commands, &meshes)?;
-        drop(arrays);
-        Ok(model)
+        geometry.body_box = body_box(&geometry.nodes, &geometry.items);
+        Self::finish(&mut adder, Arc::new(geometry), own, textures)
+    }
+
+    /// See [`crate::Uploader::painted`].
+    pub(crate) fn paint(&self, data: &ModelData, textures: &[SharedTexture]) -> Result<Self> {
+        let geometry = &self.geometry;
+        let count = self.own.parts.materials.len();
+        if data.materials.len() != count || data.nodes.len() != geometry.nodes.len() {
+            return Err("this is another model".into());
+        }
+        if geometry.items.iter().any(|item| item.bucket == FOLIAGE) {
+            return Err("plants can not be painted".into());
+        }
+        check_materials(data, textures.len())?;
+        let mut adder = geometry.storage.adder()?;
+        let mut own = OwnParts {
+            storage: geometry.storage.clone(),
+            parts: Parts::default(),
+        };
+        own.parts.materials = add_materials(&mut adder, data, textures)?;
+        Self::finish(&mut adder, geometry.clone(), own, textures)
+    }
+
+    fn finish(
+        adder: &mut Adder,
+        geometry: Arc<Geometry>,
+        mut own: OwnParts,
+        textures: &[SharedTexture],
+    ) -> Result<Self> {
+        let first = own.parts.materials.start;
+        let meshes = geometry.meshes.iter().map(|mesh| GpuMesh {
+            material: first + mesh.material,
+            ..*mesh
+        });
+        let meshes: Vec<_> = meshes.collect();
+        own.parts.meshes = adder.add(|arrays| &mut arrays.meshes, &meshes)?;
+        Ok(Self {
+            geometry,
+            own,
+            _textures: textures.to_vec(),
+        })
+    }
+
+    /// Another one for each model at a time.
+    pub(crate) fn number(&self) -> u32 {
+        self.own.parts.meshes.start
     }
 
     /// Each mesh with its index in the shared buffer.
     pub(crate) fn meshes(&self) -> impl Iterator<Item = (u32, &Item)> {
-        (self.parts.meshes.start..).zip(&self.meshes)
+        (self.own.parts.meshes.start..).zip(&self.geometry.items)
     }
 
     /// The mirrors, with the nodes that they belong to.
     pub(crate) fn mirrors(&self) -> &[Glass] {
-        &self.mirrors
+        &self.geometry.mirrors
+    }
+
+    /// The middle of the box around it, and half of its size. All nodes are as in the file, so that turning wheels do
+    /// not change it. Else shade and reflections would tremble. `None` if there is nothing solid.
+    pub(crate) fn body_box(&self) -> Option<(Vec3, Vec3)> {
+        self.geometry.body_box
     }
 
     /// The transforms of all nodes as they are in the file, relative to their parents. Change
     /// some and pass them to the renderer to move parts of the model.
     pub fn transforms(&self) -> Vec<Mat4> {
-        self.nodes.iter().map(|n| n.transform).collect()
+        self.geometry.nodes.iter().map(|n| n.transform).collect()
     }
 
     pub fn node(&self, name: &str) -> Option<usize> {
-        self.nodes.iter().position(|n| n.name == name)
+        self.geometry.nodes.iter().position(|n| n.name == name)
     }
 
     /// Transforms from each node to the world. `transforms` that are missing are identities.
     pub(crate) fn to_world(&self, root: &Mat4, transforms: &[Mat4]) -> Vec<Mat4> {
-        let mut world: Vec<Mat4> = Vec::with_capacity(self.nodes.len());
-        for (i, node) in self.nodes.iter().enumerate() {
-            let parent = node.parent.map_or(*root, |parent| world[parent]);
-            world.push(parent * transforms.get(i).copied().unwrap_or(Mat4::IDENTITY));
-        }
-        world
+        to_world(&self.geometry.nodes, root, transforms.iter().copied())
     }
 }
 
-impl Drop for Model {
+impl Drop for Geometry {
     fn drop(&mut self) {
         self.storage.free(&self.parts);
     }
+}
+
+fn to_world(nodes: &[Node], root: &Mat4, transforms: impl Iterator<Item = Mat4>) -> Vec<Mat4> {
+    let mut world: Vec<Mat4> = Vec::with_capacity(nodes.len());
+    let transforms = transforms.chain(std::iter::repeat(Mat4::IDENTITY));
+    for (node, transform) in nodes.iter().zip(transforms) {
+        let parent = node.parent.map_or(*root, |parent| world[parent]);
+        world.push(parent * transform);
+    }
+    world
+}
+
+fn body_box(nodes: &[Node], items: &[Item]) -> Option<(Vec3, Vec3)> {
+    let to_model = to_world(nodes, &Mat4::IDENTITY, nodes.iter().map(|n| n.transform));
+    let start = (Vec3::MAX, Vec3::MIN);
+    let solid = items.iter().filter(|item| item.bucket != BLEND);
+    let (low, high) = solid.fold(start, |(low, high), item| {
+        let Bounds { center, half_size } = item.bounds.transformed(&to_model[item.node]);
+        (low.min(center - half_size), high.max(center + half_size))
+    });
+    (low.x < high.x).then_some(((low + high) / 2.0, (high - low) / 2.0))
+}
+
+fn add_materials(
+    adder: &mut Adder,
+    data: &ModelData,
+    textures: &[SharedTexture],
+) -> Result<Range<u32>> {
+    let materials = data.materials.iter().map(|m| gpu_material(m, textures));
+    adder.add(
+        |arrays| &mut arrays.materials,
+        &materials.collect::<Vec<_>>(),
+    )
 }
 
 fn gpu_foliage(
@@ -258,7 +359,7 @@ fn gpu_foliage(
     let mut mesh = GpuMesh {
         center: bounds.center,
         half_size: bounds.half_size,
-        material: parts.materials.start + foliage.material as u32,
+        material: foliage.material as u32,
         distances: Vec2::new(0.0, f32::INFINITY),
         lod_count: 2,
         casts_shadows: foliage.cast_shadows.into(),
@@ -282,7 +383,7 @@ fn gpu_foliage(
     Ok(mesh)
 }
 
-fn gpu_material(material: &Material, first_texture: u32) -> GpuMaterial {
+fn gpu_material(material: &Material, textures: &[SharedTexture]) -> GpuMaterial {
     let mut flags = 0;
     let layers = material.layers;
     for (flag, set) in [
@@ -323,12 +424,12 @@ fn gpu_material(material: &Material, first_texture: u32) -> GpuMaterial {
         detail_normal_scale: material.detail_normal_scale,
         maps: material
             .maps()
-            .map(|map| map.map_or(WHITE, |map| first_texture + map as u32)),
+            .map(|map| map.map_or(WHITE, |map| textures[map].place())),
     }
 }
 
 /// Checks every reference, so that wrong data gives an error and not undefined behaviour.
-fn check(data: &ModelData) -> Result<()> {
+fn check(data: &ModelData, textures: usize) -> Result<()> {
     if data.meshes.is_empty() && data.foliage.is_empty() {
         return Err("the model is empty".into());
     }
@@ -353,7 +454,10 @@ fn check(data: &ModelData) -> Result<()> {
             return Err(format!("mesh {i} refers to something that does not exist").into());
         }
     }
-    let textures = data.textures.len();
+    check_materials(data, textures)
+}
+
+fn check_materials(data: &ModelData, textures: usize) -> Result<()> {
     for (i, material) in data.materials.iter().enumerate() {
         if material.maps().iter().flatten().any(|map| *map >= textures) {
             return Err(format!("material {i} refers to a missing texture").into());
@@ -400,89 +504,4 @@ fn check_foliage(data: &ModelData) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub(crate) fn upload_texture(
-    device: &Arc<Device>,
-    commands: &mut Commands,
-    texture: &Texture,
-) -> Result<Image> {
-    let Texture {
-        format,
-        width,
-        height,
-        ref levels,
-        ..
-    } = *texture;
-    let mut data = Vec::new();
-    let mut regions = Vec::new();
-    for (level, bytes) in (0..).zip(levels) {
-        let (width, height) = ((width >> level).max(1), (height >> level).max(1));
-        if Texture::level_size(format, width, height) != Some(bytes.len()) {
-            return Err(format!("wrong size of level {level} of a {format:?} texture").into());
-        }
-        regions.push(
-            vk::BufferImageCopy::default()
-                // All sizes are multiples of a block, so the offset is aligned.
-                .buffer_offset(data.len() as u64)
-                .image_subresource(vk::ImageSubresourceLayers {
-                    aspect_mask: vk::ImageAspectFlags::COLOR,
-                    mip_level: level,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                })
-                .image_extent(vk::Extent3D {
-                    width,
-                    height,
-                    depth: 1,
-                }),
-        );
-        data.extend_from_slice(bytes);
-    }
-    let largest = width.max(height).checked_ilog2();
-    if largest.is_none_or(|l| regions.is_empty() || regions.len() as u32 > l + 1) {
-        return Err(format!("{width}x{height} texture with {} levels", regions.len()).into());
-    }
-    let staging = Buffer::staging(device, &data)?;
-    let image = Image::new(
-        device,
-        &ImageDesc {
-            format: texture.view_format(),
-            extent: vk::Extent2D { width, height },
-            levels: regions.len() as u32,
-            usage: vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
-            ..Default::default()
-        },
-    )?;
-    commands.submit(|commands| {
-        image.barrier(
-            commands,
-            vk::ImageMemoryBarrier2::default()
-                .dst_stage_mask(vk::PipelineStageFlags2::COPY)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL),
-        );
-        unsafe {
-            device.raw.cmd_copy_buffer_to_image(
-                commands,
-                staging.raw,
-                image.raw,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &regions,
-            );
-        }
-        image.barrier(
-            commands,
-            vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::COPY)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
-                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
-                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-        );
-        Ok(())
-    })?;
-    commands.wait()?;
-    Ok(image)
 }

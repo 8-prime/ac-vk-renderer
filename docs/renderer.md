@@ -33,13 +33,14 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Reflections** (`environment.rs`): cubes of 128 pixels at up to 63 places, about 40 m apart along AC's own
   line. A point blends the closest three. They show the track, not cars. One side is captured per
   frame, nearest first, so all of Magione takes 366 frames. Until then, surfaces reflect the sky.
-- **The car's own reflections** (`live.rs`): a cube in the middle of the first instance that is not `fixed`. It is captured while
-  the car drives, `Settings::car_sides` sides per frame. The car is not in it, but its shadow is. The shader corrects for
+- **The car's own reflections** (`live.rs`): a cube in the middle of the first instance that is not `fixed`, which is the
+  focused car. It is captured while the car drives, `Settings::car_sides` sides per frame. The car is not in it, but its shadow is. The shader corrects for
   the way from the cube's middle, so that the road is in the right place. Stars are left out of all cubes: on such coarse
   pictures they would be large spots.
 - **Mirrors** (`mirrors.rs`): each has a picture that is drawn from the mirrored eye, through the glass as a window. The glass in
   AC's files does not point to where a driver looks, so it is adjusted: from the last eye that was in the car, it shows
   what is behind. Those outside are slightly bent, like real ones. `Settings::mirrors` are redrawn per frame, oldest first.
+  When the first car becomes another one or jumps, its mirrors and its cube start again.
   A mirror that is small on the screen uses only a corner of its picture (`Mirrors::part`), which also has fewer leaves.
 - **Small views** (`SMALL_VIEW` in `environment.rs`), for cubes and mirrors, have two shadow maps that reach 200 m, and no
   shadows of lamps.
@@ -69,6 +70,12 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Occlusion** darkens the light from the sky and reflections, never the sun. `Settings::occlusion` has the quality.
 - **Storage** (`storage.rs`): all models share one buffer each for vertices, indices, meshes and
   materials, and one array of textures. Shaders reach the buffers through addresses in `Frame`.
+- **Loading while drawing** (`upload.rs`): `SceneRenderer::uploader` gives a handle for another thread. It copies in
+  parts of at most 16 MB, so that frames get their turn on the queue in between. Buffers that have grown stay
+  until no frame uses them, and nothing waits for the GPU to be idle.
+- **Several cars** (`crates/content/src/cars.rs`): cars with the same model share its geometry, and skins share all textures
+  that they do not replace. Each instance says which of its kinds of lamps are lit (`Lenses`). AC's own LODs A to D
+  take turns by the size on the screen (`REACHES`), and each of them has the detail levels that we make of every mesh.
 - **Culling** (`culling.rs`, `cull.comp`, `scan.comp`, `emit.comp`): the draws keep the order of the
   objects. Without that, surfaces in the same place would flicker. `Statistics` has the counts.
 - **Passes** (`passes.rs`): a pass says what it uses, and the barriers follow from that. All buffers
@@ -154,10 +161,11 @@ Two faults of the software driver shape the code. Both are commented where they 
 
 `scripts/build-bench.sh` makes `out/bench/acvk-bench.exe` and a Linux program. They need AC's files and the
 `assets` directory beside them, but
-not AC running. `acvk-bench.exe --help` lists the options. It drives the Abarth 500 along AC's own line on
+not AC running. `acvk-bench.exe --help` lists the options, also for
+other tracks and their layouts. It drives the Abarth 500 along AC's own line on
 Magione, with a camera behind the car and one inside, and writes `acvk-bench.txt` and two pictures. Reflections are
 captured before, and their time is reported apart. `--runs normal,wet,night` measures what the target is about; without it,
-some other settings are measured too. `--pictures 240 --night yes --wet 1` saves such frames.
+some other settings are measured too. `--cars 24 --car a,b,c` puts more cars around the first one. `--pictures 240 --night yes --wet 1` saves such frames.
 
 `--work yes` counts how often vertex, fragment and compute shaders run in each pass. That is about the same on all devices,
 so it shows on lavapipe where the work is, though not how long it takes. A resolve counts as fragments there.

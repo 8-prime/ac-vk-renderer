@@ -10,30 +10,190 @@ at the player car's position, in AC on a PC with a GPU.
 - All KN5 files here load, and the Abarth 500 on Magione looks right by eye.
 - Transforms from shared memory (`state.md`) arrive in the same frame.
 
+## Shown in AC itself
+
+December 2026: AC 1.16.4, CSP 0.2.11, Proton Experimental (11.0), RTX 4070 SUPER with driver
+620.85.02, 2560x1440. `scripts/run-ac.sh` with the Abarth 500 on Magione, in the menu and driven by
+the game's autopilot.
+
+- **Loading.** The DLL lies beside `acs.exe` as `dinput8.dll`, from which the game imports one function.
+  It installs its hooks with the first call of that function. CSP hooks `D3D11CreateDeviceAndSwapChain`
+  and crashes if we call it without asking for all results, so our own device and swapchain are
+  created one after the other.
+- **Scene and UI.** With CSP, the default rules and `layers=ui`: CSP blends UI layers of the size of the screen
+  over the backbuffer. The recorded frame is `crates/hook/traces/ac-csp.txt`. A DLL named `dinput8.dll` uses these
+  rules by itself if CSP is loaded, and those of the next section if not.
+- **Transforms.** The Lua app `AcvkState` writes them in `script.update`. `bodyTransform` and the
+  wheels' `transform` are as `state.md` wants them, the field of view is in degrees, and
+  `lightDirection` points away from the sun.
+- **Real drivers.** The shared textures work on NVIDIA.
+- **Performance.** 55 to 73 frames per second with CPU waits. The game's own picture (`--watch`) has
+  about 375 on the same drive.
+- **Loading in the background.** A race on Magione with 7 others, all of them other GT3 cars: ours takes over after 12 s
+  if the light of track and cars is baked already. With the cars still to bake it takes 23 s, and 33 s with track and
+  5 models. The game goes on meanwhile, at 170 to 280 frames per second once it has started. Its longest frame was 222 ms, in its
+  first seconds, and 77 ms after that.
+- **All cars.** Each had its own model and skin in the cockpit, from behind and from the track's cameras. This race ran at 50 to 82
+  frames per second, and no frame took longer than 42 ms.
+- **Focus.** Changed to another car and back while driving, in the cockpit and outside, with the right mirrors.
+- **Closing** the game while light is baked: it ends normally.
+
+## Loading, cars and focus
+
+- **Loading** goes on in a thread (`crates/content/src/loader.rs`) from the first frame of the game's swapchain, so also
+  during its loading screen. The game keeps its own picture. When the track and all cars of the session are there, and some
+  pictures were drawn that nobody sees, ours takes over between two frames. The frames of both go through one Vulkan
+  queue, which is why uploads come in parts of 16 MB.
+- **If it fails**, the reason is in the log and the game's picture stays. A car that joins later is not drawn until its model
+  is there. A car whose model cannot be read is left out, and the others are drawn.
+- **A new swapchain, format or device** during the load starts it again. Another size only makes new pictures.
+- **Closing** the game does not wait for the thread.
+- **Cars** are those of the states. Their files are looked up in `content/cars` beside the track. Each model is read
+  once. A second skin brings only its own textures. A car without its skin's directory is drawn with the textures of its model.
+- **The focused car** gives the mirrors and the cube of reflections. Both start again when it changes. If it is not on the track,
+  the closest car takes its part.
+- `ACVK_LOAD=wait` stops the app until all is there. The tests need it to compare frames.
+- `ACVK_HOOK_TIMES=1` logs the frame rate and the longest frame.
+
+What a full grid costs, measured by the benchmark on Magione at 2560x1440, camera behind the car, RTX 4070 SUPER:
+
+| Cars                             | GPU, mean | 95 %    |
+| -------------------------------- | --------: | ------: |
+| 1 Porsche 911 GT3 R              |    6.4 ms |  7.3 ms |
+| 24 Porsche 911 GT3 R             |   10.8 ms | 13.9 ms |
+| 24 Abarth 500                    |    6.9 ms |  8.4 ms |
+| 24 of 12 models, 2 skins of each |    7.3 ms |  8.2 ms |
+
+Loading 12 models with 2 skins each took 38 s the first time, when their light is baked.
+Our device takes about 2.5 GB of video memory with one car, and 3.0 GB with this last grid.
+
+## Without CSP
+
+The renderer does not need the Custom Shaders Patch. The DLL looks whether the game has loaded the `dwrite.dll` beside
+it, which is CSP. If not, the DLL makes the state itself. Tried in December 2026 with the versions above, in
+hotlaps and in a race against six cars.
+
+### Where the state comes from
+
+| Source | What it has | Verdict |
+| ------ | ----------- | ------- |
+| The game's draws | Camera, light and time of the very frame, and each car's body, wheels and lamps. The constant buffers have the layout that the files in `system/shaders/win` describe, and it is the same in all of them. | Chosen. No addresses in the game's code, and no waiting: the state is that of the frame under our picture. |
+| Shared memory `acpmf_physics`, `acpmf_graphics` | Position and brake of the player's car. No camera and no other car. | Only a help: which car is the player's, and its brake while nobody sees the lamp. |
+| `cfg/race.ini` in the user's documents | Car and skin of everyone in an offline session. Online, only the player's. | Chosen for the names, which no draw has. |
+| `acs.pdb` | It fits the program, and has the types and the names of its functions. | Not used. Each address and offset would hold for this one build. |
+| The game's Python apps | The other cars' positions, but not their wheels, nor the camera. | Not used. The user would have to install and turn on an app. |
+
+`crates/hook/src/watcher.rs` turns draws into a state, and `docs/state.md` describes that:
+
+- **Camera.** The one with a perspective that most draws of the size of the screen use. The mirror and the shadow maps
+  have their own, and the shadow maps are drawn with the camera of the frame before.
+- **Cars.** `acvk_content::parts` reads the size and the place of each mesh in a car's KN5 files. A draw of a mesh of that size
+  says where the car would be, and the car is where most of its meshes agree, to 2 mm. The shadow maps
+  count too, so cars outside the view are found while they cast shadows.
+- **Wheels.** The meshes on `SUSP_*` have steering and camber, those on `WHEEL_*` also roll.
+- **Lamps.** `ksEmissive` of the meshes that the game lights up.
+- **Which car is which.** Each car has its own vertex buffers, also if there are two of a kind, and the game loads the
+  cars in their order. So the DLL counts the buffers of each size as they are made. It must be there before that:
+  without CSP it installs its hooks as soon as it is loaded.
+
+### Scene and UI
+
+The game draws the end of its post-processing to the backbuffer without blending. Its texture is not in the
+first slot, so the default rules take it for UI. All of the UI is blended and has no depth buffer. So the rules are `ui-blend=required,depth=bound`. The
+recorded frames are `ac-menu.txt`, `ac-cockpit.txt` and `ac-chase.txt` in `crates/hook/traces`. The tests also find
+the cars in them, if the models are there. In the traces, transforms and materials are only kept for meshes that may be a car's.
+
+### Shown
+
+- The menu, pit, cockpit, chase and trackside cameras, pause and a lap by the autopilot, with our picture under the
+  game's UI. About 77 frames per second behind the car.
+- In the same place in the pits, the state from the draws and that from CSP's Lua app agree: camera, body and wheels
+  to 5 mm. Only the sun differs, as CSP computes that of the date, and AC has its own.
+- All seven cars of a race, on the grid and while driving, with models, skins and brake lights: compared by eye with
+  the game's own picture. Our picture of such a race was only made outside of the game, from the recorded frames:
+  all seven are where the game has them.
+
+### What CSP gives and AC does not
+
+- Rain and wet tracks, night, the moon, and lamps on tracks. AC itself only has the sun, from morning to evening.
+- The names of the cars of an online session. Until something else tells them, only the player's car is known there. A
+  launcher that has asked the server could.
+- Cars that are not drawn at all, not even in a shadow map, are not on the track for us. Nobody sees them, but
+  their lights and reflections are missing.
+- Headlights are read like the brake lights, but no car with headlights on was recorded: the key did nothing in the
+  tried sessions.
+
+### Starting without CSP
+
+`scripts/run-ac.sh --no-csp` leaves CSP's files alone. Under Proton, a launcher must not put
+`dwrite=n,b` into `WINEDLLOVERRIDES`, or must add `*dwrite=b`, which goes first. Windows itself loads the
+`dwrite.dll` beside the game whenever it is there, so CSP's has to be moved away.
+
+### The Lua app
+
+It stays for those who start the game with CSP, and costs nothing without it. Do not add to it: what is new belongs into the
+DLL. `ACVK_SOURCE=draws` tries the DLL's own source beside CSP, which was not tested. If that works, the app can go.
+
+## The package for Muretto
+
+`scripts/release.sh` also makes `acvk-assettocorsa.zip`, which is laid out like the game's directory:
+
+    acvk/acvk_hook.dll
+    acvk/package.json    {"interface": 1, "version": "v0.1.0-pre.2", "commit": "...", "needs_csp": false}
+    acvk/assets/         the textures of scripts/setup-assets.sh
+    apps/lua/AcvkState/  writes the shared memory, with CSP only
+
+Muretto unpacks it there. If the user chooses this renderer, it copies the DLL to `dinput8.dll` beside `acs.exe`,
+with `dinput8=n,b` in `WINEDLLOVERRIDES` under Proton, and sets `ACVK_HOOK_SHOW=scene`, `ACVK_TRACK`,
+`ACVK_LAYOUT`, `ACVK_ASSETS`, `ACVK_CACHE` and `ACVK_HOOK_LOG`. It also sets `ACVK_CAR` and `ACVK_SKIN`, which
+nothing reads any more: the state says which cars there are. It tells our DLL from
+those of other mods by the text `acvk-hook` in it. `interface` is the number of this agreement: raise it if an
+older Muretto could not start a newer package. `needs_csp` says whether the game must be started with CSP. A package
+without it needs CSP.
+
+If something fails, also a panic while the scene is loaded or drawn, the DLL writes the reason to its log and
+leaves the game its own picture. A car that cannot be loaded, as with a broken mod, is only left out. The log has
+`left out` with its name and the reason.
+
+A protected mod may have data after the last node of its KN5, which ends in `ENC_v1__`. The model before it can be read,
+but its surfaces are scrambled on purpose. We draw that, so that the car can be seen on the track, and leave the
+protected data alone. Of the 892 KN5 files of cars in an install with many mods, one was like that. Whether the game
+draws the same without CSP was not checked.
+
+Do not link it with the mingw-w64 of Ubuntu 24.04 (binutils 2.41.90): it writes 32-bit base relocations for the
+offsets of thread-local variables, and the game crashes at our first hook, as with v0.1.0-pre.2.
+`scripts/check-relocations.py` finds them, and `scripts/release.sh` runs it.
+
+## Track layouts
+
+A track with layouts has a `models_<layout>.ini` for each instead of `models.ini`. The game requires it. The other
+files of a layout, such as `ai/fast_lane.ai`, are in a directory with its name. A track with neither file is the
+one model named after it. In `ROTATION`, the first angle is the heading.
+
+The baked light of the longest tracks does not fit into its textures (Trento-Bondone, and the Nordschleife). They
+are drawn without it, as on an open field.
+
 ## Open, in the order in which they matter
 
-1. **Loading.** `acvk-inject` starts a program itself. AC is started by a launcher, so `acs.exe`
-   needs another way in, for example a proxy DLL that is not `dwrite.dll`, `d3d11.dll` or
-   `dxgi.dll` (D-011). Order and conflicts with CSP's own hooks are unknown.
-2. **Telling scene from UI.** The rules (`filter.rs`) were only run on the test app. Record a frame
-   first with `ACVK_HOOK_TRACE`, without `ACVK_HOOK_SHOW`, with and without CSP. Then set
-   `ACVK_HOOK_FILTER`, and add the trace to `crates/hook/traces/`. MSAA resolves, deferred
-   contexts, mirrors and in-car screens may need new rules.
-3. **Transforms.** A CSP Lua script has to fill the memory of `state.md` with
-   `ac.writeMemoryMappedFile`. Check in the installed SDK that this script type has I/O access,
-   which fields hold wheel transforms, if angles are in degrees, and if the script runs before
-   the frame's first draw. If not, the image is one frame late against the UI.
-4. **Real drivers.** Image parameters of shared textures must match exactly (D-012). lavapipe
-   ignores mistakes there. Pixel comparisons as in `crates/e2e` find them.
+1. **Moving parts.** The steering wheel, the needles and the digital displays of the dashboard stand
+   still, and there is no driver. `state.md` has no fields for them. What AC's files have: `COCKPIT_HR` and `COCKPIT_LR` are
+   two versions of the inside, `STEER_HR` and `STEER_LR` the steering wheels in them, `RIM_BLUR_*` the rims of fast
+   wheels, and `CINTURE_ON` and `CINTURE_OFF` the belts with and without a driver. We draw all that the file marks as visible.
+   Without CSP, the game's draws have the places of all of them (`STEER_HR`, `ARROW_*`), and `parts.rs` could name them
+   like the wheels. CSP has `isDriverVisible`, and `ac.getSim().isReplayActive` for replays.
+2. **Telling scene from UI.** Replays, the showroom and AC with its post-processing off were not tried, and pause
+   only without CSP. AC's own offscreen work (mirrors, bloom) still runs and costs time.
+3. **Latency.** With CSP, not checked: if `script.update` runs before the camera of the same frame is final. If
+   not, our image is one frame late against the UI.
+4. **Night.** `lightDirection` is that of the moon at night, and lamps of the track are never on.
 5. **Sync.** Now the app's thread waits for our whole frame. `CpuSync` in `slots.rs` is the one
    place to replace with a shared fence or keyed mutex (T-040).
-6. **Loading time.** `Scene::new` reads the models inside the app's frame: about 2 seconds here.
-   Move this to a thread, and keep AC's scene until it is done.
-7. **Which car and track.** They come from `ACVK_CAR`, `ACVK_SKIN` and `ACVK_TRACK`. AC knows them.
-   There is one car: other cars, driver and crew animations and LODs B to D are not handled.
+6. **Cars that appear late.** Those that are seen for the first time after the load are loaded then, and missing until
+   that is done.
+7. **The track** comes from `ACVK_TRACK` and `ACVK_LAYOUT`. AC knows it.
 8. **Backbuffer.** Only 8-bit formats with one sample. HDR or a CSP post-processing chain would
    need colour handling, see D-015.
-9. **Performance** was never measured on a GPU. There is no batching or multithreading, and the
-   shadow map draws all casters of its box.
+9. **Performance** in AC is about a sixth of the game's own. Where the time goes was not measured.
+   There is no batching or multithreading, and the shadow map draws all casters of its box.
 
 `materials.md` lists what the pictures lack against AC.

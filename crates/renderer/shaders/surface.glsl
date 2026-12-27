@@ -27,7 +27,7 @@ layout(location = 1) in vec3 vertex_normal;
 layout(location = 2) in vec2 uv;
 // For leaves, a way out of the crown.
 layout(location = 3) in vec3 vertex_tangent;
-layout(location = 4) flat in uint material_index;
+layout(location = 4) flat in uint material_and_lenses;
 // A factor for the colour, and how much of the surroundings a plant leaves open.
 layout(location = 5) in vec4 tint;
 
@@ -558,7 +558,7 @@ bool mirror_light(out vec3 light) {
 }
 
 void main() {
-    Material material = frame.materials.at[material_index];
+    Material material = frame.materials.at[material_and_lenses & MATERIAL_MASK];
     if (PLANT) {
         // Lets the compiler drop what plants do not have.
         material.flags = FOLIAGE;
@@ -695,7 +695,8 @@ void main() {
     Shine light = shine(s, to_sun, frame.sun.rgb * lit, occlusion, outdoors, arriving);
     float shines = material.emissive * frame.lenses[LENSES];
     for (uint i = 0; i < LENSES; i++) {
-        shines += (material.flags & (LENS << i)) != 0 ? frame.lenses[i] : 0.0;
+        bool shining = (material.flags & (LENS << i)) != 0 && (material_and_lenses >> MATERIAL_BITS + i & 1) != 0;
+        shines += shining ? frame.lenses[i] : 0.0;
     }
     light.matt += color.rgb * shines;
 

@@ -42,6 +42,7 @@ dependencies = [
  "acvk-content",
  "acvk-renderer",
  "acvk-state",
+ "glam",
  "windows",
 ]
 

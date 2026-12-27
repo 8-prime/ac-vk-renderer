@@ -73,9 +73,15 @@ fn traces_match_the_recorded_ones() {
             assert_eq!(plain.frame(frame).difference(&traced.frame(frame)), 0);
         }
         let log = traced.hook_log();
-        let trace: Vec<&str> = log
+        // `mesh=` and `buffer=` are left out: an address is another one in each run.
+        let trace: Vec<String> = log
             .lines()
             .filter_map(|line| line.strip_prefix("trace: "))
+            .map(|line| {
+                let words = line.split(' ');
+                let same = |w: &&str| !w.starts_with("mesh=") && !w.starts_with("buffer=");
+                words.filter(same).collect::<Vec<_>>().join(" ")
+            })
             .collect();
         assert_eq!(trace, recorded.lines().collect::<Vec<_>>(), "{log}");
     }

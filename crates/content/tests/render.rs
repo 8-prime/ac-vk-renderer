@@ -7,11 +7,12 @@ mod offscreen;
 
 use std::path::{Path, PathBuf};
 
+use acvk_content::cars::look;
 use acvk_content::kn5::{Kind, Kn5};
 use acvk_content::models::Files;
 use acvk_content::plants::Pictures;
 use acvk_content::world::{Track, World};
-use acvk_renderer::scene::{Camera, Light};
+use acvk_renderer::scene::{Camera, Lenses, Light};
 use acvk_renderer::{Instance, Model};
 use acvk_state::{Car, State};
 use glam::{Mat4, Vec3};
@@ -40,6 +41,7 @@ fn still<'a>(model: &'a Model, transforms: &'a [Mat4]) -> Instance<'a> {
         root: Mat4::IDENTITY,
         transforms,
         fixed: false,
+        lenses: Lenses::ALL,
     }
 }
 
@@ -174,7 +176,7 @@ fn car_on_track() {
         return;
     }
     let mut offscreen = Offscreen::new(960, 540);
-    let (ground, _) = Track::load(&mut offscreen.renderer, &track(&assets)).unwrap();
+    let (ground, _) = Track::load(&mut offscreen.renderer, &track(&assets), None).unwrap();
     let model = load(&offscreen, &Files::car(&car(&assets), Some(SKIN)).unwrap());
     let transforms = model.transforms();
 
@@ -188,6 +190,7 @@ fn car_on_track() {
         root,
         transforms: &transforms,
         fixed: false,
+        lenses: Lenses::ALL,
     };
     let empty = ground.instances(false);
     let full: Vec<_> = empty.iter().copied().chain([car]).collect();
@@ -266,9 +269,12 @@ fn the_state_places_car_and_camera() {
     let mut offscreen = Offscreen::new(480, 270);
     let renderer = &mut offscreen.renderer;
     let (track, car) = (track(&assets), car(&assets));
-    let (mut world, log) = World::load(renderer, &track, &car, Some(SKIN)).unwrap();
-    assert!(log.iter().any(|line| line.starts_with("car: ")), "{log:?}");
-    let (ground, _) = Track::load(&mut offscreen.renderer, &track).unwrap();
+    let (mut world, log) = World::load(renderer, &track, None, &car, Some(SKIN)).unwrap();
+    assert!(
+        log.iter().any(|line| line.starts_with("car abarth500 ")),
+        "{log:?}"
+    );
+    let (ground, _) = Track::load(&mut offscreen.renderer, &track, None).unwrap();
     let model = load(&offscreen, &Files::car(&car, Some(SKIN)).unwrap());
     let mut transforms = model.transforms();
 
@@ -278,9 +284,8 @@ fn the_state_places_car_and_camera() {
         let node = model.node(["WHEEL_LF", "WHEEL_RF", "WHEEL_LR", "WHEEL_RR"][i]);
         body * transforms[node.unwrap()]
     };
+    let look = look(&car, Some(SKIN)).unwrap();
     let mut state = State {
-        version: acvk_state::VERSION,
-        sequence: 0,
         frame: 0,
         time: 0.0,
         camera: acvk_state::Camera {
@@ -289,11 +294,14 @@ fn the_state_places_car_and_camera() {
             up: [0., 1., 0.],
             fov: 0.7,
         },
-        car: Car {
+        focused: Some(0),
+        cars: vec![Car {
+            flags: acvk_state::PRESENT,
             body: body.to_cols_array(),
             wheels: std::array::from_fn(|i| wheel(i).to_cols_array()),
-            rolled: [0.; 4],
-        },
+            look,
+            ..Car::EMPTY
+        }],
         sun: [0.; 3],
         wetness: 0.,
         lights: 0,
@@ -307,6 +315,7 @@ fn the_state_places_car_and_camera() {
             root: body,
             transforms,
             fixed: false,
+            lenses: Lenses::ALL,
         };
         let instances: Vec<_> = ground.instances(false).into_iter().chain([car]).collect();
         offscreen.render(&camera, &light, &instances)
@@ -319,7 +328,7 @@ fn the_state_places_car_and_camera() {
     );
 
     // A wheel that rolls forwards moves its top forwards: +y turns to +z, for the disc too.
-    state.car.rolled[1] = 0.6;
+    state.cars[0].rolled[1] = 0.6;
     let view = world.view(&state);
     let rolled = offscreen.render(&camera, &light, &view.instances);
     let turn = Mat4::from_rotation_x(0.6);

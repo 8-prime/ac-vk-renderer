@@ -3,7 +3,9 @@
 mod common;
 
 use acvk_renderer::glam::{Mat4, UVec3, Vec2, Vec3};
-use acvk_renderer::scene::{Camera, Light, Material, Mesh, ModelData, Node, Sky, Surface, Vertex};
+use acvk_renderer::scene::{
+    Camera, Lenses, Light, Material, Mesh, ModelData, Node, Sky, Surface, Vertex,
+};
 use acvk_renderer::volume::{Patch, RAYS, ray_directions, sun_directions};
 use acvk_renderer::{Instance, LightVolume, Model, Occlusion, Settings};
 use common::{Offscreen, Picture};
@@ -71,6 +73,7 @@ fn still(model: &Model) -> Instance<'_> {
         root: Mat4::IDENTITY,
         transforms: &[Mat4::IDENTITY],
         fixed: true,
+        lenses: Lenses::ALL,
     }
 }
 

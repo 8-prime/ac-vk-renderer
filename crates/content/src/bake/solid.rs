@@ -1,11 +1,13 @@
 //! What blocks and reflects light, simplified for rays.
 
 use std::f32::consts::PI;
+use std::sync::Arc;
 
 use acvk_renderer::scene::{FoliageKind, Material, ModelData, Surface};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use super::bvh::{Hit, Tree, Triangle};
+use super::parallel;
 use super::texels::Small;
 
 /// Meshes are taken as they look from so far away.
@@ -35,7 +37,7 @@ struct Look {
 
 /// A material.
 struct Paint {
-    color: Option<Small>,
+    color: Option<Arc<Small>>,
     /// Multiplies the texture.
     factor: Vec3,
     /// Multiplies the texture where its alpha is 0.
@@ -53,9 +55,11 @@ pub struct Solid {
 }
 
 impl Paint {
-    fn new(material: &Material, small: &[Option<Small>]) -> Self {
+    fn new(material: &Material, small: &[Option<Arc<Small>>]) -> Self {
         let mean = |map: Option<usize>| {
-            let mean = map.and_then(|map| small[map].as_ref()).map(Small::mean);
+            let mean = map
+                .and_then(|map| small[map].as_ref())
+                .map(|small| small.mean);
             mean.unwrap_or(Vec4::ONE)
         };
         let mut factor = Vec3::splat(material.color);
@@ -70,7 +74,7 @@ impl Paint {
         }
         let unknown = material.diffuse_map.is_some_and(|map| small[map].is_none());
         Self {
-            color: None,
+            color: material.diffuse_map.and_then(|map| small[map].clone()),
             factor: if unknown { factor * 0.3 } else { factor },
             detail: mean(material.detail_map).truncate(),
             cut_out: material.surface == Surface::AlphaTest,
@@ -79,23 +83,31 @@ impl Paint {
     }
 }
 
+/// Those of a model, in its order.
+pub fn small_textures(model: &ModelData) -> Vec<Option<Arc<Small>>> {
+    let textures = &model.textures;
+    parallel(textures.len(), 1, |range| {
+        Small::new(&textures[range.start]).map(Arc::new)
+    })
+}
+
 impl Builder {
     /// Adds a model at some places. Clear and blended things are left out, and grass.
     pub fn add(&mut self, model: &ModelData, roots: &[Mat4]) {
-        self.add_some(model, roots, |_| true);
+        self.add_some(model, &small_textures(model), roots, |_| true);
     }
 
-    /// Only what belongs to some of the nodes.
-    pub fn add_some(&mut self, model: &ModelData, roots: &[Mat4], used: impl Fn(usize) -> bool) {
-        let small: Vec<_> = model.textures.iter().map(Small::new).collect();
+    /// Only what belongs to some of the nodes. `small` is from `small_textures`.
+    pub fn add_some(
+        &mut self,
+        model: &ModelData,
+        small: &[Option<Arc<Small>>],
+        roots: &[Mat4],
+        used: impl Fn(usize) -> bool,
+    ) {
         let first_paint = self.paints.len() as u32;
-        for material in &model.materials {
-            let mut paint = Paint::new(material, &small);
-            paint.color = material
-                .diffuse_map
-                .and_then(|map| Small::new(&model.textures[map]));
-            self.paints.push(paint);
-        }
+        let paints = model.materials.iter().map(|m| Paint::new(m, small));
+        self.paints.extend(paints);
         for root in roots {
             let mut nodes: Vec<Mat4> = Vec::with_capacity(model.nodes.len());
             for node in &model.nodes {
@@ -157,7 +169,7 @@ impl Builder {
             let first = self.paints[paint as usize].color.take();
             if let Some(texture) = first {
                 // Of the whole texture, as the leaf's shape already leaves the rest out.
-                let mean = texture.mean().truncate();
+                let mean = texture.mean.truncate();
                 self.paints[paint as usize].factor *= mean * foliage.tint;
             }
             let to_world = nodes[foliage.node];
@@ -190,7 +202,7 @@ impl Builder {
             digest.add(look.paint);
         }
         for paint in &self.paints {
-            let mean = paint.color.as_ref().map_or(Vec4::ONE, Small::mean);
+            let mean = paint.color.as_ref().map_or(Vec4::ONE, |small| small.mean);
             digest.add(mean.w.to_bits());
             digest.add(u32::from(paint.cut_out) + 2 * u32::from(paint.leaf));
         }
@@ -199,7 +211,7 @@ impl Builder {
     /// The part that `digest` leaves out.
     pub fn digest_colors(&self, digest: &mut super::Digest) {
         for paint in &self.paints {
-            let mean = paint.color.as_ref().map_or(Vec4::ONE, Small::mean);
+            let mean = paint.color.as_ref().map_or(Vec4::ONE, |small| small.mean);
             for color in [paint.factor, paint.detail, mean.truncate()] {
                 digest.add_vector(color);
             }

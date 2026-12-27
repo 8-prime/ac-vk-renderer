@@ -65,10 +65,25 @@ const PART_USAGES: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
         | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT.as_raw(),
 );
 
+/// Memory for several images.
+struct Block {
+    device: Arc<Device>,
+    memory: vk::DeviceMemory,
+}
+
+impl Drop for Block {
+    fn drop(&mut self) {
+        unsafe { self.device.raw.free_memory(self.memory, None) };
+    }
+}
+
 pub struct Image {
     device: Arc<Device>,
     pub raw: vk::Image,
+    /// Null if it shares a block with others.
     pub memory: vk::DeviceMemory,
+    /// Freed after the image.
+    block: Option<Arc<Block>>,
     /// Of the whole image.
     pub view: vk::ImageView,
     /// One view for each level of each layer, if there are several.
@@ -82,11 +97,101 @@ pub struct Image {
 impl Image {
     pub fn new(device: &Arc<Device>, desc: &ImageDesc) -> Result<Self> {
         let raw = &device.raw;
+        let mut image = Self::without_memory(device, desc)?;
+        unsafe {
+            let requirements = raw.get_image_memory_requirements(image.raw);
+            // Shared memory is always dedicated, on both sides.
+            let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image.raw);
+            let mut info = vk::MemoryAllocateInfo::default()
+                .allocation_size(requirements.size)
+                .memory_type_index(device.memory_type(
+                    requirements.memory_type_bits,
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                )?)
+                .push_next(&mut dedicated);
+            let (mut import, mut export);
+            match desc.memory {
+                Memory::Private => {}
+                Memory::ImportWin32 { kind, handle } => {
+                    import = vk::ImportMemoryWin32HandleInfoKHR::default()
+                        .handle_type(kind)
+                        .handle(handle);
+                    info = info.push_next(&mut import);
+                }
+                Memory::ExportWin32 { kind } => {
+                    export = vk::ExportMemoryAllocateInfo::default().handle_types(kind);
+                    info = info.push_next(&mut export);
+                }
+            }
+            image.memory = raw.allocate_memory(&info, None)?;
+            raw.bind_image_memory(image.raw, image.memory, 0)?;
+        }
+        image.add_views(desc)?;
+        Ok(image)
+    }
+
+    /// Many images in private memory, in a few large allocations. Drivers allow only some thousands of those.
+    pub(crate) fn in_blocks(device: &Arc<Device>, descs: &[ImageDesc]) -> Result<Vec<Self>> {
+        /// In bytes. An image that is larger has a block of its own.
+        const SIZE: u64 = 64 << 20;
+        let raw = &device.raw;
+        let images = descs.iter().map(|desc| Self::without_memory(device, desc));
+        let mut images = images.collect::<Result<Vec<_>>>()?;
+        struct Plan {
+            size: u64,
+            /// The types of memory that will do.
+            types: u32,
+            /// The index and place of each image.
+            places: Vec<(usize, u64)>,
+        }
+        let mut blocks: Vec<Plan> = Vec::new();
+        for (i, image) in images.iter().enumerate() {
+            let needs = unsafe { raw.get_image_memory_requirements(image.raw) };
+            let place = blocks.last().and_then(|block| {
+                let start = block.size.next_multiple_of(needs.alignment);
+                let fits = start + needs.size <= SIZE && block.types & needs.memory_type_bits != 0;
+                fits.then_some(start)
+            });
+            let start = place.unwrap_or_else(|| {
+                blocks.push(Plan {
+                    size: 0,
+                    types: u32::MAX,
+                    places: Vec::new(),
+                });
+                0
+            });
+            let block = blocks.last_mut().expect("just added");
+            block.size = start + needs.size;
+            block.types &= needs.memory_type_bits;
+            block.places.push((i, start));
+        }
+        for plan in blocks {
+            let kind = device.memory_type(plan.types, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+            let info = vk::MemoryAllocateInfo::default()
+                .allocation_size(plan.size)
+                .memory_type_index(kind);
+            let block = Arc::new(Block {
+                device: device.clone(),
+                memory: unsafe { raw.allocate_memory(&info, None)? },
+            });
+            for (i, start) in plan.places {
+                images[i].block = Some(block.clone());
+                unsafe { raw.bind_image_memory(images[i].raw, block.memory, start)? };
+                images[i].add_views(&descs[i])?;
+            }
+        }
+        Ok(images)
+    }
+
+    /// Without views, too.
+    fn without_memory(device: &Arc<Device>, desc: &ImageDesc) -> Result<Self> {
+        let raw = &device.raw;
         // Made first, so that `Drop` cleans up if a later step fails. It accepts null handles.
         let mut image = Self {
             device: device.clone(),
             raw: vk::Image::null(),
             memory: vk::DeviceMemory::null(),
+            block: None,
             view: vk::ImageView::null(),
             parts: Vec::new(),
             format: desc.format,
@@ -135,37 +240,16 @@ impl Image {
             info = info.push_next(&mut external);
         }
 
-        unsafe {
-            image.raw = raw.create_image(&info, None)?;
-            let requirements = raw.get_image_memory_requirements(image.raw);
-            // Shared memory is always dedicated, on both sides.
-            let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image.raw);
-            let mut info = vk::MemoryAllocateInfo::default()
-                .allocation_size(requirements.size)
-                .memory_type_index(device.memory_type(
-                    requirements.memory_type_bits,
-                    vk::MemoryPropertyFlags::DEVICE_LOCAL,
-                )?)
-                .push_next(&mut dedicated);
-            let (mut import, mut export);
-            match desc.memory {
-                Memory::Private => {}
-                Memory::ImportWin32 { kind, handle } => {
-                    import = vk::ImportMemoryWin32HandleInfoKHR::default()
-                        .handle_type(kind)
-                        .handle(handle);
-                    info = info.push_next(&mut import);
-                }
-                Memory::ExportWin32 { kind } => {
-                    export = vk::ExportMemoryAllocateInfo::default().handle_types(kind);
-                    info = info.push_next(&mut export);
-                }
-            }
-            image.memory = raw.allocate_memory(&info, None)?;
-            raw.bind_image_memory(image.raw, image.memory, 0)?;
+        image.raw = unsafe { raw.create_image(&info, None)? };
+        Ok(image)
+    }
 
+    /// The image must have its memory.
+    fn add_views(&mut self, desc: &ImageDesc) -> Result<()> {
+        let raw = &self.device.raw;
+        unsafe {
             let mut info = vk::ImageViewCreateInfo::default()
-                .image(image.raw)
+                .image(self.raw)
                 .view_type(match desc.layers {
                     _ if desc.depth > 1 => vk::ImageViewType::TYPE_3D,
                     _ if desc.cube => vk::ImageViewType::CUBE,
@@ -173,8 +257,8 @@ impl Image {
                     _ => vk::ImageViewType::TYPE_2D_ARRAY,
                 })
                 .format(desc.format)
-                .subresource_range(image.range);
-            image.view = raw.create_image_view(&info, None)?;
+                .subresource_range(self.range);
+            self.view = raw.create_image_view(&info, None)?;
             if desc.levels * desc.layers > 1 && desc.usage.intersects(PART_USAGES) {
                 info = info.view_type(vk::ImageViewType::TYPE_2D);
                 for layer in 0..desc.layers {
@@ -184,14 +268,14 @@ impl Image {
                             level_count: 1,
                             base_array_layer: layer,
                             layer_count: 1,
-                            ..image.range
+                            ..self.range
                         };
-                        image.parts.push(raw.create_image_view(&info, None)?);
+                        self.parts.push(raw.create_image_view(&info, None)?);
                     }
                 }
             }
         }
-        Ok(image)
+        Ok(())
     }
 
     pub(crate) fn is_depth(&self) -> bool {
