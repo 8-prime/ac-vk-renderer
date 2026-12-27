@@ -75,8 +75,8 @@ exists. Nothing of M11 is started. T-093 first makes later runs of the user shor
 
 ## Iteration 6 of the loop "Renderer improvements" (2026-12-27)
 Worked on: T-087 to T-096
-Outcome: continue
-Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user's benchmark meets the target (D-045). Acceptance of the pictures and the merge are open, see T-095.
+Outcome: complete
+Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user's benchmark meets the target (D-045). The user merged PR #11 and closed the loop.
 - `acvk-bench --work yes --runs normal,wet,night --frames 12 --reflections 4` counts the runs of shaders; before and after are in
   `out/m11/work/`. It takes 15 to 25 minutes on lavapipe. Lavapipe counts a resolve and the sky as whole screens of fragments.
 - Of the 7 million fragments of the scene pass, opaque things have 2.8, blended ones 1.9, plants 1.3 in the chase view and 0.6 in the
@@ -89,3 +89,7 @@ Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user's bench
 - Pictures are in `out/m11/`: `before`, `after`, `cmp` (both, one above the other), `leaf5` and `leaf65`, `drive.mp4`.
 - `RENDER=<another build> scripts/views.sh` draws with an earlier renderer. The shell keeps no variables between calls.
 - `scripts/release.sh` publishes prereleases (D-044). The packed programs were run under Wine from a directory of their own.
+- Checked on `main` after the merge: format, clippy for both targets, `cargo test`, `test-wine.sh`, `demo.sh`, and `cargo test` without
+  AC's files and CC0 textures all pass. `test-wine.sh` without them was cut off while building, so that is not checked.
+- Left for later: T-070 (fences and tyre walls), and frame and GPU times logged by the hook DLL for the user's own launcher (offered,
+  not decided).

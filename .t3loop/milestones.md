@@ -86,7 +86,7 @@ Exit criteria:
 - The final views, a video and the final benchmark are accepted by the user.
 
 ## M11: Performance
-Status: active
+Status: done
 Exit criteria:
 - The benchmark on the RTX 4070 Super meets the targets in `goal.md`.
 - Before and after pictures of the standard views show no loss that the user has not accepted.
