@@ -71,7 +71,7 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     scripts/demo.sh
 
     # Three cars, of which the last joins later
-    scripts/demo.sh --car abarth500/0_white_scorpion --car abarth500/pearl --car abarth500/white@50-
+    scripts/demo.sh --car abarth500/0_white_scorpion --car abarth500/pearl --car abarth500/white@50-120
 
     # Rain, night and lamps
     scripts/demo.sh --wet 1 --sun 0.3,-0.4,0.5 --lights car,track
@@ -126,6 +126,7 @@ Environment variables for the hook DLL:
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. Default: none of them, but `layers=ui` if the game loaded the DLL as `dinput8.dll`. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
+| `ACVK_HOOK_TIMES`  | `1`: logs the frames per second and the longest frame, every 5 seconds. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 
 | Crate      | Purpose                                                              |

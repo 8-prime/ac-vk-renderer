@@ -63,7 +63,10 @@ pub fn enabled() -> bool {
 
 /// Whether `advance` is to be called before the draws of a frame too.
 pub fn is_awaited() -> bool {
-    scene::waits() && ENABLED.load(Ordering::Relaxed) && !READY.load(Ordering::Relaxed)
+    // The test picture takes no time, so it is there from the first frame.
+    (scene::waits() || !scene::configured())
+        && ENABLED.load(Ordering::Relaxed)
+        && !READY.load(Ordering::Relaxed)
 }
 
 /// Starts what gives our picture, and finds out whether it is there. To be called between two frames.

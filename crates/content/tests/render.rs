@@ -270,7 +270,10 @@ fn the_state_places_car_and_camera() {
     let renderer = &mut offscreen.renderer;
     let (track, car) = (track(&assets), car(&assets));
     let (mut world, log) = World::load(renderer, &track, None, &car, Some(SKIN)).unwrap();
-    assert!(log.iter().any(|line| line.starts_with("car: ")), "{log:?}");
+    assert!(
+        log.iter().any(|line| line.starts_with("car abarth500 ")),
+        "{log:?}"
+    );
     let (ground, _) = Track::load(&mut offscreen.renderer, &track, None).unwrap();
     let model = load(&offscreen, &Files::car(&car, Some(SKIN)).unwrap());
     let mut transforms = model.transforms();

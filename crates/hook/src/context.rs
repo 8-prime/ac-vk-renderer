@@ -13,7 +13,7 @@ use windows::core::{BOOL, Interface, Result};
 use crate::filter::{Depth, Draw, Pass, Rules, Surface};
 use crate::share::Format;
 use crate::vtable::{Original, outermost};
-use crate::{log, overlay, source, swapchain};
+use crate::{log, overlay, source, swapchain, times};
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -122,6 +122,7 @@ pub fn forget_backbuffer() {
 /// Called right before the backbuffer is presented.
 pub fn end_frame(backbuffer: &ID3D11Texture2D, frame: u32) -> Result<()> {
     set_backbuffer(backbuffer);
+    times::end_frame();
     with_state(|state| {
         if let Some(trace) = &mut state.trace
             && trace.from_state

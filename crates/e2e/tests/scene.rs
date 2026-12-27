@@ -173,11 +173,15 @@ fn loading_does_not_stop_the_app() {
     settings.extend([("ACVK_HOOK_SHOW", "scene"), ("ACVK_REFLECTIONS", "sky")]);
     // More frames than there will be, as nobody knows how long loading takes.
     let args = "--drive --size 320x180 --frames 1000000 --capture-frames 0 \
-                --car abarth500/0_white_scorpion --car abarth500/pearl@20-";
+                --car abarth500/0_white_scorpion --car abarth500/pearl@20-999999";
     let mut app = App::start_hooked_with("scene-loading", args, &settings);
     let start = Instant::now();
-    while !app.hook_log().contains("our picture is there") {
-        let log = app.hook_log();
+    loop {
+        // The file is not there from the start.
+        let log = std::fs::read_to_string(app.dir().join("hook.log")).unwrap_or_default();
+        if log.contains("our picture is there") {
+            break;
+        }
         assert!(app.is_running(), "{log}");
         assert!(!log.contains("overlay: off"), "{log}");
         assert!(start.elapsed() < Duration::from_secs(300), "{log}");

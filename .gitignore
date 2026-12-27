@@ -1,6 +1,9 @@
 # Copyrighted Assetto Corsa files: never commit
 /assets/ac/**
 !/assets/ac/.gitkeep
+# Computed from them. The directory appears if a Linux program is given a path for Wine
+*.light
+Z:/
 
 # Build output
 /target/
