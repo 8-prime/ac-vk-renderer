@@ -46,6 +46,7 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
                 sun: options.sun,
                 wetness: options.wetness,
                 lights: options.track_lights,
+                poses: Vec::new(),
                 ..drive::state_with(frame, &options.cars, options.car_lights)
             });
         }

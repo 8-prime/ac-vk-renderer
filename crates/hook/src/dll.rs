@@ -14,7 +14,7 @@ use windows::Win32::System::Threading::{
 use windows::core::{BOOL, HSTRING, PCWSTR, Result};
 
 use crate::filter::Rules;
-use crate::{context, game, log, overlay, proxy, scene, swapchain};
+use crate::{context, engine, game, log, overlay, proxy, scene, swapchain};
 
 /// Runs under the loader lock, so it only starts a thread. That thread cannot run before the
 /// lock is released.
@@ -68,7 +68,8 @@ unsafe extern "system" fn start(module: *mut c_void) -> u32 {
     let from_draws = match std::env::var("ACVK_SOURCE").as_deref() {
         Ok("draws") => true,
         Ok("memory") => false,
-        _ => in_ac && !has_csp && scene::configured(),
+        // Only a version of the game that we do not know has to be watched.
+        _ => in_ac && !has_csp && scene::configured() && !engine::start(),
     };
     if from_draws {
         game::start();

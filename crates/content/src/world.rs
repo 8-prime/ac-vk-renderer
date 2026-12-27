@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use acvk_renderer::ash::vk;
 use acvk_renderer::scene::{Camera, Lamp, Lamps, Lens, Lenses, Light, ModelData, Wind};
-use acvk_renderer::{Image, Instance, Model, SceneRenderer};
+use acvk_renderer::{Image, Instance, Model, Part, SceneRenderer, Show};
 use acvk_state::{BRAKE_LIGHTS, Car, HEADLIGHTS, Look, State};
 use glam::{Mat4, Vec3};
 
@@ -14,9 +14,11 @@ use crate::Result;
 use crate::ai_line::AiLine;
 use crate::bake;
 use crate::cars::{CarModel, Garage, USUAL_FOV, look};
+use crate::labels::{Fonts, Letter};
 use crate::lamps;
 use crate::models::{Files, TrackData};
 use crate::plants::{Pictures, Random, Species, tree};
+use crate::pose::Binding;
 
 /// A track in GPU memory, with its trees.
 pub struct Track {
@@ -153,6 +155,7 @@ impl Track {
             transforms: &self.transforms,
             fixed: true,
             lenses,
+            show: Default::default(),
         };
         let masts = self.masts.iter().filter(|_| lamps);
         let trees = self.trees.iter().chain(masts).flat_map(|(model, roots)| {
@@ -162,6 +165,7 @@ impl Track {
                 transforms: &[Mat4::IDENTITY],
                 fixed: true,
                 lenses,
+                show: Default::default(),
             })
         });
         std::iter::once(track).chain(trees).collect()
@@ -201,6 +205,8 @@ pub struct World {
     cars: HashMap<Look, Option<Arc<CarModel>>>,
     /// The cars of the last state, in the order in which they are drawn.
     placed: Vec<Placed>,
+    fonts: Option<Fonts>,
+    letters: Vec<Letter>,
 }
 
 struct Placed {
@@ -212,6 +218,9 @@ struct Placed {
     root: Mat4,
     transforms: Vec<Mat4>,
     lenses: Lenses,
+    /// If the state has a pose for it.
+    binding: Option<Binding>,
+    parts: Vec<Part>,
 }
 
 /// What to draw for one state.
@@ -273,7 +282,14 @@ impl World {
             track,
             cars: HashMap::new(),
             placed: Vec::new(),
+            fonts: None,
+            letters: Vec::new(),
         }
+    }
+
+    /// Displays only say something with the fonts of the game. `directory` is `content/fonts`.
+    pub fn use_fonts(&mut self, directory: PathBuf) {
+        self.fonts = Some(Fonts::new(directory));
     }
 
     /// With a single car. Also returns lines for a log.
@@ -331,7 +347,8 @@ impl World {
 
     /// Finds out where the cars are, and how detailed they are.
     fn place(&mut self, state: &State) {
-        let last = std::mem::take(&mut self.placed);
+        let mut last = std::mem::take(&mut self.placed);
+        self.letters.clear();
         let eye = Vec3::from(state.camera.eye);
         // In a narrow picture, far things are as large as closer ones in a wide one.
         let zoom = (state.camera.fov / 2.0).tan().clamp(0.01, 10.0) / (USUAL_FOV / 2.0).tan();
@@ -340,9 +357,24 @@ impl World {
             let Some(Some(model)) = self.cars.get(&car.look).filter(|_| car.is_present()) else {
                 continue;
             };
-            let same = |last: &&Placed| last.place == place && last.look == car.look;
-            let level = last.iter().find(same).map(|last| last.level);
+            let same = |last: &&mut Placed| last.place == place && last.look == car.look;
+            let last = last.iter_mut().find(same);
+            let level = last.as_ref().map(|last| last.level);
             let level = model.level(distance(car) * zoom, level);
+            let mut binding = last.and_then(|last| last.binding.take());
+            let pose = state
+                .poses
+                .iter()
+                .find(|pose| pose.car == place && level == 0);
+            let (transforms, parts) = match pose {
+                Some(pose) => {
+                    if let Some(fonts) = &self.fonts {
+                        fonts.letters(pose, &mut self.letters);
+                    }
+                    model.follow(car, pose, &mut binding)
+                }
+                None => (model.pose(level, car), Vec::new()),
+            };
             let on = |light: u32| car.flags & light != 0;
             self.placed.push(Placed {
                 place,
@@ -350,8 +382,10 @@ impl World {
                 level,
                 model: model.clone(),
                 root: Mat4::from_cols_array(&car.body),
-                transforms: model.pose(level, car),
+                transforms,
                 lenses: lenses(on(HEADLIGHTS), on(BRAKE_LIGHTS)),
+                binding,
+                parts,
             });
         }
         // The renderer gives the first one its mirrors and the best reflections.
@@ -380,6 +414,9 @@ impl World {
         state: &State,
         shared: bool,
     ) -> Result<()> {
+        if let Some(fonts) = &mut self.fonts {
+            fonts.load(renderer, state);
+        }
         let view = self.view(state);
         renderer.set_wind(view.wind);
         renderer.set_wetness(view.wetness);
@@ -408,6 +445,22 @@ impl World {
             transforms: &car.transforms,
             fixed: false,
             lenses: car.lenses,
+            show: if car.parts.is_empty() {
+                Show::Usual
+            } else {
+                Show::Each(&car.parts)
+            },
+        }));
+        instances.extend(self.letters.iter().map(|letter| Instance {
+            model: letter.model(),
+            root: letter.root,
+            transforms: &[Mat4::IDENTITY],
+            fixed: false,
+            lenses: Lenses::NONE,
+            show: match letter.shown {
+                Some((letter, glow)) => Show::One(letter, glow),
+                None => Show::None,
+            },
         }));
         let camera = &state.camera;
         View {

@@ -15,7 +15,7 @@ use crate::filter::{Depth, Draw, Pass, Rules, Surface};
 use crate::share::Format;
 use crate::vtable::{Original, outermost};
 use crate::watcher::{Block, Constants};
-use crate::{constants, game, log, overlay, source, swapchain, times};
+use crate::{constants, engine, game, log, overlay, source, swapchain, times};
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -37,10 +37,22 @@ struct State {
     /// The last frame with a heading in the log.
     heading: Option<u32>,
     app: Option<App>,
+    /// Whether the app draws to a target of its scene's size and with a depth buffer. `None` if that is still to be
+    /// found out.
+    scene_target: Option<SceneTarget>,
     /// Our image is on the backbuffer.
     inserted: bool,
     /// The constants that the trace has shown last, as only changes are of interest.
     constants: Constants,
+}
+
+/// What the app has set as its target.
+#[derive(Clone, Copy, PartialEq)]
+enum SceneTarget {
+    /// Every draw to it belongs to the scene, whatever the rest of the state is.
+    Yes { on_screen: bool },
+    /// The state of each draw decides.
+    Open,
 }
 
 /// What we know of the app's swapchain. Holding references would make its `ResizeBuffers` fail,
@@ -77,6 +89,7 @@ pub fn configure(default: Rules) {
         trace: frames,
         heading: None,
         app: None,
+        scene_target: None,
         inserted: false,
         constants: Constants::default(),
     });
@@ -154,11 +167,12 @@ pub fn end_frame(backbuffer: &ID3D11Texture2D, frame: u32) -> Result<()> {
             _ => {}
         }
         state.constants = Constants::default();
+        state.scene_target = None;
     });
     // Without a UI draw, nothing has put our image in yet.
     let inserted = with_state(|state| std::mem::replace(&mut state.inserted, false));
     let context = unsafe { backbuffer.GetDevice()?.GetImmediateContext()? };
-    if overlay::enabled() && inserted != Some(true) {
+    if overlay::enabled() && inserted != Some(true) && !engine::is_active() {
         overlay::draw(&context, backbuffer, frame);
     }
     overlay::advance(
@@ -260,7 +274,7 @@ fn on_draw(this: *mut c_void, indices: u32, call: impl FnOnce() -> String) -> bo
         {
             overlay::advance(context, app.size, Ok(format), frame);
         }
-        let filters = state.rules.enabled && overlay::enabled();
+        let filters = state.rules.enabled && overlay::enabled() && !engine::is_active();
         let traces = state.traces(frame);
         let watches = game::is_active();
         if !filters && !traces && !watches {
@@ -271,6 +285,18 @@ fn on_draw(this: *mut c_void, indices: u32, call: impl FnOnce() -> String) -> bo
         }) else {
             return true;
         };
+        if !traces {
+            let target = state
+                .scene_target
+                .unwrap_or_else(|| unsafe { scene_target(context, &app, &state.rules) });
+            state.scene_target = Some(target);
+            if let SceneTarget::Yes { on_screen } = target {
+                if watches && indices > 0 {
+                    unsafe { game::on_draw(context, indices, on_screen) };
+                }
+                return !(filters && state.rules.drops(Pass::Scene));
+            }
+        }
         let (draw, target) = unsafe { read_state(context, &app, state.rules.post_slots) };
         let pass = state.rules.classify(&draw, app.size);
         if traces {
@@ -303,6 +329,32 @@ fn on_draw(this: *mut c_void, indices: u32, call: impl FnOnce() -> String) -> bo
     keep.unwrap_or(true)
 }
 
+/// Tells what all draws to the current target have in common.
+unsafe fn scene_target(context: &ID3D11DeviceContext, app: &App, rules: &Rules) -> SceneTarget {
+    let mut targets: [Option<ID3D11RenderTargetView>; 8] = Default::default();
+    let mut depth = None;
+    unsafe { context.OMGetRenderTargets(Some(&mut targets), Some(&mut depth)) };
+    if depth.is_none() || rules.scene_depth > Depth::Bound {
+        return SceneTarget::Open;
+    }
+    let target = targets.iter().flatten().next();
+    let target = target.and_then(|view| surface(view, app));
+    SceneTarget::Yes {
+        on_screen: target.is_some_and(|target| rules.is_scene_sized(target, app.size)),
+    }
+}
+
+fn surface(view: &ID3D11RenderTargetView, app: &App) -> Option<Surface> {
+    let texture = texture(view)?;
+    Some(if texture.as_raw() as usize == app.backbuffer {
+        Surface::Backbuffer
+    } else {
+        let (width, height) = size(&texture);
+        let mip = mip(view);
+        Surface::Texture((width >> mip).max(1), (height >> mip).max(1))
+    })
+}
+
 /// Reads the state for `Rules`, and returns it with the texture that is drawn to.
 unsafe fn read_state(
     context: &ID3D11DeviceContext,
@@ -331,15 +383,7 @@ unsafe fn read_state(
         let mut blend = None;
         context.OMGetBlendState(Some(&mut blend), None, None);
         let draw = Draw {
-            target: view.zip(texture.as_ref()).map(|(view, texture)| {
-                if texture.as_raw() as usize == app.backbuffer {
-                    Surface::Backbuffer
-                } else {
-                    let (width, height) = size(texture);
-                    let mip = mip(view);
-                    Surface::Texture((width >> mip).max(1), (height >> mip).max(1))
-                }
-            }),
+            target: view.and_then(|view| surface(view, app)),
             depth: match depth_view {
                 None => Depth::None,
                 Some(_) if uses_depth(context) => Depth::Used,
@@ -437,6 +481,11 @@ macro_rules! hooks {
 
         /// Patches all immediate contexts through one of our own.
         pub unsafe fn patch(context: &ID3D11DeviceContext) -> Result<()> {
+            // Then the scene is not drawn at all, and hooks for each draw only take time.
+            let traces = with_state(|state| state.trace.is_some());
+            if engine::is_active() && traces != Some(true) {
+                return Ok(());
+            }
             let vtable = context.vtable();
             unsafe {
                 $($original.patch(&vtable.$name, $hook)?;)*
@@ -506,15 +555,18 @@ hooks! {
                 )
             })
         };
+    CLEAR_STATE, clear_state, ClearState(), |this| on_other(this, || "ClearState()".into());
     EXECUTE_COMMAND_LIST, execute_command_list,
         ExecuteCommandList(list: *mut c_void, restore: BOOL),
         |this, _, _| on_other(this, || "ExecuteCommandList: not filtered".into());
 }
 
-/// Only for the trace.
+/// For calls that are not filtered, only noted.
 fn on_other(this: *mut c_void, call: impl FnOnce() -> String) -> bool {
     let frame = current_frame();
     with_state(|state| {
+        // Most of these calls are about targets.
+        state.scene_target = None;
         if state.traces(frame) && state.app(this).is_some() {
             state.log(frame, &call());
         }

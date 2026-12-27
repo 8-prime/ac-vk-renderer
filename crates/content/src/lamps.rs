@@ -53,7 +53,9 @@ impl CarLamps {
         let place = |lens, end| {
             let mut sides = [(Vec3::MAX, Vec3::MIN); 2];
             let meshes = car.meshes.iter();
-            for mesh in meshes.filter(|mesh| car.materials[mesh.material].lens == Some(lens)) {
+            let shining =
+                |mesh: &&Mesh| !mesh.hidden && car.materials[mesh.material].lens == Some(lens);
+            for mesh in meshes.filter(shining) {
                 let mut to_car = Mat4::IDENTITY;
                 let mut node = Some(mesh.node);
                 while let Some(i) = node {
@@ -156,7 +158,8 @@ impl<'a> Solid<'a> {
                 .map_or(Mat4::IDENTITY, |parent| to_world[parent]);
             to_world.push(parent * node.transform);
         }
-        let meshes = model.meshes.iter().enumerate().map(|(i, mesh)| {
+        let meshes = model.meshes.iter().enumerate();
+        let meshes = meshes.filter(|(_, mesh)| !mesh.hidden).map(|(i, mesh)| {
             let to_world = to_world[mesh.node];
             let places = model.indices[mesh.index_range()].iter();
             let places = places.map(|i| {
@@ -422,6 +425,7 @@ pub(crate) fn mast(rule: &MastRule) -> ModelData<'static> {
 
 fn part(material: usize, indices: Range<u32>) -> Mesh {
     Mesh {
+        hidden: false,
         node: 0,
         material,
         first_index: indices.start,

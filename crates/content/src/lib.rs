@@ -6,6 +6,7 @@ pub mod cars;
 pub mod dds;
 pub mod ini;
 pub mod kn5;
+mod labels;
 pub mod lamps;
 pub mod loader;
 pub mod lod;
@@ -13,6 +14,7 @@ mod materials;
 pub mod models;
 pub mod parts;
 pub mod plants;
+mod pose;
 mod rails;
 pub mod world;
 

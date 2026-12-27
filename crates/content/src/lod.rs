@@ -158,6 +158,7 @@ mod tests {
             }
         }
         model.meshes.push(Mesh {
+            hidden: false,
             node: 0,
             material: 0,
             first_index: 0,

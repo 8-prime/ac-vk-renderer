@@ -67,6 +67,32 @@ What a full grid costs, measured by the benchmark on Magione at 2560x1440, camer
 Loading 12 models with 2 skins each took 38 s the first time, when their light is baked.
 Our device takes about 2.5 GB of video memory with one car, and 3.0 GB with this last grid.
 
+## The game's own memory
+
+`crates/hook/src/engine.rs` is where the state comes from in AC 1.16.4, for 64 bits, without CSP. The game's makers ship
+`acs.pdb` beside `acs.exe`, with all types and functions, and that is the last version there will be. The DLL compares
+the identifier that both files have. With any other `acs.exe` it goes on as "Without CSP" describes.
+
+- **The scene.** `SimScreen::render` draws the scene and nothing else. The DLL takes its place in the table of virtual
+  functions, reads the state and draws ours. The game then makes no draws of the scene, which took it most of a frame.
+- **Nodes.** Of cars up to 40 m away, and of the one with the camera, all nodes and meshes are read: where they are, which
+  are visible, and how much they shine. So steering wheel, needles, shift lights, displays and doors move, and the
+  right one of the two cockpits is shown. Text on displays has the game's own fonts (`crates/content/src/labels.rs`). See `Pose` in
+  `crates/state/src/lib.rs`. It is not in the shared memory.
+- **Online.** All cars are in the game's list with their models and skins, also those that join later. Tried with the
+  game's own server on the same machine and small programs as the other drivers: a car that joins during the session, one that leaves,
+  brake lights and headlights.
+- **Day and night** (`daylight.rs`). The game's sun stops at 8:00 and at 18:00. Ours is the same one between them, and goes on
+  around the world: it sets at about 18:40 and rises at 7:20 all year. The launcher writes the time into
+  `__CM_UNCLAMPED_SUN_ANGLE` in `race.ini`, as other launchers do for CSP. Four jumps in the game's code are changed in memory, so
+  that its clock knows all 24 hours, and shows them. Replays were not tried. When it gets dark, the lamps of
+  the track go on, and the headlights of all cars that no other person drives. A driver can still switch them.
+- **On a server** the time is what it tells. If that is one of the ends of the game's day, and the launcher has written a time
+  at night, that one counts, and goes on at normal speed.
+
+What it costs, on Magione at 2560x1440 with the PC from above: 153 to 166 frames per second in the cockpit, also at night
+and on a server with three cars. A frame takes the game's thread 6 ms, with 1.1 to 1.4 ms of our work, and the GPU 5.0 to 6.0 ms.
+
 ## Without CSP
 
 The renderer does not need the Custom Shaders Patch. The DLL looks whether the game has loaded the `dwrite.dll` beside
@@ -80,7 +106,7 @@ hotlaps and in a race against six cars.
 | The game's draws | Camera, light and time of the very frame, and each car's body, wheels and lamps. The constant buffers have the layout that the files in `system/shaders/win` describe, and it is the same in all of them. | Chosen. No addresses in the game's code, and no waiting: the state is that of the frame under our picture. |
 | Shared memory `acpmf_physics`, `acpmf_graphics` | Position and brake of the player's car. No camera and no other car. | Only a help: which car is the player's, and its brake while nobody sees the lamp. |
 | `cfg/race.ini` in the user's documents | Car and skin of everyone in an offline session. Online, only the player's. | Chosen for the names, which no draw has. |
-| `acs.pdb` | It fits the program, and has the types and the names of its functions. | Not used. Each address and offset would hold for this one build. |
+| `acs.pdb` | It fits the program, and has the types and the names of its functions. | Used now, see above. Each address and offset holds for this one build, which is the last. |
 | The game's Python apps | The other cars' positions, but not their wheels, nor the camera. | Not used. The user would have to install and turn on an app. |
 
 `crates/hook/src/watcher.rs` turns draws into a state, and `docs/state.md` describes that:
@@ -139,7 +165,8 @@ DLL. `ACVK_SOURCE=draws` tries the DLL's own source beside CSP, which was not te
 `scripts/release.sh` also makes `acvk-assettocorsa.zip`, which is laid out like the game's directory:
 
     acvk/acvk_hook.dll
-    acvk/package.json    {"interface": 1, "version": "v0.1.0-pre.2", "commit": "...", "needs_csp": false}
+    acvk/package.json    {"interface": 1, "version": "v0.1.0-pre.2", "commit": "...", "needs_csp": false,
+                          "online": true, "night": true}
     acvk/assets/         the textures of scripts/setup-assets.sh
     apps/lua/AcvkState/  writes the shared memory, with CSP only
 
@@ -149,7 +176,8 @@ with `dinput8=n,b` in `WINEDLLOVERRIDES` under Proton, and sets `ACVK_HOOK_SHOW=
 nothing reads any more: the state says which cars there are. It tells our DLL from
 those of other mods by the text `acvk-hook` in it. `interface` is the number of this agreement: raise it if an
 older Muretto could not start a newer package. `needs_csp` says whether the game must be started with CSP. A package
-without it needs CSP.
+without it needs CSP. `online` says that it sees the other drivers on a server, and `night` that sessions may start at
+any time of the day. Without them, Muretto lets the game draw online, and offers the hours from 8:00 to 18:00.
 
 If something fails, also a panic while the scene is loaded or drawn, the DLL writes the reason to its log and
 leaves the game its own picture. A car that cannot be loaded, as with a broken mod, is only left out. The log has
@@ -175,25 +203,19 @@ are drawn without it, as on an open field.
 
 ## Open, in the order in which they matter
 
-1. **Moving parts.** The steering wheel, the needles and the digital displays of the dashboard stand
-   still, and there is no driver. `state.md` has no fields for them. What AC's files have: `COCKPIT_HR` and `COCKPIT_LR` are
-   two versions of the inside, `STEER_HR` and `STEER_LR` the steering wheels in them, `RIM_BLUR_*` the rims of fast
-   wheels, and `CINTURE_ON` and `CINTURE_OFF` the belts with and without a driver. We draw all that the file marks as visible.
-   Without CSP, the game's draws have the places of all of them (`STEER_HR`, `ARROW_*`), and `parts.rs` could name them
-   like the wheels. CSP has `isDriverVisible`, and `ac.getSim().isReplayActive` for replays.
+1. **The driver.** There is none, in no car, as nothing here moves a skin with bones. Displays that `digital_panels.ini`
+   describes are missing (`DisplayNode` in the game). Cars farther away than 40 m only have moving wheels.
 2. **Telling scene from UI.** Replays, the showroom and AC with its post-processing off were not tried, and pause
    only without CSP. AC's own offscreen work (mirrors, bloom) still runs and costs time.
 3. **Latency.** With CSP, not checked: if `script.update` runs before the camera of the same frame is final. If
    not, our image is one frame late against the UI.
-4. **Night.** `lightDirection` is that of the moon at night, and lamps of the track are never on.
-5. **Sync.** Now the app's thread waits for our whole frame. `CpuSync` in `slots.rs` is the one
-   place to replace with a shared fence or keyed mutex (T-040).
+4. **Weather.** The game's clouds, fog and wind are not read: the sky is always that of a clear summer's day.
+5. **Seasons.** Day and night are the same all year, and the moon is always full.
 6. **Cars that appear late.** Those that are seen for the first time after the load are loaded then, and missing until
    that is done.
 7. **The track** comes from `ACVK_TRACK` and `ACVK_LAYOUT`. AC knows it.
 8. **Backbuffer.** Only 8-bit formats with one sample. HDR or a CSP post-processing chain would
    need colour handling, see D-015.
-9. **Performance** in AC is about a sixth of the game's own. Where the time goes was not measured.
-   There is no batching or multithreading, and the shadow map draws all casters of its box.
+9. **Performance.** The GPU is what limits it. `docs/renderer.md` says where its time goes.
 
 `materials.md` lists what the pictures lack against AC.

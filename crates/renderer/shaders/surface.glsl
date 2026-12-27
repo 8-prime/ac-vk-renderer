@@ -30,6 +30,11 @@ layout(location = 3) in vec3 vertex_tangent;
 layout(location = 4) flat in uint material_and_lenses;
 // A factor for the colour, and how much of the surroundings a plant leaves open.
 layout(location = 5) in vec4 tint;
+// See `Object`: its glow and its flags.
+layout(location = 8) flat in uvec2 glow_and_flags;
+
+// The exposure at noon, see `SkyLight::exposure`.
+const float NOON_EXPOSURE = 1.666;
 
 layout(location = 0) out vec4 result;
 
@@ -413,6 +418,7 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, float outdoors, A
 
     // Light that was reflected once by the surroundings brightens the dark parts, in their colour.
     vec3 open = max(vec3(occlusion), pow(vec3(occlusion), 1.0 / (1.0 + 0.8 * s.color)));
+    open = max(open, vec3((glow_and_flags.y & INSIDE) != 0 ? 0.7 : 0.0));
     vec3 around = ambient_light(light, s.n);
     if (s.translucency > 0.0) {
         around = mix(around, ambient_light(light, -s.n), s.translucency);
@@ -698,7 +704,7 @@ void main() {
         bool shining = (material.flags & (LENS << i)) != 0 && (material_and_lenses >> MATERIAL_BITS + i & 1) != 0;
         shines += shining ? frame.lenses[i] : 0.0;
     }
-    light.matt += color.rgb * shines;
+    light.matt += color.rgb * (shines + unpacked(glow_and_flags.x) * (NOON_EXPOSURE / frame.exposure));
 
     // Blended surfaces add their light to what is behind them. Glass always mirrors fully.
     float alpha = OPAQUE ? 1.0 : color.a;

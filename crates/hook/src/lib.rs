@@ -1,14 +1,18 @@
 //! D3D11 integration DLL. It is loaded into the app's process and hooks its swapchain and context.
 //!
 //! Nothing here may take the app down: on any failure the DLL logs it and leaves the app alone.
-//! Only `filter`, `session` and `watcher` are not specific to Windows.
+//! Only `filter`, `quick`, `session` and `watcher` are not specific to Windows.
 
 #[cfg(windows)]
 mod constants;
 #[cfg(windows)]
 mod context;
 #[cfg(windows)]
+mod daylight;
+#[cfg(windows)]
 mod dll;
+#[cfg(windows)]
+mod engine;
 pub mod filter;
 #[cfg(windows)]
 mod game;
@@ -17,7 +21,10 @@ mod log;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
+mod picture;
+#[cfg(windows)]
 mod proxy;
+mod quick;
 #[cfg(windows)]
 mod scene;
 pub mod session;

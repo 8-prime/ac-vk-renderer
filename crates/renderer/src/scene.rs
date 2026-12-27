@@ -162,6 +162,8 @@ pub struct Mesh {
     pub cast_shadows: bool,
     /// The mesh is drawn at camera distances from the first to below the second.
     pub distances: (f32, f32),
+    /// Not drawn unless `Show::Each` says so.
+    pub hidden: bool,
     /// Simpler versions, from fine to coarse, that use the same vertices.
     pub lods: Vec<Lod>,
 }

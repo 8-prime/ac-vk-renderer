@@ -48,6 +48,7 @@ fn boxes(color: f32, boxes: &[(Vec3, Vec3)]) -> ModelData<'static> {
         }
     }
     data.meshes.push(Mesh {
+        hidden: false,
         node: 0,
         material: 0,
         first_index: 0,
@@ -74,6 +75,7 @@ fn still(model: &Model) -> Instance<'_> {
         transforms: &[Mat4::IDENTITY],
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     }
 }
 

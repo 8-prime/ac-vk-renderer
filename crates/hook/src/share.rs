@@ -148,6 +148,74 @@ impl SharedTexture {
     }
 }
 
+/// A counter that the GPU raises and waits for in both devices.
+pub struct SharedFence {
+    device: Arc<Device>,
+    pub semaphore: vk::Semaphore,
+    pub fence: ID3D11Fence,
+}
+
+impl SharedFence {
+    pub fn new(d3d11: &ID3D11Device, vulkan: &Arc<Device>) -> Result<Self> {
+        if !vulkan.has(khr::external_semaphore_win32::NAME) {
+            return Err("Vulkan cannot import semaphores".into());
+        }
+        let mut fence: Option<ID3D11Fence> = None;
+        let d3d11: ID3D11Device5 = d3d11.cast()?;
+        unsafe { d3d11.CreateFence(0, D3D11_FENCE_FLAG_SHARED, &mut fence)? };
+        let fence = fence.ok_or("CreateFence returned nothing")?;
+        let handle = unsafe { fence.CreateSharedHandle(None, GENERIC_ALL.0, None)? };
+        if handle.is_invalid() {
+            return Err("D3D11 gave no shared handle for a fence".into());
+        }
+        let semaphore = import_fence(vulkan, handle);
+        // The import does not take over the handle.
+        unsafe { CloseHandle(handle)? };
+        Ok(Self {
+            device: vulkan.clone(),
+            semaphore: semaphore?,
+            fence,
+        })
+    }
+}
+
+impl Drop for SharedFence {
+    fn drop(&mut self) {
+        unsafe { self.device.raw.destroy_semaphore(self.semaphore, None) };
+    }
+}
+
+fn import_fence(vulkan: &Device, handle: HANDLE) -> Result<vk::Semaphore> {
+    let loader = khr::external_semaphore_win32::Device::new(&vulkan.instance, &vulkan.raw);
+    let mut errors = Vec::new();
+    // The first is what D3D11 has. DXVK has given the second as well.
+    for kind in [
+        vk::ExternalSemaphoreHandleTypeFlags::D3D12_FENCE,
+        vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_WIN32,
+    ] {
+        let mut timeline =
+            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut timeline);
+        let semaphore = unsafe { vulkan.raw.create_semaphore(&info, None)? };
+        let import = vk::ImportSemaphoreWin32HandleInfoKHR::default()
+            .semaphore(semaphore)
+            .handle_type(kind)
+            .handle(handle.0 as vk::HANDLE);
+        match unsafe { loader.import_semaphore_win32_handle(&import) } {
+            Ok(()) => return Ok(semaphore),
+            Err(error) => {
+                errors.push(format!("{kind:?}: {error}"));
+                unsafe { vulkan.raw.destroy_semaphore(semaphore, None) };
+            }
+        }
+    }
+    Err(format!(
+        "Vulkan did not import a fence of D3D11: {}",
+        errors.join(", ")
+    )
+    .into())
+}
+
 /// The adapter that a D3D11 device uses.
 pub fn adapter(d3d11: &ID3D11Device) -> Result<Adapter> {
     let desc = unsafe { d3d11.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
@@ -166,6 +234,7 @@ pub fn vulkan_device(adapter: Adapter) -> Result<Arc<Device>> {
     Device::new(&DeviceOptions {
         adapter: Some(adapter),
         extensions: &[khr::external_memory_win32::NAME],
+        optional: &[khr::external_semaphore_win32::NAME],
         validation: false,
         count_work: false,
     })

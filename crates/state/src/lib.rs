@@ -5,6 +5,7 @@
 //! fill it with `ac.writeMemoryMappedFile`. `docs/state.md` describes it. A source in the renderer's
 //! own process can make a [`State`] without it.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
 
 #[cfg(windows)]
@@ -53,6 +54,70 @@ pub struct State {
     pub lights: u32,
     /// A car keeps its place as long as it is there. Places without `PRESENT` are empty.
     pub cars: Vec<Car>,
+    /// Of cars near the camera, if the source knows it. Not in the shared memory.
+    pub poses: Vec<Pose>,
+}
+
+/// How a car's nodes stand: its steering wheel, needles, doors and wings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pose {
+    /// The car's place in `State::cars`.
+    pub car: usize,
+    /// From the space of the nodes without a parent to the world.
+    pub root: Transform,
+    pub skeleton: Arc<Skeleton>,
+    /// To the parent, for each of the skeleton's joints.
+    pub transforms: Vec<Transform>,
+    /// Whether each joint is shown, with all below it.
+    pub shown: Vec<bool>,
+    /// For each of the skeleton's meshes.
+    pub meshes: Vec<Surface>,
+    /// What the displays say.
+    pub labels: Vec<Label>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Surface {
+    pub shown: bool,
+    /// The game's `ksEmissive`: how much the colour of the surface shines, as with lamps and lit buttons.
+    pub emissive: [f32; 3],
+}
+
+/// Text on a display. It is written along the -x axis of its joint, with +y up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub joint: usize,
+    pub text: String,
+    /// The name of a file in `content/fonts`, without what comes after the dot.
+    pub font: String,
+    pub color: [f32; 3],
+    /// Of a pixel of the font's picture, in metres.
+    pub size: f32,
+    /// From one letter to the next, as a part of its width.
+    pub spacing: f32,
+    /// How far the text is moved along +x, as a part of its width.
+    pub shift: f32,
+    /// Letters start at the place where they should end. That is how the game's older displays have them.
+    pub starts_late: bool,
+    /// All letters get as much room as the widest one.
+    pub monospace: bool,
+}
+
+/// The nodes that the game has for a car. It is the same one as long as they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Skeleton {
+    /// Parents come before their children.
+    pub joints: Vec<Joint>,
+    /// They hang on the joints.
+    pub meshes: Vec<Joint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joint {
+    /// As in the car's KN5. In the game, one that moves may hang elsewhere, and those of the car's simpler models have the
+    /// same names. They come after those of better ones.
+    pub name: String,
+    pub parent: Option<usize>,
 }
 
 #[repr(C)]
@@ -280,6 +345,7 @@ pub fn load(words: &[AtomicU32]) -> Option<State> {
                 wetness: header.wetness,
                 lights: header.lights,
                 cars,
+                poses: Vec::new(),
             });
         }
         std::hint::spin_loop();
@@ -319,6 +385,7 @@ mod tests {
             lights: value as u32,
             // Not always the same number of them.
             cars: vec![car; 2 + value as usize % 3],
+            poses: Vec::new(),
         }
     }
 

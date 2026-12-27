@@ -146,6 +146,11 @@ impl Scene {
         self.loaded.renderer.device()
     }
 
+    /// Milliseconds on the GPU for each pass of the frame before the last one, which must be done.
+    pub fn times(&self) -> Option<Vec<(&'static str, f64)>> {
+        self.loaded.renderer.times_of(1).ok()
+    }
+
     /// Takes over the app's state of this frame.
     pub fn prepare(&mut self, extent: vk::Extent2D) -> Result<()> {
         self.state = current()?;

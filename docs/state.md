@@ -7,7 +7,8 @@ Each frame, before its first draw, the renderer needs one record of the game's s
   `crates/hook/lua/AcvkState` does, and the test app (`--drive`).
 - a source inside the DLL makes an `acvk_state::State` directly. It implements `Source` in
   `crates/hook/src/source.rs`, the one place that knows where states come from. Without CSP, it is made from the game's
-  own draws (`crates/hook/src/watcher.rs`, see [real-ac.md](real-ac.md)).
+  own memory (`crates/hook/src/engine.rs`), or from its draws (`crates/hook/src/watcher.rs`), see [real-ac.md](real-ac.md).
+  Only such a state can have poses: where all parts of a car are, down to the needles.
 
 Nothing in the record is particular to CSP. What a source may not know is marked as optional.
 

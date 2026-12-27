@@ -35,6 +35,33 @@ pub struct Instance<'a> {
     pub fixed: bool,
     /// Which of its lamps are on.
     pub lenses: Lenses,
+    pub show: Show<'a>,
+}
+
+/// Which meshes of a model are drawn.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Show<'a> {
+    /// All but the hidden ones.
+    #[default]
+    Usual,
+    /// Those that say so, one entry for each mesh.
+    Each(&'a [Part]),
+    /// The one with this place in the model, and its `Part::glow`.
+    One(usize, Vec3),
+    /// Keeps the place of one that comes back, as things only blur by how they moved if there are as many as before.
+    None,
+}
+
+/// A mesh of a model.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Part {
+    pub shown: bool,
+    /// The light that a white part gives off. 1 is as bright as a white wall in the sun at noon, to a camera that has got
+    /// used to the light that there is now. So it looks the same by day and by night.
+    pub glow: Vec3,
+    /// The surroundings light it at least somewhat, however deep it is inside of the car. For what a driver reads, whose
+    /// eyes get used to the shade in there.
+    pub inside: bool,
 }
 
 /// A box around a thing that moves, whose shade no baked light can know. Matches `Blocker` in scene.glsl.
@@ -183,8 +210,10 @@ unsafe impl Plain for FrameData {}
 pub(crate) struct Object {
     pub transform: u32,
     pub mesh: u32,
-    /// `HIDDEN`, and the bits of `Lenses` above it.
+    /// `HIDDEN`, the bits of `Lenses` above it, and `INSIDE`.
     pub flags: u32,
+    /// `Part::glow`, see `packed`.
+    pub glow: u32,
 }
 
 unsafe impl Plain for Object {}
@@ -192,11 +221,14 @@ unsafe impl Plain for Object {}
 impl Object {
     /// It is not seen, but throws shadows. Matches `HIDDEN` in scene.glsl.
     const HIDDEN: u32 = 1;
+    /// `Part::inside`. Matches `INSIDE` in scene.glsl.
+    const INSIDE: u32 = 64;
     /// Fills up a block.
     const NONE: Self = Self {
         transform: 0,
         mesh: u32::MAX,
         flags: 0,
+        glow: 0,
     };
 }
 
@@ -228,11 +260,23 @@ impl Objects {
             transforms.extend(to_world.iter().map(rows));
             let is_hidden = hide_moving && !instance.fixed;
             let flags = (instance.lenses.0 * 2) | if is_hidden { Object::HIDDEN } else { 0 };
-            for (mesh, item) in instance.model.meshes() {
+            for (i, (mesh, item)) in instance.model.meshes().enumerate() {
+                let part = |glow| Part {
+                    shown: true,
+                    glow,
+                    inside: false,
+                };
+                let part = match instance.show {
+                    Show::Usual if !item.hidden => part(Vec3::ZERO),
+                    Show::Each(parts) if parts.get(i).is_some_and(|part| part.shown) => parts[i],
+                    Show::One(one, glow) if one == i => part(glow),
+                    _ => continue,
+                };
                 let object = Object {
                     transform: (first + item.node) as u32,
                     mesh,
-                    flags,
+                    flags: flags | if part.inside { Object::INSIDE } else { 0 },
+                    glow: packed(part.glow),
                 };
                 let Bounds { center, half_size } = item.bounds.transformed(&to_world[item.node]);
                 corners.0 = corners.0.min(center - half_size);
@@ -276,6 +320,22 @@ impl Objects {
             blockers,
         }
     }
+}
+
+/// Three numbers with 9 bits each and the exponent that they share. `unpacked` in scene.glsl reads them.
+fn packed(color: Vec3) -> u32 {
+    const MOST: f32 = 65408.0;
+    let color = color.max(Vec3::ZERO).min(Vec3::splat(MOST));
+    let largest = color.max_element();
+    if largest.is_nan() || largest < 1e-4 {
+        return 0;
+    }
+    let exponent = (largest.log2().floor() as i32).max(-16) + 1;
+    let scale = 2_f32.powi(9 - exponent);
+    let [r, g, b] = (color * scale)
+        .to_array()
+        .map(|part| (part + 0.5).min(511.0) as u32);
+    r | g << 9 | b << 18 | ((exponent + 15) as u32) << 27
 }
 
 pub(crate) fn rows(matrix: &Mat4) -> [Vec4; 3] {

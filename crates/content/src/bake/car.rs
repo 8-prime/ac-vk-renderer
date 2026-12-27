@@ -3,12 +3,13 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use acvk_renderer::scene::{ModelData, Surface};
+use acvk_renderer::scene::{Mesh, ModelData, Surface};
 use glam::{Mat4, Vec3};
 
 use super::solid::{Builder, Solid, around, small_textures};
 use super::texels::Small;
 use super::{Digest, cache, parallel};
+use crate::models::SIMPLE;
 
 const RAYS: usize = 96;
 /// Off the surface, in metres.
@@ -25,8 +26,8 @@ const TURNING: [&str; 2] = ["WHEEL_", "DISC_"];
 /// keeps the result.
 pub fn shade(name: &str, model: &mut ModelData) -> Vec<String> {
     let start = Instant::now();
-    let mut builder = Builder::default();
     let small = small_textures(model);
+    let mut builder = Builder::default();
     builder.add_some(model, &small, &[Mat4::IDENTITY], |_| true);
     let mut digest = Digest::new();
     builder.digest(&mut digest);
@@ -34,7 +35,7 @@ pub fn shade(name: &str, model: &mut ModelData) -> Vec<String> {
     let known = kept.is_some();
     let mut log = Vec::new();
     let shades = kept.unwrap_or_else(|| {
-        let shades = trace(model, &small, &builder.build());
+        let shades = trace(model, &small);
         if let Err(error) = cache::store(name, &digest, &shades) {
             log.push(format!("shades of the car not kept: {error}"));
         }
@@ -51,19 +52,38 @@ pub fn shade(name: &str, model: &mut ModelData) -> Vec<String> {
     log
 }
 
-/// For each node, the node above it or itself that turns.
-fn turning(model: &ModelData) -> Vec<Option<usize>> {
+/// For each node, the node above it or itself that is one of those that `wanted` picks by the name.
+fn below(model: &ModelData, wanted: impl Fn(&str) -> bool) -> Vec<Option<usize>> {
     let mut found: Vec<Option<usize>> = Vec::with_capacity(model.nodes.len());
     for (i, node) in model.nodes.iter().enumerate() {
-        let turns = TURNING.iter().any(|name| node.name.starts_with(name));
+        let turns = wanted(&node.name);
         let above = node.parent.and_then(|parent| found[parent]);
         found.push(above.or(turns.then_some(i)));
     }
     found
 }
 
-fn trace(model: &ModelData, small: &[Option<Arc<Small>>], all: &Solid) -> Vec<u8> {
-    let turning = turning(model);
+fn trace(model: &ModelData, small: &[Option<Arc<Small>>]) -> Vec<u8> {
+    let solid = |used: &dyn Fn(&Mesh) -> bool| {
+        let mut builder = Builder::default();
+        builder.add_some(model, small, &[Mat4::IDENTITY], used);
+        builder.build()
+    };
+    let usual = solid(&|mesh| !mesh.hidden);
+    // The simple inside of a car is only there while the other one is not.
+    let simple = below(model, |name| {
+        SIMPLE.iter().any(|(simple, _)| *simple == name)
+    });
+    let detailed = below(model, |name| SIMPLE.iter().any(|(_, best)| *best == name));
+    let is_simple = |mesh: &Mesh| simple[mesh.node].is_some();
+    let other = model
+        .meshes
+        .iter()
+        .any(|mesh| mesh.hidden && is_simple(mesh))
+        .then(|| solid(&|mesh| is_simple(mesh) || !mesh.hidden && detailed[mesh.node].is_none()));
+    let turning = below(model, |name| {
+        TURNING.iter().any(|start| name.starts_with(start))
+    });
     // Each turning part alone.
     let mut parts: Vec<(usize, Solid)> = Vec::new();
     let mut nodes: Vec<Mat4> = Vec::new();
@@ -80,11 +100,8 @@ fn trace(model: &ModelData, small: &[Option<Arc<Small>>], all: &Solid) -> Vec<u8
         if let Some(part) = turning[mesh.node]
             && parts.iter().all(|(known, _)| *known != part)
         {
-            let mut builder = Builder::default();
-            builder.add_some(model, small, &[Mat4::IDENTITY], |node| {
-                turning[node] == Some(part)
-            });
-            parts.push((part, builder.build()));
+            let used = |mesh: &Mesh| turning[mesh.node] == Some(part) && !mesh.hidden;
+            parts.push((part, solid(&used)));
         }
         let mut used: Vec<_> = model.indices[mesh.index_range()]
             .iter()
@@ -98,7 +115,8 @@ fn trace(model: &ModelData, small: &[Option<Arc<Small>>], all: &Solid) -> Vec<u8
         let shade = |i: usize| {
             let (vertex, node) = jobs[i];
             let part = parts.iter().find(|(part, _)| turning[node] == Some(*part));
-            let solid = part.map_or(all, |(_, solid)| solid);
+            let inside = other.as_ref().filter(|_| simple[node].is_some());
+            let solid = part.map_or(inside.unwrap_or(&usual), |(_, solid)| solid);
             let to_world = nodes[node];
             let normal = model.vertices[vertex].normal;
             let normal = to_world.transform_vector3(normal).normalize_or(Vec3::Y);
@@ -143,9 +161,7 @@ mod tests {
             transform: Mat4::IDENTITY,
         });
         car.meshes[3].node = 1;
-        let mut builder = Builder::default();
-        builder.add(&car, &[Mat4::IDENTITY]);
-        let shades = trace(&car, &[], &builder.build());
+        let shades = trace(&car, &[]);
         let of = |mesh: usize| *shades[mesh * 4..][..4].iter().max().unwrap();
         assert!(of(0) > 150 && f32::from(of(0)) <= MOST * 255.0, "{}", of(0));
         assert_eq!((of(2), of(3)), (0, 0));

@@ -159,6 +159,7 @@ fn main() -> Result<()> {
         transforms: &transforms,
         fixed: false,
         lenses: lenses(lit("car"), lit("brake")),
+        show: Default::default(),
     }));
 
     let image = Image::new(

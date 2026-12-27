@@ -526,6 +526,7 @@ pub(super) mod tests {
         for &(middle, right, up, color) in walls {
             let corners = [(-1., 1.), (-1., -1.), (1., -1.), (1., 1.)];
             data.meshes.push(Mesh {
+                hidden: false,
                 node: 0,
                 material: data.materials.len(),
                 first_index: data.indices.len() as u32,

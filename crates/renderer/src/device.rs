@@ -1,6 +1,6 @@
 //! Instance, device and queue.
 
-use std::ffi::{CStr, c_void};
+use std::ffi::{CStr, CString, c_void};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ash::{ext, vk};
@@ -21,6 +21,8 @@ pub struct DeviceOptions<'a> {
     pub adapter: Option<Adapter>,
     /// Device extensions that must be there.
     pub extensions: &'a [&'a CStr],
+    /// Those that are turned on if they are there, see `Device::has`.
+    pub optional: &'a [&'a CStr],
     /// Turn on the validation layer and collect its messages.
     pub validation: bool,
     /// Count how often shaders run in each pass, if the device can. For `SceneRenderer::work_of`; it costs some time.
@@ -43,6 +45,8 @@ pub struct Device {
     pub counts_work: bool,
     /// A driver that runs on the CPU.
     pub is_software: bool,
+    /// The device extensions that are turned on.
+    extensions: Vec<CString>,
     queue: Mutex<vk::Queue>,
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     messages: Arc<Messages>,
@@ -96,7 +100,7 @@ impl Device {
                     Err(error)
                 }
             });
-        let (messenger, (physical, queue_family, raw)) = match created {
+        let (messenger, (physical, queue_family, raw, extensions)) = match created {
             Ok(created) => created,
             Err(error) => {
                 unsafe { instance.destroy_instance(None) };
@@ -126,10 +130,16 @@ impl Device {
             },
             counts_work: options.count_work && features.pipeline_statistics_query == vk::TRUE,
             is_software: properties.device_type == vk::PhysicalDeviceType::CPU,
+            extensions,
             queue,
             messenger,
             messages,
         }))
+    }
+
+    /// Whether a device extension is turned on.
+    pub fn has(&self, extension: &CStr) -> bool {
+        self.extensions.iter().any(|e| e.as_c_str() == extension)
     }
 
     /// Lines for a log.
@@ -233,15 +243,16 @@ impl Drop for Device {
 fn create_device(
     instance: &ash::Instance,
     options: &DeviceOptions,
-) -> Result<(vk::PhysicalDevice, u32, ash::Device)> {
+) -> Result<(vk::PhysicalDevice, u32, ash::Device, Vec<CString>)> {
     let physical = find_adapter(instance, options.adapter)?;
     let version = unsafe { instance.get_physical_device_properties(physical) }.api_version;
     if version < vk::API_VERSION_1_3 {
         return Err("the device does not support Vulkan 1.3".into());
     }
     let available = extension_names(instance, physical)?;
+    let is_available = |name: &CStr| available.iter().any(|e| e.as_bytes() == name.to_bytes());
     for name in options.extensions {
-        if !available.iter().any(|e| e.as_bytes() == name.to_bytes()) {
+        if !is_available(name) {
             return Err(format!("the device lacks {}", name.to_string_lossy()).into());
         }
     }
@@ -254,7 +265,14 @@ fn create_device(
     let queues = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(family)
         .queue_priorities(&[1.0])];
-    let extensions: Vec<_> = options.extensions.iter().map(|e| e.as_ptr()).collect();
+    let optional = options.optional.iter().filter(|name| is_available(name));
+    let names: Vec<CString> = options
+        .extensions
+        .iter()
+        .chain(optional)
+        .map(|&name| name.into())
+        .collect();
+    let extensions: Vec<_> = names.iter().map(|e| e.as_ptr()).collect();
     let mut available_12 = vk::PhysicalDeviceVulkan12Features::default();
     let mut available = vk::PhysicalDeviceFeatures2::default().push_next(&mut available_12);
     unsafe { instance.get_physical_device_features2(physical, &mut available) };
@@ -278,8 +296,9 @@ fn create_device(
         ..required_features()
     };
     let mut features_12 = required_features_12()
-        // Vulkan 1.3 guarantees this one and those of 1.3.
-        .buffer_device_address(true);
+        // Vulkan 1.3 guarantees these and those of 1.3.
+        .buffer_device_address(true)
+        .timeline_semaphore(true);
     let mut features_13 = vk::PhysicalDeviceVulkan13Features::default()
         // Newer compilers use it for `discard`. Every device with Vulkan 1.3 has it.
         .shader_demote_to_helper_invocation(true)
@@ -295,7 +314,7 @@ fn create_device(
         .push_next(&mut features_12)
         .push_next(&mut features_13);
     let device = unsafe { instance.create_device(physical, &info, None)? };
-    Ok((physical, family, device))
+    Ok((physical, family, device, names))
 }
 
 // What we need although Vulkan 1.3 does not guarantee it. The lists must stay within decision

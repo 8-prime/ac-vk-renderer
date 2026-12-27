@@ -147,6 +147,8 @@ pub(crate) struct CarData<'a> {
     pub model: ModelData<'a>,
     /// Of each of the model's textures.
     pub textures: Vec<TextureName>,
+    /// The names of its meshes.
+    pub meshes: Vec<String>,
     pub remarks: Vec<String>,
 }
 
@@ -179,6 +181,7 @@ impl<'a> CarData<'a> {
         let mut builder = Builder {
             is_car: true,
             number,
+            simple: SIMPLE.map(|(simple, best)| (simple, kn5.root.find(best).is_some())),
             ..Default::default()
         };
         builder.add(kn5, Mat4::IDENTITY, &best.textures, skin);
@@ -188,6 +191,7 @@ impl<'a> CarData<'a> {
         Self {
             model: builder.model,
             textures: builder.names,
+            meshes: builder.mesh_names,
             remarks: builder.remarks,
         }
     }
@@ -240,7 +244,7 @@ pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
 }
 
 /// Whether a name from outside stays in the directory that it is looked up in.
-fn is_file_name(name: &str) -> bool {
+pub(crate) fn is_file_name(name: &str) -> bool {
     !name.contains(['/', '\\', ':'])
 }
 
@@ -295,6 +299,10 @@ const MARKERS: [&str; 6] = [
     "AC_AUDIO_",
 ];
 
+/// Parts of a car's best model that the game shows from farther away, and what they stand for.
+pub(crate) const SIMPLE: [(&str, &str); 2] =
+    [("COCKPIT_LR", "COCKPIT_HR"), ("STEER_LR", "STEER_HR")];
+
 #[derive(Default)]
 struct Builder<'a> {
     model: ModelData<'a>,
@@ -308,6 +316,10 @@ struct Builder<'a> {
     number: usize,
     /// Of the textures in the model.
     names: Vec<TextureName>,
+    /// Of the meshes in the model.
+    mesh_names: Vec<String>,
+    /// Each of `SIMPLE`, and whether the car has what it stands for.
+    simple: [(&'static str, bool); 2],
     /// Materials that shine, made from others.
     lenses: HashMap<(usize, scene::Lens), usize>,
     pits: Vec<Vec3>,
@@ -383,10 +395,10 @@ impl<'a> Builder<'a> {
             parent: None,
             transform,
         });
-        self.node(&kn5.root, root, first_material);
+        self.node(&kn5.root, root, first_material, false);
     }
 
-    fn node(&mut self, node: &Node, parent: usize, first_material: usize) {
+    fn node(&mut self, node: &Node, parent: usize, first_material: usize, hidden: bool) {
         if node.name.starts_with("AC_PIT_")
             && let Kind::Transform(transform) = &node.kind
         {
@@ -394,9 +406,12 @@ impl<'a> Builder<'a> {
             self.pits
                 .push(self.to_world(parent).transform_point3(place));
         }
-        if !node.active || MARKERS.iter().any(|marker| node.name.starts_with(marker)) {
+        // The game shows some of them when it is their turn. It does so with the simpler models too, but we do not.
+        let may_come = self.is_car && self.number == 0;
+        if !node.active && !may_come || MARKERS.iter().any(|marker| node.name.starts_with(marker)) {
             return;
         }
+        let hidden = hidden || !node.active || self.simple.contains(&(&node.name, true));
         let parent = match &node.kind {
             Kind::Transform(transform) => {
                 self.model.nodes.push(scene::Node {
@@ -407,14 +422,15 @@ impl<'a> Builder<'a> {
                 self.model.nodes.len() - 1
             }
             Kind::Mesh(mesh) => {
-                if mesh.visible && mesh.renderable && !mesh.indices.is_empty() {
-                    self.mesh(&node.name, mesh, parent, first_material);
+                let hidden = hidden || !mesh.visible;
+                if (!hidden || may_come) && mesh.renderable && !mesh.indices.is_empty() {
+                    self.mesh(&node.name, mesh, parent, first_material, hidden);
                 }
                 parent
             }
         };
         for child in &node.children {
-            self.node(child, parent, first_material);
+            self.node(child, parent, first_material, hidden);
         }
     }
 
@@ -444,7 +460,7 @@ impl<'a> Builder<'a> {
         })
     }
 
-    fn mesh(&mut self, name: &str, mesh: &Mesh, node: usize, first_material: usize) {
+    fn mesh(&mut self, name: &str, mesh: &Mesh, node: usize, first_material: usize, hidden: bool) {
         let to_world = self.to_world(node);
         let material = self.material_of(name, first_material + mesh.material);
         let model = &mut self.model;
@@ -473,7 +489,9 @@ impl<'a> Builder<'a> {
                 Replaced::None => {}
             }
         }
+        self.mesh_names.push(name.into());
         model.meshes.push(scene::Mesh {
+            hidden,
             node,
             material,
             first_index: model.indices.len() as u32,

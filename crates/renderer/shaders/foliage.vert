@@ -23,6 +23,7 @@ layout(location = 5) out vec4 out_tint;
 // Where the point is in the picture, and where it was in the last frame. x, y and w of the clip space.
 layout(location = 6) out vec3 out_now;
 layout(location = 7) out vec3 out_before;
+layout(location = 8) flat out uvec2 out_glow;
 
 invariant gl_Position;
 
@@ -100,6 +101,7 @@ bool make(out vec3 world) {
     vec3 eye = frame.eye.xyz;
     out_material = mesh.material | object.flags / LENS_ON << MATERIAL_BITS;
     out_tangent = vec3(0.0);
+    out_glow = uvec2(0);
     world = vec3(0.0);
 
     if (mesh.kind == GRASS) {

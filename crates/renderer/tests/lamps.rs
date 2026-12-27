@@ -34,6 +34,7 @@ fn rectangles(material: Material, parts: &[(Vec3, Vec3, Vec3)]) -> ModelData<'st
         }
         data.indices.extend([0, 1, 2, 0, 2, 3]);
         data.meshes.push(Mesh {
+            hidden: false,
             node: 0,
             material: 0,
             first_index: 6 * i as u32,
@@ -77,6 +78,7 @@ fn still(model: &Model) -> Instance<'_> {
         transforms: &[Mat4::IDENTITY],
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     }
 }
 
