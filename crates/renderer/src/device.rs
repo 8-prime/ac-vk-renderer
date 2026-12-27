@@ -23,6 +23,8 @@ pub struct DeviceOptions<'a> {
     pub extensions: &'a [&'a CStr],
     /// Turn on the validation layer and collect its messages.
     pub validation: bool,
+    /// Count how often shaders run in each pass, if the device can. For `SceneRenderer::work_of`; it costs some time.
+    pub count_work: bool,
 }
 
 type Messages = Mutex<Vec<String>>;
@@ -37,6 +39,10 @@ pub struct Device {
     pub timestamp_period: f32,
     /// 0 if the device has no anisotropic filtering.
     pub max_anisotropy: f32,
+    /// Whether shaders' runs can be counted.
+    pub counts_work: bool,
+    /// A driver that runs on the CPU.
+    pub is_software: bool,
     queue: Mutex<vk::Queue>,
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     messages: Arc<Messages>,
@@ -98,7 +104,8 @@ impl Device {
             }
         };
         let features = unsafe { instance.get_physical_device_features(physical) };
-        let limits = unsafe { instance.get_physical_device_properties(physical) }.limits;
+        let properties = unsafe { instance.get_physical_device_properties(physical) };
+        let limits = properties.limits;
         let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
         let queue = Mutex::new(unsafe { raw.get_device_queue(queue_family, 0) });
         Ok(Arc::new(Self {
@@ -117,6 +124,8 @@ impl Device {
             } else {
                 0.0
             },
+            counts_work: options.count_work && features.pipeline_statistics_query == vk::TRUE,
+            is_software: properties.device_type == vk::PhysicalDeviceType::CPU,
             queue,
             messenger,
             messages,
@@ -264,6 +273,8 @@ fn create_device(
     let features = vk::PhysicalDeviceFeatures {
         // Optional, used where it exists.
         sampler_anisotropy: available.sampler_anisotropy,
+        pipeline_statistics_query: vk::Bool32::from(options.count_work)
+            & available.pipeline_statistics_query,
         ..required_features()
     };
     let mut features_12 = required_features_12()

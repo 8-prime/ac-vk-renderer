@@ -1,9 +1,51 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-#include "occlusion_blur.glsl"
+// Averages the pattern of 4x4 pixels in the occlusion and contact shadows, but not over the edges of things.
+#extension GL_EXT_samplerless_texture_functions : require
+#include "scene.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 1, binding = 7) uniform texture2D depth_image;
+layout(set = 1, binding = 6) uniform texture2D source;
+layout(set = 1, binding = 8, rgba8) uniform writeonly image2D target;
+
+layout(set = 3, binding = 3) uniform sampler smooth_sampler;
 
 float depth_at(ivec2 at) {
     return texelFetch(depth_image, at, 0).r;
+}
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 last = ivec2(frame.size) - 1;
+    if (any(greaterThan(at, last))) {
+        return;
+    }
+    float depth = depth_at(at);
+    // 1 / distance changes evenly over a flat surface in the picture, and depth is just that.
+    vec2 slope;
+    for (int axis = 0; axis < 2; axis++) {
+        ivec2 to = axis == 0 ? ivec2(1, 0) : ivec2(0, 1);
+        float before = depth - depth_at(max(at - to, ivec2(0)));
+        float after = depth_at(min(at + to, last)) - depth;
+        slope[axis] = abs(before) < abs(after) ? before : after;
+    }
+    vec2 sum = vec2(0.0);
+    float weights = 0.0;
+    // 2x2 pixels at a time, in the order of `textureGather`.
+    const vec4 X = vec4(0.0, 1.0, 1.0, 0.0);
+    const vec4 Y = vec4(1.0, 1.0, 0.0, 0.0);
+    for (int i = 0; i < 4; i++) {
+        vec2 first = vec2(i & 1, i >> 1) * 2.0 - 2.0;
+        vec2 middle = (vec2(at) + first + 1.0) / vec2(frame.size);
+        vec4 depths = textureGather(sampler2D(depth_image, smooth_sampler), middle);
+        vec4 expected = depth + slope.x * (first.x + X) + slope.y * (first.y + Y);
+        vec4 off = abs(depths - expected) / max(depth, 1e-9);
+        vec4 weight = max(1.0 - off * 40.0, 0.0) + 1e-3;
+        sum.x += dot(textureGather(sampler2D(source, smooth_sampler), middle, 0), weight);
+        sum.y += dot(textureGather(sampler2D(source, smooth_sampler), middle, 1), weight);
+        weights += dot(weight, vec4(1.0));
+    }
+    imageStore(target, at, vec4(sum / weights, 1.0, 1.0));
 }

@@ -9,8 +9,15 @@ use crate::lens::Lens;
 /// The first cascade reaches this far from the camera, in metres, or less in small worlds.
 const FIRST_DISTANCE: f32 = 10.0;
 
+/// How many of the maps are used.
+pub(crate) fn count(reach: f32) -> usize {
+    if reach < 500.0 { 2 } else { MAX_CASCADES }
+}
+
 /// One view for each cascade. Every point of the world within the camera's view is in one of them.
 /// `sun` points towards it and has length 1. The world is within `corners`.
+///
+/// With less than 500 m for `reach`, there are two maps for that part of the view, and the others are empty.
 ///
 /// The maps move in steps of whole texels, and their size does not depend on the camera's place and
 /// direction. So shadows keep their edges when the camera moves.
@@ -19,6 +26,7 @@ pub(crate) fn cascades(
     sun: Vec3,
     corners: (Vec3, Vec3),
     size: u32,
+    reach: f32,
 ) -> [View; MAX_CASCADES] {
     let (eye, forward) = (lens.eye, lens.middle().normalize());
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
@@ -27,8 +35,13 @@ pub(crate) fn cascades(
     // In rough steps, so that it rarely changes.
     let farthest = (corners.0 - eye).abs().max((corners.1 - eye).abs());
     let end = 2_f32.powf(farthest.length().clamp(1.0, 65536.0).log2().ceil());
-    let first = FIRST_DISTANCE.min(end / 8.0);
-    let step = (end / first).powf(1.0 / (MAX_CASCADES - 1) as f32);
+    let (count, end) = (count(reach), end.min(reach));
+    let first = if count < MAX_CASCADES {
+        end / 7.0
+    } else {
+        FIRST_DISTANCE.min(end / 8.0)
+    };
+    let step = (end / first).powf(1.0 / (count - 1) as f32);
 
     // Towards the sun, everything in the world may cast shadows. The light looks along -z.
     let towards_sun = (0..8)
@@ -44,6 +57,9 @@ pub(crate) fn cascades(
     let slope = lens.slope();
     let mut near = 0.0;
     std::array::from_fn(|i| {
+        if i >= count {
+            return View::default();
+        }
         let far = first * step.powi(i as i32);
         let (middle, radius) = sphere_around(near, far, slope);
         near = far;
@@ -109,7 +125,13 @@ mod tests {
     fn everything_that_is_visible_is_in_a_cascade() {
         let camera = camera(Vec3::new(30., 2., -80.), Vec3::new(0.8, -0.1, 0.5));
         let aspect = 16. / 9.;
-        let views = cascades(&Lens::of(&camera, aspect), sun(), WORLD, SIZE);
+        let views = cascades(
+            &Lens::of(&camera, aspect),
+            sun(),
+            WORLD,
+            SIZE,
+            f32::INFINITY,
+        );
         let forward = camera.forward.normalize();
         let right = forward.cross(Vec3::Y).normalize();
         let up = right.cross(forward);
@@ -133,9 +155,19 @@ mod tests {
     }
 
     #[test]
+    fn small_views_have_two_maps() {
+        let camera = camera(Vec3::ZERO, Vec3::Z);
+        let views = cascades(&Lens::of(&camera, 1.0), sun(), WORLD, SIZE, 200.0);
+        assert!(depth(&views[0], Vec3::Z * 25.0).is_some());
+        assert!(depth(&views[0], Vec3::Z * 190.0).is_none());
+        assert!(depth(&views[1], Vec3::Z * 190.0).is_some());
+        assert_eq!(views[2].texel, 0.0);
+    }
+
+    #[test]
     fn casters_towards_the_sun_are_in_front() {
         let camera = camera(Vec3::ZERO, Vec3::Z);
-        for view in cascades(&Lens::of(&camera, 1.5), sun(), WORLD, SIZE) {
+        for view in cascades(&Lens::of(&camera, 1.5), sun(), WORLD, SIZE, f32::INFINITY) {
             let near = depth(&view, Vec3::Z).unwrap();
             let far_caster = Vec3::Z + sun() * 100.;
             // Closer to the sun is closer to 0.
@@ -146,7 +178,13 @@ mod tests {
     #[test]
     fn maps_move_in_whole_texels() {
         let start = Vec3::new(30., 2., -80.);
-        let before = cascades(&Lens::of(&camera(start, Vec3::Z), 1.5), sun(), WORLD, SIZE);
+        let before = cascades(
+            &Lens::of(&camera(start, Vec3::Z), 1.5),
+            sun(),
+            WORLD,
+            SIZE,
+            f32::INFINITY,
+        );
         let point = Vec3::new(31., 0., -75.);
         for i in 1..40 {
             let i = i as f32;
@@ -154,7 +192,7 @@ mod tests {
                 start + Vec3::new(0.013, 0.004, 0.031) * i,
                 Vec3::new((i * 0.02).sin(), 0.01 * i, (i * 0.02).cos()),
             );
-            let after = cascades(&Lens::of(&moved, 1.5), sun(), WORLD, SIZE);
+            let after = cascades(&Lens::of(&moved, 1.5), sun(), WORLD, SIZE, f32::INFINITY);
             for (before, after) in before.iter().zip(&after) {
                 assert_eq!(before.texel, after.texel);
                 let place = |view: &View| view.matrix.project_point3(point) * SIZE as f32 / 2.;

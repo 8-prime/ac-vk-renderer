@@ -3,13 +3,15 @@
 use std::fmt;
 use std::time::Duration;
 
-use acvk_renderer::{Counts, Statistics};
+use acvk_renderer::{Counts, Statistics, Work};
 
 /// The frames of one camera with one setting.
 #[derive(Default)]
 pub struct Run {
     /// Milliseconds for each frame, by pass.
     passes: Vec<(&'static str, Vec<f64>)>,
+    /// How often shaders ran in all frames, by pass, if that was counted.
+    work: Vec<(&'static str, Work)>,
     /// Milliseconds for each frame.
     totals: Vec<f64>,
     camera: Sums,
@@ -77,6 +79,19 @@ impl Run {
         statistics.shadows.iter().for_each(|s| self.shadows.add(s));
     }
 
+    pub fn add_work(&mut self, passes: Vec<(&'static str, Work)>) {
+        for (name, work) in passes {
+            match self.work.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, sum)) => {
+                    sum.vertices += work.vertices;
+                    sum.fragments += work.fragments;
+                    sum.compute += work.compute;
+                }
+                None => self.work.push((name, work)),
+            }
+        }
+    }
+
     pub fn total(&self) -> Summary {
         Summary::new(&self.totals)
     }
@@ -92,6 +107,23 @@ impl fmt::Display for Run {
             writeln!(f, "{name:<10} {mean:>8.3} {slow:>8.3} {worst:>8.3}")?;
         }
         let frames = self.totals.len().max(1);
+        if !self.work.is_empty() {
+            let name = "thousands";
+            writeln!(
+                f,
+                "{name:<16} {:>8} {:>9} {:>8}",
+                "vertices", "fragments", "compute"
+            )?;
+        }
+        for (name, work) in &self.work {
+            let mean = |sum: u64| sum as f64 / 1e3 / frames as f64;
+            let (vertices, fragments) = (mean(work.vertices), mean(work.fragments));
+            let compute = mean(work.compute);
+            writeln!(
+                f,
+                "{name:<16} {vertices:>8.0} {fragments:>9.0} {compute:>8.0}"
+            )?;
+        }
         let cpu = self.cpu.as_secs_f64() * 1e3 / frames as f64;
         let rate = frames as f64 / self.wall.as_secs_f64();
         writeln!(f, "CPU {cpu:.3} ms per frame, {rate:.0} frames per second")?;

@@ -340,3 +340,63 @@ fn ten_million_triangles() {
         assert!(worst < 40, "an area in view {i} is off by {worst} of 255");
     }
 }
+
+/// Of the two farthest shadow maps, one is drawn in each frame. That must not change the shadows, and not last after a
+/// jump of the camera or the sun.
+#[test]
+fn far_shadows_are_drawn_in_turn() {
+    let settings = Settings {
+        shadow_size: 512,
+        ..Default::default()
+    };
+    let mut offscreen = Offscreen::with_settings(320, 180, settings);
+    let grey = Material {
+        color: 0.5,
+        ..Default::default()
+    };
+    let ground = block(
+        Vec3::new(-2000., -1., -2000.),
+        Vec3::new(2000., 0., 2000.),
+        grey,
+    );
+    let tower = block(Vec3::new(-20., 0., -20.), Vec3::new(20., 90., 20.), grey);
+    let [ground, tower] =
+        [ground, tower].map(|data| Model::new(&offscreen.renderer, &data).unwrap());
+    let places = [250., 900.].map(|z| at(&tower, Vec3::new(0., 0., z)));
+    let instances = [at(&ground, Vec3::ZERO), places[0], places[1]];
+    let light = |x| Light {
+        sun_direction: Vec3::new(x, 0.5, -0.3),
+        ..Default::default()
+    };
+    let camera = |x| Camera::look_at(Vec3::new(x, 60., 0.), Vec3::new(x, 0., 400.), 0.8);
+    let mut drawn = |x, sun| {
+        let picture = offscreen.render(&camera(x), &light(sun), &instances);
+        let shadows = offscreen.renderer.statistics().unwrap().shadows;
+        (
+            picture,
+            shadows
+                .iter()
+                .map(|counts| counts.draws > 0)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let (first, maps) = drawn(0., 1.);
+    assert!(maps[2] && maps[3], "{maps:?}");
+    for _ in 0..2 {
+        for drawn_map in [3, 2] {
+            let (picture, maps) = drawn(0., 1.);
+            assert!(
+                maps[2] == (drawn_map == 2) && maps[3] == (drawn_map == 3),
+                "{maps:?}"
+            );
+            assert_eq!(first.difference(&picture), 0.);
+        }
+    }
+    let (moved, maps) = drawn(0., -1.);
+    assert!(maps[2] && maps[3], "the sun has jumped: {maps:?}");
+    assert!(first.difference(&moved) > 0.01);
+    let (_, maps) = drawn(50., -1.);
+    assert!(maps[2] && maps[3], "the camera has jumped: {maps:?}");
+    drop((ground, tower));
+    offscreen.finish();
+}

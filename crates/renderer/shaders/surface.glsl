@@ -1,5 +1,6 @@
 // Everything that is drawn as triangles. With WATER, it also says where water lies on it.
 #extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_texture_shadow_lod : require
 #include "scene.glsl"
 #include "sample.glsl"
 #include "light.glsl"
@@ -7,6 +8,8 @@
 layout(constant_id = 0) const bool ALPHA_TEST = false;
 layout(constant_id = 1) const bool MULTISAMPLED = false;
 layout(constant_id = 2) const bool OPAQUE = false;
+// Only leaves and blades of grass from foliage.vert. They are small, so they need less than other things.
+layout(constant_id = 3) const bool PLANT = false;
 // Opaque surfaces have their gloss in the alpha channel. For others it is their opacity.
 const bool GLOSS_IN_ALPHA = OPAQUE && !ALPHA_TEST;
 // Blended surfaces are not in the depth image that it is made from.
@@ -32,7 +35,7 @@ layout(location = 0) out vec4 result;
 
 #ifdef WATER
 // Of the film of water: the x and z of its normal, how much it mirrors apart from Fresnel's law, and its roughness.
-// All but the third are multiplied with that. See `reflections.glsl`.
+// All but the third are multiplied with that. See `reflections.comp`.
 layout(location = 1) out vec4 water;
 #endif
 
@@ -54,10 +57,19 @@ vec3 bumped_normal(vec3 n, vec3 bumps) {
     return dot(mapped, mapped) < 1e-8 ? n : normalize(mapped);
 }
 
-// Spreads `count` points evenly over a disc.
-vec2 on_disc(int i, int count, float turn) {
-    float angle = 2.39996323 * float(i) + 6.2831853 * turn;
-    return vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / float(count));
+// Points that cover a disc evenly, also the first ones of them: `on_disc` makes them fill it. The number `i` is at the
+// angle 2.39996323 * i, and at the distance sqrt(i + 0.5) from the middle.
+const vec2 SPIRAL[16] = vec2[](
+    vec2(0.70711, 0.00000), vec2(-0.90309, 0.82730), vec2(0.13823, -1.57508), vec2(1.13828, 1.48469),
+    vec2(-2.08889, -0.36950), vec2(1.97878, -1.25874), vec2(-0.66186, 2.46210), vec2(-1.26225, -2.43038),
+    vec2(2.73857, 1.00012), vec2(-2.84902, 1.17604), vec2(1.37342, -2.93491), vec2(1.01492, 3.23573),
+    vec2(-3.05898, -1.77274), vec2(3.58854, -0.78893), vec2(-2.19003, 3.11509), vec2(-0.50595, -3.90436));
+
+// Turns the points of a spiral, and scales them so that the first `count` fill a disc with this radius.
+mat2 on_disc(int count, float turn, float radius) {
+    float angle = 6.2831853 * turn;
+    vec2 along = vec2(cos(angle), sin(angle)) * radius * inversesqrt(float(count));
+    return mat2(along, vec2(-along.y, along.x));
 }
 
 // Of one shadow map, for a place in its clip space. 1 in the sun, 0 in the shadow. The further away the edge of
@@ -68,8 +80,7 @@ float filtered_shadow(uint number, vec3 at, vec3 n, float turn) {
     const float SUN = 0.00465;
     // Things further away than that have edges as if they were there.
     const float FARTHEST = 40.0;
-    const int LOOKS = 12;
-    const int SAMPLES = 16;
+    const int LOOKS = PLANT ? 6 : 12;
     View cascade = frame.views[1 + number];
     float texels = float(textureSize(shadow_map, 0).x);
     float in_metres = 1.0 / (cascade.texel * texels);
@@ -86,8 +97,9 @@ float filtered_shadow(uint number, vec3 at, vec3 n, float turn) {
     radius = max(radius, 1.5 * cascade.texel);
     float sum = 0.0;
     float count = 0.0;
+    mat2 disc = on_disc(LOOKS, turn, radius);
     for (int i = 0; i < LOOKS; i++) {
-        vec2 offset = on_disc(i, LOOKS, turn) * radius;
+        vec2 offset = disc * SPIRAL[i];
         ivec2 texel = clamp(ivec2((uv + offset * in_metres) * texels), ivec2(0), ivec2(texels) - 1);
         float depth = texelFetch(shadow_depth, ivec3(texel, number), 0).r;
         float expected = at.z + dot(offset, slope);
@@ -96,17 +108,24 @@ float filtered_shadow(uint number, vec3 at, vec3 n, float turn) {
             count += 1.0;
         }
     }
+    // Most points are fully in the sun or in the shadow.
     if (count == 0.0) {
         return 1.0;
     }
-    radius = clamp(SUN * sum / count * cascade.reach, 1.25 * cascade.texel, radius);
-    float lit = 0.0;
-    for (int i = 0; i < SAMPLES; i++) {
-        vec2 offset = on_disc(i, SAMPLES, turn) * radius;
-        vec4 place = vec4(uv + offset * in_metres, number, at.z + dot(offset, slope));
-        lit += textureGrad(shadow_map, place, vec2(0.0), vec2(0.0));
+    if (count == float(LOOKS)) {
+        return 0.0;
     }
-    return lit / float(SAMPLES);
+    radius = clamp(SUN * sum / count * cascade.reach, 1.25 * cascade.texel, radius);
+    // Each one covers 2x2 texels, so a small disc needs fewer.
+    int samples = PLANT ? 6 : radius < 2.5 * cascade.texel ? 8 : 16;
+    disc = on_disc(samples, turn, radius);
+    float lit = 0.0;
+    for (int i = 0; i < samples; i++) {
+        vec2 offset = disc * SPIRAL[i];
+        vec4 place = vec4(uv + offset * in_metres, number, at.z + dot(offset, slope));
+        lit += textureLod(shadow_map, place, 0.0);
+    }
+    return lit / float(samples);
 }
 
 // 1 in the sun, 0 in the shadow.
@@ -205,6 +224,10 @@ bool has_live_cube;
 
 // What a mirror at the point shows. Things that move see what is around them now, all else what is around all day.
 vec3 mirrored_light(vec3 direction, float roughness, Arriving light) {
+    if (PLANT) {
+        // They are so rough that this is about the same.
+        return ambient_light(light, direction);
+    }
     if (!has_live_cube) {
         return reflected_light(position, direction, roughness, light);
     }
@@ -296,12 +319,16 @@ float lamp_shadow(uint number, vec3 n, float turn) {
     if (any(greaterThan(abs(place.xy), vec2(0.99))) || place.z > 1.0) {
         return 1.0;
     }
+    // Lamps use a part of each map only, see `LAMP_MAP` in lamps.rs.
+    float size = float(textureSize(shadow_map, 0).x);
+    float part = min(2048.0 / size, 1.0);
     // The lamp is no point, so edges get softer with the distance.
-    float radius = 2.5 / float(textureSize(shadow_map, 0).x);
+    float radius = 2.0 / size;
+    mat2 disc = on_disc(10, turn, radius);
     float lit = 0.0;
     for (int i = 0; i < 10; i++) {
-        vec2 uv = place.xy * 0.5 + 0.5 + on_disc(i, 10, turn) * radius;
-        lit += textureGrad(shadow_map, vec4(uv, number, place.z), vec2(0.0), vec2(0.0));
+        vec2 uv = (place.xy * 0.5 + 0.5) * part + disc * SPIRAL[i];
+        lit += textureLod(shadow_map, vec4(uv, number, place.z), 0.0);
     }
     return lit / 10.0;
 }
@@ -511,10 +538,18 @@ bool mirror_light(out vec3 light) {
         // The picture has more pixels than the mirror on the screen.
         vec2 dx = dFdx(uv) * 0.25;
         vec2 dy = dFdy(uv) * 0.25;
+        // At the edge of the glass, neighbours may have no place in the picture. Also catches what is no number.
+        if (!(dot(dx, dx) + dot(dy, dy) < 0.01)) {
+            dx = vec2(0.0);
+            dy = vec2(0.0);
+        }
+        // The filter must not touch what is not drawn, not even with a weight of 0.
+        vec2 border = 1.0 / vec2(textureSize(mirror_pictures[nonuniformEXT(i)], 0));
         vec3 sum = vec3(0.0);
         for (int sample_number = 0; sample_number < 4; sample_number++) {
             vec2 to = vec2((sample_number & 1) * 2 - 1, (sample_number & 2) - 1);
-            sum += textureLod(mirror_pictures[nonuniformEXT(i)], uv + dx * to.x + dy * to.y, 0.0).rgb;
+            vec2 there = clamp((uv + dx * to.x + dy * to.y) * mirror.part.xy, border, mirror.part.xy - border);
+            sum += textureLod(mirror_pictures[nonuniformEXT(i)], there, 0.0).rgb;
         }
         light = sum / 4.0;
         return true;
@@ -524,6 +559,12 @@ bool mirror_light(out vec3 light) {
 
 void main() {
     Material material = frame.materials.at[material_index];
+    if (PLANT) {
+        // Lets the compiler drop what plants do not have.
+        material.flags = FOLIAGE;
+        material.coat = 0.0;
+        material.metallic = 0.0;
+    }
     if ((material.flags & MIRROR) != 0) {
         vec3 light;
         if (mirror_light(light)) {
@@ -549,11 +590,23 @@ void main() {
     if ((material.flags & LAYERS) != 0) {
         vec2 at = (material.flags & LAYERS_FROM_TOP) != 0 ? position.xz : uv;
         vec4 mask = sample_map(material.maps[3], uv);
+        vec2 dx = dFdx(at) * finer();
+        vec2 dy = dFdy(at) * finer();
         vec4 sum = vec4(0.0);
         for (int i = 0; i < 4; i++) {
-            sum += sample_map(material.maps[4 + i], at * material.layer_scales[i]) * mask[i];
+            // In most places, only one or two of them show.
+            if (mask[i] > 0.002) {
+                vec2 scale = material.layer_scales[i];
+                sum += sample_with_gradients(material.maps[4 + i], at * scale, dx * scale, dy * scale) * mask[i];
+            }
         }
         color *= sum;
+    }
+
+    bool glass = (material.flags & GLASS) != 0;
+    // Most of the marks on the road is empty.
+    if (!OPAQUE && !glass && color.a < 0.004) {
+        discard;
     }
 
     Surface s;
@@ -616,7 +669,9 @@ void main() {
         make_wet(s, material.porosity, arriving);
     }
     float facing = dot(s.n, to_sun);
-    float lit = facing > 0.0 || s.translucency > 0.0 || s.leaves
+    // Clear glass shows no shadow, apart from where it mirrors the sun.
+    bool shows_shadow = !glass || color.a > 0.02 || dot(s.n, normalize(s.to_eye + to_sun)) > 0.98;
+    float lit = !shows_shadow ? 1.0 : facing > 0.0 || s.translucency > 0.0 || s.leaves
         // A plant's crossed pictures would shade each other as whole planes.
         ? sunlight(position + to_sun * material.leaves, surface_normal, abs(facing)) : 0.0;
     float occlusion = 1.0;
@@ -646,7 +701,6 @@ void main() {
 
     // Blended surfaces add their light to what is behind them. Glass always mirrors fully.
     float alpha = OPAQUE ? 1.0 : color.a;
-    bool glass = (material.flags & GLASS) != 0;
     vec3 sum = light.matt * alpha + light.mirrored * (glass ? 1.0 : alpha);
     if (glass) {
         // What is mirrored does not come through.

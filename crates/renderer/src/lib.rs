@@ -32,6 +32,7 @@ pub use frame::Instance;
 pub use glam;
 pub use image::{Image, ImageDesc, Memory};
 pub use model::Model;
+pub use passes::Work;
 pub use renderer::{Occlusion, Output, SceneRenderer, Settings};
 pub use storage::MAX_LODS;
 pub use triangle::Triangle;

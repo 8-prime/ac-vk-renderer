@@ -9,7 +9,7 @@ use crate::cubes::{CubeMaker, SIDES, side_camera};
 use crate::environment::Conditions;
 use crate::frame::Instance;
 use crate::lens::Lens;
-use crate::passes::Passes;
+use crate::passes::{Passes, Use};
 use crate::scene::Wind;
 use crate::view::{Lighting, SceneView};
 use crate::{Image, Result};
@@ -81,7 +81,11 @@ impl LiveCube {
                 self.view.draw(passes, &lighting);
                 self.maker.copy_side(passes, self.view.light(), side);
             }
-            self.maker.filter(passes, &self.cube);
+            if self.jobs.len() < SIDES as usize {
+                passes.keep(Use::Fragment(&self.cube));
+            }
+            // The blurred levels of the other sides are as old as those sides, although they show a bit of these.
+            self.maker.filter(passes, &self.cube, self.jobs.clone());
             Ok(())
         })
     }
