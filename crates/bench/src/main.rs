@@ -17,8 +17,8 @@ use acvk_state::{Camera, HEADLIGHTS, State, TRACK_LIGHTS, VERSION};
 use glam::{Mat4, Vec3};
 
 const HELP: &str = "\
-Measures the renderer's GPU times. Takes about a minute on a gaming PC, and a bit longer the first
-time, when it bakes the light of the track.
+Measures the renderer's GPU times. All runs take about 5 minutes on a gaming PC, and a bit longer the first
+time, when it bakes the light of the track. The runs that the target is about take 2: --runs normal,wet,night
 
     acvk-bench [options]
 
@@ -27,6 +27,10 @@ time, when it bakes the light of the track.
 --car NAME           default: abarth500
 --size WIDTHxHEIGHT  default: 2560x1440
 --frames NUMBER      for each camera and setting. Default: 1200
+--runs NAMES         only these of the runs, with commas between them. Default: all of
+RUNS--view NAME          only this camera: chase or cockpit. Default: both
+--work YES-OR-NO     count how often shaders run instead of measuring times. That is the same on all
+                     devices, so it also works without a GPU. Default: no
 --pictures NUMBER    only save so many frames of the drive as pictures, without measuring
 --temporal YES-OR-NO   blend each of these pictures with the earlier ones. Default: no
 --night YES-OR-NO    save them at night, with all lamps on. Default: no
@@ -41,6 +45,8 @@ const SLOTS: usize = 3;
 const WARM_UP: usize = 120;
 /// Frames between two jumps to another part of the track.
 const PART: usize = 120;
+/// The same if work is counted. The first frame after a jump draws more than usual, so only the others count.
+const WORK_PART: usize = 2;
 /// Metres per frame: 180 km/h at 120 frames per second.
 const STEP: f32 = 50.0 / 120.0;
 /// AC's line is so far above the road.
@@ -71,7 +77,59 @@ struct Options {
     conditions: Conditions,
     reflections: usize,
     output: PathBuf,
+    /// All if it is empty.
+    runs: Vec<String>,
+    views: Vec<View>,
+    work: bool,
 }
+
+/// What can be measured: the name for `--runs`, that in the report, how it differs from the default settings, and
+/// the state of the track.
+type Variant = (&'static str, &'static str, fn(&mut Settings), Conditions);
+
+const WET: Conditions = Conditions {
+    night: false,
+    wetness: 1.0,
+};
+const WET_NIGHT: Conditions = Conditions { night: true, ..WET };
+const DRY: Conditions = Conditions::DRY_DAY;
+
+const VARIANTS: &[Variant] = &[
+    ("normal", "normal", |_| {}, DRY),
+    ("wet", "wet", |_| {}, WET),
+    ("night", "wet, at night with all lamps", |_| {}, WET_NIGHT),
+    ("samples", "1 sample per pixel", |s| s.samples = 1, DRY),
+    (
+        "occlusion",
+        "fine occlusion",
+        |s| s.occlusion = Occlusion::Fine,
+        DRY,
+    ),
+    (
+        "leaves",
+        "fewer and larger leaves and blades",
+        |s| s.leaf_size = 6.5,
+        DRY,
+    ),
+    (
+        "temporal",
+        "blended with earlier frames",
+        |s| s.temporal = true,
+        DRY,
+    ),
+    (
+        "shadows",
+        "shadow maps of half the size",
+        |s| s.shadow_size /= 2,
+        DRY,
+    ),
+    (
+        "views",
+        "no mirrors and live reflections",
+        |s| (s.mirrors, s.car_sides) = (0, 0),
+        DRY,
+    ),
+];
 
 fn options() -> Result<Option<Options>> {
     let mut options = Options {
@@ -85,11 +143,18 @@ fn options() -> Result<Option<Options>> {
         conditions: Conditions::DRY_DAY,
         reflections: usize::MAX,
         output: "acvk-bench.txt".into(),
+        runs: Vec::new(),
+        views: vec![View::Chase, View::Cockpit],
+        work: false,
     };
+    let mut frames = None;
     let mut args = std::env::args().skip(1);
     while let Some(name) = args.next() {
         if matches!(&*name, "--help" | "-h") {
-            println!("{HELP}");
+            let names = VARIANTS
+                .iter()
+                .map(|(name, title, ..)| format!("{:21}{name}: {title}\n", ""));
+            println!("{}", HELP.replace("RUNS", &names.collect::<String>()));
             return Ok(None);
         }
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
@@ -101,7 +166,22 @@ fn options() -> Result<Option<Options>> {
                 let (width, height) = value.split_once('x').ok_or("--size WIDTHxHEIGHT")?;
                 options.size = (width.parse()?, height.parse()?);
             }
-            "--frames" => options.frames = value.parse::<usize>()?.max(1),
+            "--frames" => frames = Some(value.parse::<usize>()?.max(1)),
+            "--runs" => {
+                options.runs = value.split(',').map(Into::into).collect();
+                let known = |run: &String| VARIANTS.iter().any(|(name, ..)| name == run);
+                if let Some(run) = options.runs.iter().find(|run| !known(run)) {
+                    return Err(format!("there is no run {run}. Try --help").into());
+                }
+            }
+            "--view" => {
+                options.views = match &*value {
+                    "chase" => vec![View::Chase],
+                    "cockpit" => vec![View::Cockpit],
+                    _ => return Err("--view chase or cockpit".into()),
+                }
+            }
+            "--work" => options.work = value == "yes",
             "--pictures" => options.pictures = value.parse()?,
             "--temporal" => options.temporal = value == "yes",
             "--night" => options.conditions.night = value == "yes",
@@ -111,6 +191,7 @@ fn options() -> Result<Option<Options>> {
             _ => return Err(format!("unknown option {name}. Try --help").into()),
         }
     }
+    options.frames = frames.unwrap_or(if options.work { 16 } else { 1200 });
     if options.ac.as_os_str().is_empty() {
         let usual = [
             r"C:\Program Files (x86)\Steam\steamapps\common\assettocorsa",
@@ -141,11 +222,11 @@ fn state(
     conditions: Conditions,
     view: View,
     frame: usize,
-    frames: usize,
+    (frames, part): (usize, usize),
 ) -> State {
-    let parts = frames.div_ceil(PART);
-    let start = line.length() * (frame / PART) as f32 / parts as f32;
-    let distance = start + (frame % PART) as f32 * STEP;
+    let parts = frames.div_ceil(part);
+    let start = line.length() * (frame / part) as f32 / parts as f32;
+    let distance = start + (frame % part) as f32 * STEP;
     let place = line.at(distance) - Vec3::Y * LINE_HEIGHT;
     let ahead = line.at(distance + 4.0) - line.at(distance - 4.0);
     let heading = ahead.x.atan2(ahead.z);
@@ -193,9 +274,15 @@ struct Bench {
     line: AiLine,
     frames: usize,
     conditions: Conditions,
+    work: bool,
 }
 
 impl Bench {
+    /// How many frames there are, and in each part.
+    fn path(&self) -> (usize, usize) {
+        (self.frames, if self.work { WORK_PART } else { PART })
+    }
+
     fn run(&self, renderer: &mut SceneRenderer, world: &mut World, view: View) -> Result<Run> {
         let mut slots = Vec::new();
         for _ in 0..SLOTS {
@@ -204,26 +291,29 @@ impl Bench {
         }
         let mut run = Run::default();
         let mut start = Instant::now();
-        let total = WARM_UP + self.frames;
+        let warm_up = if self.work { WORK_PART } else { WARM_UP };
+        let total = warm_up + self.frames;
         for i in 0..total + SLOTS {
             let (commands, image) = &mut slots[i % SLOTS];
             commands.wait()?;
             // The frame that was in this slot is done now.
             if let Some(done) = i.checked_sub(SLOTS) {
                 let age = (i.min(total) - 1 - done) as u32;
-                if done >= WARM_UP {
+                let counts = !self.work || (done - warm_up.min(done)) % WORK_PART > 0;
+                if done >= warm_up && counts {
+                    run.add_work(renderer.work_of(age)?);
                     run.add(renderer.times_of(age)?, &renderer.statistics_of(age)?);
                 }
             }
-            if i == WARM_UP {
+            if i == warm_up {
                 start = Instant::now();
             }
             if i >= total {
                 continue;
             }
             // The warm-up shows the last part of the path.
-            let frame = (i + self.frames * WARM_UP - WARM_UP) % self.frames;
-            let state = state(world, &self.line, self.conditions, view, frame, self.frames);
+            let frame = (i + self.frames * warm_up - warm_up) % self.frames;
+            let state = state(world, &self.line, self.conditions, view, frame, self.path());
             let recording = Instant::now();
             let scene = world.view(&state);
             set_conditions(renderer, &scene);
@@ -231,7 +321,7 @@ impl Bench {
                 let instances = &scene.instances;
                 renderer.record(c, image, &scene.camera, &scene.light, instances, false)
             })?;
-            if i >= WARM_UP {
+            if i >= warm_up {
                 run.cpu += recording.elapsed();
             }
         }
@@ -256,7 +346,7 @@ impl Bench {
             self.conditions,
             View::Chase,
             0,
-            self.frames,
+            self.path(),
         );
         let scene = world.view(&state);
         let mut time = 0.0;
@@ -286,7 +376,7 @@ impl Bench {
     ) -> Result<()> {
         let image = self.image()?;
         let mut commands = Commands::new(&self.device)?;
-        let state = state(world, &self.line, self.conditions, view, frame, self.frames);
+        let state = state(world, &self.line, self.conditions, view, frame, self.path());
         let scene = world.view(&state);
         set_conditions(renderer, &scene);
         commands.submit(|c| {
@@ -324,12 +414,16 @@ fn main() -> Result<()> {
     let path = track.join("ai/fast_lane.ai");
     let line = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let line = AiLine::parse(&line).map_err(|e| format!("{}: {e}", path.display()))?;
-    let device = Device::new(&DeviceOptions::default())?;
+    let device = Device::new(&DeviceOptions {
+        count_work: options.work,
+        ..Default::default()
+    })?;
     let (width, height) = options.size;
     let mut bench = Bench {
         conditions: options.conditions,
         extent: vk::Extent2D { width, height },
         frames: options.frames,
+        work: options.work,
         line,
         device,
     };
@@ -351,37 +445,6 @@ fn main() -> Result<()> {
         probe_sides: 0,
         ..Settings::default()
     };
-    let variants = [
-        ("normal", normal),
-        (
-            "1 sample per pixel",
-            Settings {
-                samples: 1,
-                ..normal
-            },
-        ),
-        (
-            "fast occlusion",
-            Settings {
-                occlusion: Occlusion::Fast,
-                ..normal
-            },
-        ),
-        (
-            "blended with earlier frames",
-            Settings {
-                temporal: true,
-                ..normal
-            },
-        ),
-        (
-            "shadow maps of half the size",
-            Settings {
-                shadow_size: normal.shadow_size / 2,
-                ..normal
-            },
-        ),
-    ];
     if options.pictures > 0 {
         let settings = Settings {
             temporal: options.temporal,
@@ -398,24 +461,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut totals = Vec::new();
-    let dry = Conditions::DRY_DAY;
-    let wet = |night| Conditions {
-        night,
-        wetness: 1.0,
-    };
-    let variants = variants.map(|(name, settings)| (name, settings, dry));
-    let without = Settings {
-        mirrors: 0,
-        car_sides: 0,
-        ..normal
-    };
-    let more = [
-        ("wet", normal, wet(false)),
-        ("wet, at night with all lamps", normal, wet(true)),
-        ("no mirrors and live reflections", without, dry),
-    ];
-    for (name, settings, conditions) in variants.into_iter().chain(more) {
-        bench.conditions = conditions;
+    let runs = &options.runs;
+    let wanted = |name: &str| runs.is_empty() || runs.iter().any(|run| run == name);
+    for (_, name, change, conditions) in VARIANTS.iter().filter(|(name, ..)| wanted(name)) {
+        let mut settings = normal;
+        change(&mut settings);
+        bench.conditions = *conditions;
         println!("running: {name}");
         let start = Instant::now();
         let mut renderer =
@@ -435,8 +486,13 @@ fn main() -> Result<()> {
                 "reflections captured at {count} places, {time:.2} ms of GPU time each"
             )?;
         }
-        for (view_name, view) in [("chase", View::Chase), ("cockpit", View::Cockpit)] {
-            if totals.len() < 2 {
+        let first = totals.is_empty();
+        for &view in &options.views {
+            let view_name = match view {
+                View::Chase => "chase",
+                View::Cockpit => "cockpit",
+            };
+            if first {
                 let path = options.output.with_extension(format!("{view_name}.png"));
                 bench.save_picture(&mut renderer, &mut world, view, 0, &path)?;
             }

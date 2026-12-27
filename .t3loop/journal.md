@@ -1,22 +1,5 @@
 # Journal
 
-## Iteration 1 of the loop "Renderer improvements" (2026-12-25)
-Worked on: T-041 to T-051
-Outcome: continue
-Notes: M6 is built on branch `m6-foundation` (D-023, D-024, D-025). The user merged PR #6 without
-sending benchmark numbers or confirming the target, so T-051 and M6's last criterion stay open. Remind
-the user in the next summary. M7 goes on branch `m7-light-materials`, which exists. Start with T-052.
-- `docs/renderer.md` describes the frame. Read it instead of the code first.
-- At one sample and with the old shadow box, the six views differed from M5 in at most 7 pixels. Then
-  cascades and 4x MSAA changed the look; the references in `out/reference/` are new, M5's are in
-  `out/reference-m5/`. Pictures of each step are in `out/m6/`.
-- `Device` with validation also checks synchronization now. Removing a barrier made it report hazards.
-- The hook DLL must not need MinGW's DLLs; check with `x86_64-w64-mingw32-objdump -p` after adding C++.
-- Shadows draw about 0.9 million triangles in 4 cascades, mostly grass cards. M8 removes those near the
-  camera. If the user's numbers are bad, look at shadows first.
-- Speed on a real GPU is unknown until the user reports.
-- `acvk-bench --pictures 240` saves frames of a drive; `ffmpeg` makes a video of them. Slow: 2 s each.
-
 ## Iteration 2 of the loop "Renderer improvements" (2026-12-25)
 Worked on: T-052 to T-059
 Outcome: continue
@@ -71,8 +54,14 @@ the user can reach the PC: remind them at the end of M10. M10 goes on branch `m1
 ## Iteration 5 of the loop "Renderer improvements" (2026-12-26)
 Worked on: T-079 to T-085
 Outcome: continue
-Notes: M10 is built on branch `m10-reflections-night` (D-035 to D-039). What is left needs the user: the review of the PR and the
-benchmark on the RTX 4070 Super (T-051, T-071, T-085), which now also measures a wet track and a night.
+Notes: M10 is built on branch `m10-reflections-night` (D-035 to D-039). The user accepted the look, merged PR #10 and ran the benchmark
+on the RTX 4070 Super. The target is confirmed but missed (D-040), so the user added M11. It goes on branch `m11-performance`, which
+exists. Nothing of M11 is started. T-093 first makes later runs of the user shorter.
+- The full report `acvk-bench.txt` did not arrive in this container. D-040 and M11's tasks have all numbers we got; ask for the
+  file if times of other passes are needed.
+- Another thread runs the DLL in real AC on the user's PC, not committed yet, on its own branch. It changes `crates/hook` (`context.rs`,
+  `dll.rs`, `filter.rs`, `lib.rs`, `log.rs`, `swapchain.rs`, new `proxy.rs`), `README.md` and `docs/real-ac.md`. Avoid these files where possible.
+- Known and not in M11: some bushes look greyish under lamps on a wet night. The cause is not found.
 - `docs/renderer.md` describes the car's live cube, mirrors, water, lamps, night and glow, with their known gaps.
 - `scene.frag` is now `surface.glsl`, included by `scene.frag` and `scene_water.frag`. `mirrors.rs`, `live.rs`, `lamps.rs`, `lens.rs` and `cubes.rs`
   are new in the renderer, `lamps.rs` in `content`.
@@ -83,3 +72,20 @@ benchmark on the RTX 4070 Super (T-051, T-071, T-085), which now also measures a
 - Pictures are in `out/m10/` (`before`, `after`, `demo`, `demo-night`, `night-drive.mp4`), M9's references in `out/reference-m9/`. The live reflections
   agree with the path tracer (`out/truth/m10-car/`). Wet roads and lamps were not compared, as the exporter does not know them.
 - `scripts/test-wine.sh` takes 15 minutes now.
+
+## Iteration 6 of the loop "Renderer improvements" (2026-12-27)
+Worked on: T-087 to T-096
+Outcome: continue
+Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user's benchmark meets the target (D-045). Acceptance of the pictures and the merge are open, see T-095.
+- `acvk-bench --work yes --runs normal,wet,night --frames 12 --reflections 4` counts the runs of shaders; before and after are in
+  `out/m11/work/`. It takes 15 to 25 minutes on lavapipe. Lavapipe counts a resolve and the sky as whole screens of fragments.
+- Of the 7 million fragments of the scene pass, opaque things have 2.8, blended ones 1.9, plants 1.3 in the chase view and 0.6 in the
+  cockpit. The chase view took 2 ms longer, so plants were likely the most expensive part.
+- If the target is still missed, next ideas: `leaf_size` of 6.5 (28 % fewer triangles, slightly coarser trees), colours of the
+  ground for blades computed once instead of per vertex, caching the shadows of fixed lamps, a cheaper search for blockers in the sun.
+- lavapipe has its own path in `sample.glsl` (`SOFTWARE`). The other one, for GPUs, was checked once by turning that off: all equal but
+  the grass, which is black because of lavapipe's fault with constant uv. Check this path again after changes there.
+- A picture that is drawn in part only (`SceneView::set_area`) has garbage beyond that. A filter with a weight of 0 still takes its NaN.
+- Pictures are in `out/m11/`: `before`, `after`, `cmp` (both, one above the other), `leaf5` and `leaf65`, `drive.mp4`.
+- `RENDER=<another build> scripts/views.sh` draws with an earlier renderer. The shell keeps no variables between calls.
+- `scripts/release.sh` publishes prereleases (D-044). The packed programs were run under Wine from a directory of their own.

@@ -81,6 +81,8 @@ pub(crate) struct Environment {
 pub(crate) const SMALL_VIEW: Settings = Settings {
     samples: 1,
     shadow_size: 1024,
+    shadow_reach: 200.0,
+    lamp_shadows: false,
     lod_error: 1.0,
     leaf_size: 3.0,
     grass_reach: 40.0,
@@ -728,7 +730,7 @@ impl Environment {
                 self.upload_sky(passes);
                 passes.barrier(&[Use::Compute(&self.sky_table)]);
                 self.maker.draw_sky(passes, frame);
-                self.maker.filter(passes, &self.sky_cube);
+                self.maker.filter(passes, &self.sky_cube, 0..SIDES);
                 passes.barrier(&[Use::Fragment(&self.sky_table)]);
             }
             let fixed: Vec<_> = instances.iter().copied().filter(|i| i.fixed).collect();
@@ -750,7 +752,7 @@ impl Environment {
                 view.draw(passes, &lighting);
                 self.maker.copy_side(passes, view.light(), side);
                 if side + 1 == SIDES {
-                    self.maker.filter(passes, &probe.cube);
+                    self.maker.filter(passes, &probe.cube, 0..SIDES);
                 }
             }
             Ok(())

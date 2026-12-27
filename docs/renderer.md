@@ -8,16 +8,16 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 | upload      | Copies the list of objects, their transforms and the frame's values to the GPU         |
 | upload      | Also the lamps, if there are any                                                      |
 | reflections | Only if there is something to do: the sky, and some sides of the captured cubes        |
-| car reflections | Two sides of the cube around the car, without the car itself                      |
+| car reflections | One side of the cube around the car, without the car itself                       |
 | mirrors     | The picture of one of the car's mirrors that are in view                             |
 | lamps       | Finds which lamps reach which cell of the view                                        |
 | cull        | Chooses what the camera and each shadow cascade draw, and in which level of detail    |
-| shadows     | Draws four shadow maps                                                                |
+| shadows     | Draws three of the sun's four shadow maps, or four of lamps                           |
 | depth       | Draws depth and normals of what was visible in the last frame                         |
 | pyramid     | Makes the depth pyramid: the farthest depth of 2x2, 4x4, ... pixels                   |
 | cull        | Tests all objects with the pyramid                                                    |
 | depth       | Draws what the first round missed                                                     |
-| occlusion   | Finds how much of its surroundings each point sees within 1.5 m, and what stands close before the sun |
+| occlusion   | Copies one sample of the depth image, then finds how much of its surroundings each point sees within 1.5 m, and what stands close before the sun |
 | scene       | Draws opaque surfaces, cut-outs, the sky, then blended ones, as linear light           |
 | glow        | Makes smaller and smaller blurred pictures, and mixes them again                      |
 | water       | Only on a wet track: follows reflected rays through the depth image, and adds what they hit |
@@ -35,16 +35,21 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   frame, nearest first, so all of Magione takes 366 frames. Until then, surfaces reflect the sky.
 - **The car's own reflections** (`live.rs`): a cube in the middle of the first instance that is not `fixed`. It is captured while
   the car drives, `Settings::car_sides` sides per frame. The car is not in it, but its shadow is. The shader corrects for
-  the way from the cube's middle, so that the road is in the right place.
+  the way from the cube's middle, so that the road is in the right place. Stars are left out of all cubes: on such coarse
+  pictures they would be large spots.
 - **Mirrors** (`mirrors.rs`): each has a picture that is drawn from the mirrored eye, through the glass as a window. The glass in
   AC's files does not point to where a driver looks, so it is adjusted: from the last eye that was in the car, it shows
   what is behind. Those outside are slightly bent, like real ones. `Settings::mirrors` are redrawn per frame, oldest first.
+  A mirror that is small on the screen uses only a corner of its picture (`Mirrors::part`), which also has fewer leaves.
+- **Small views** (`SMALL_VIEW` in `environment.rs`), for cubes and mirrors, have two shadow maps that reach 200 m, and no
+  shadows of lamps.
 - **Wet road** (`make_wet` in `surface.glsl`): `SceneRenderer::set_wetness` from 0 to 1. Surfaces with a `porosity` get darker, then a film
   of water covers them, and from 0.5 on there are puddles in low places. These are invented by a noise, as the files have no
-  dents. Below roofs it stays dry, which the light volume knows. The film has the reflections of the cubes. `reflections.glsl`
-  then replaces them where the picture itself shows what is mirrored, sky included.
+  dents. Below roofs it stays dry, which the light volume knows. The film has the reflections of the cubes. `reflections.comp`
+  then replaces them where the picture itself shows what is mirrored, sky included. Where the road is rough, it follows
+  rays for one of 2x2 pixels, and `add_reflections.frag` spreads them. Smooth puddles have a ray for each pixel.
 - **Lamps** (`lamps.rs`, `lamps.comp`): up to 256, in 16 x 9 x 24 cells with a bit for each lamp. At night the sun's four shadow maps
-  belong to the closest lamps, those of the car first. Others shine through things, but not below roofs or into the car.
+  belong to the closest lamps, those of the car first, of which each uses 2048 x 2048 texels. Others shine through things, but not below roofs or into the car.
 - **Night** (`atmosphere.rs`): below the horizon, the sun is replaced by a full moon on the other side, ten times as bright as in
   truth. All light is then multiplied by up to 1024 (`SkyLight::boost`), as 16-bit colours have no room for such small numbers.
 - **Glow**: 4 % of the light (`Settings::glow`) spreads around bright things.
@@ -69,7 +74,7 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Passes** (`passes.rs`): a pass says what it uses, and the barriers follow from that. All buffers
   count as one resource. Each pass is timed.
 - **Shadows** (`cascades.rs`): four maps around spheres in the view, the first for 10 m, the last for
-  everything. They move in whole texels. A point uses the finest map that has it. Edges get softer with the distance
+  everything. They move in whole texels. Of the two farthest, one is drawn in each frame, unless camera or sun have jumped. A point uses the finest map that has it. Edges get softer with the distance
   to what throws the shadow, as the sun is a disc. Close to things, where the maps are too coarse, the pass
   for occlusion follows the way to the sun through the depth image.
 - **Levels of detail** (`crates/content/src/lod.rs`): the simplest version that is off by less than half a
@@ -79,6 +84,9 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   with inner leaves last, so far away only the first part is drawn, and each leaf is larger. A leaf shrinks
   to nothing before it is left out, so nothing pops. `Settings::leaf_size` is the size in pixels from which
   all are drawn, `Settings::grass_reach` the distance at which grass ends. Leaves let sunlight through.
+- **Plants are cheaper to shade** than other things (`PLANT` in `surface.glsl`), as most of the scene pass's time went into
+  their many small triangles: fewer looks into the shadow maps, and in place of the cubes, the light that arrives from that
+  direction. They are too rough to tell. With cubes, leaves were greyish at night.
 - **Grass** is not lit like a flat field, as its blades shade each other: `light_on_grass` in `scene.frag` is a formula for
   fields of leaves, with its scale taken from path traced pictures.
 - **Temporal anti-aliasing** (`temporal.glsl`) is off by default. The camera is shifted within a pixel in each frame, and the
@@ -148,7 +156,14 @@ Two faults of the software driver shape the code. Both are commented where they 
 `assets` directory beside them, but
 not AC running. `acvk-bench.exe --help` lists the options. It drives the Abarth 500 along AC's own line on
 Magione, with a camera behind the car and one inside, and writes `acvk-bench.txt` and two pictures. Reflections are
-captured before, and their time is reported apart. It also measures a wet track, a wet one at night with all lamps, and
-one without mirrors and live reflections. `--pictures 240 --night yes --wet 1` saves such frames.
+captured before, and their time is reported apart. `--runs normal,wet,night` measures what the target is about; without it,
+some other settings are measured too. `--pictures 240 --night yes --wet 1` saves such frames.
+
+`--work yes` counts how often vertex, fragment and compute shaders run in each pass. That is about the same on all devices,
+so it shows on lavapipe where the work is, though not how long it takes. A resolve counts as fragments there.
+`SceneRenderer::work_of` has the numbers.
 
 Only times from a real GPU count. Those of lavapipe say nothing about speed.
+
+`scripts/release.sh --publish` puts the Windows programs, the hook DLL and the `assets` directory on GitHub as a prerelease,
+`acvk-windows-x64.zip`. GitHub's "latest release" leaves prereleases out, so tools have to list the releases.

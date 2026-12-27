@@ -16,8 +16,8 @@ pub(crate) struct PipelineDesc<'a> {
     /// SPIR-V.
     pub vertex: &'a [u8],
     pub fragment: Option<&'a [u8]>,
-    /// The fragment shader's specialization constants, by their number.
-    pub constants: [bool; 3],
+    /// The specialization constants of both shaders, by their number.
+    pub constants: [bool; 4],
     pub bindings: &'a [vk::VertexInputBindingDescription],
     pub attributes: &'a [vk::VertexInputAttributeDescription],
     /// Back faces are those that are clockwise on the screen.
@@ -56,8 +56,9 @@ pub(crate) fn compute_pipeline(
     code: &[u8],
     constants: [bool; 3],
 ) -> Result<Owned<vk::Pipeline>> {
+    let [a, b, c] = constants;
     let module = shader(device, code)?;
-    let (values, entries) = specialization(constants);
+    let (values, entries) = specialization(device, [a, b, c, false]);
     let constants = vk::SpecializationInfo::default()
         .map_entries(&entries)
         .data(&values);
@@ -103,9 +104,14 @@ fn shader(device: &Arc<Device>, spirv: &[u8]) -> Result<Owned<vk::ShaderModule>>
     }))
 }
 
-fn specialization(constants: [bool; 3]) -> (Vec<u8>, [vk::SpecializationMapEntry; 3]) {
+/// The last one, number 4, says whether this is lavapipe or another driver that runs on the CPU.
+fn specialization(
+    device: &Device,
+    [a, b, c, d]: [bool; 4],
+) -> (Vec<u8>, [vk::SpecializationMapEntry; 5]) {
+    let constants = [a, b, c, d, device.is_software];
     let values = constants.map(|value| u32::from(value).to_ne_bytes());
-    let entries = [0, 1, 2].map(|id| vk::SpecializationMapEntry {
+    let entries = [0, 1, 2, 3, 4].map(|id| vk::SpecializationMapEntry {
         constant_id: id,
         offset: id * 4,
         size: 4,
@@ -119,7 +125,7 @@ fn create(
     vertex: vk::ShaderModule,
     fragment: Option<vk::ShaderModule>,
 ) -> Result<vk::Pipeline> {
-    let (values, entries) = specialization(desc.constants);
+    let (values, entries) = specialization(device, desc.constants);
     let constants = vk::SpecializationInfo::default()
         .map_entries(&entries)
         .data(&values);
@@ -129,7 +135,8 @@ fn create(
             .module(module)
             .name(c"main")
     };
-    let mut stages = vec![stage(vk::ShaderStageFlags::VERTEX, vertex)];
+    let first = stage(vk::ShaderStageFlags::VERTEX, vertex);
+    let mut stages = vec![first.specialization_info(&constants)];
     if let Some(fragment) = fragment {
         let stage = stage(vk::ShaderStageFlags::FRAGMENT, fragment);
         stages.push(stage.specialization_info(&constants));

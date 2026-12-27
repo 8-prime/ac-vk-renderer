@@ -9,17 +9,21 @@ and frame design: `docs/rendering-plan.md`.
 The first loop (milestones 1-5, done and merged) proved the injection chain.
 
 ## Scope
-- Milestones 6-10: GPU-driven foundation, light and materials, 3D trackside objects, shadows and
-  anti-aliasing, reflections, wet road and night.
+- Milestones 6-11: GPU-driven foundation, light and materials, 3D trackside objects, shadows and
+  anti-aliasing, reflections, wet road and night, performance.
 - The Abarth 500 on Magione, the only content here. Code must not be specific to Magione:
   what depends on a track goes in rules or a small per-track file.
 - Real 3D models in place of AC's dated objects: trees and grass first, then guardrails.
 - The existing chain (DLL, draw filter, shared memory, demo) keeps working after every milestone.
 
 ## Performance target
-Provisional, for the user to confirm at the end of M6: 2560x1440, 4x MSAA, at most 8.3 ms of GPU
-time per frame (120 fps) on the user's RTX 4070 Super. Measured by the user (D-022). Costly effects
-have quality settings, so weaker and non-NVIDIA cards can run it.
+Confirmed by the user (D-040), for the RTX 4070 Super at 2560x1440 with 4x MSAA and default settings, in
+both the chase and the cockpit view. Mean GPU time per frame:
+- Dry day: at most 8.3 ms (120 fps).
+- Wet, and wet night with all lamps: at most 11.1 ms (90 fps).
+
+Measured by the user (D-022). Costly effects have quality settings, so weaker and non-NVIDIA cards can
+run it.
 
 ## Non-goals
 - Running in real AC. That is a later loop, see `docs/real-ac.md`.
@@ -30,7 +34,7 @@ have quality settings, so weaker and non-NVIDIA cards can run it.
 - New car models, more than one car, driver and crew animation, rain drops and spray.
 
 ## Definition of done
-- Milestones 6-10 are done, and the user has merged each branch into `main`.
+- Milestones 6-11 are done, and the user has merged each branch into `main`.
 - `scripts/demo.sh` shows the new renderer through the DLL, under an unchanged UI.
 - The views in `docs/rendering-plan.md` have before and after pictures that the user accepted.
 - The user has run the benchmark on the RTX 4070 Super. It meets the target, or the user accepted

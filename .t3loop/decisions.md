@@ -344,3 +344,73 @@ Status: accepted
 Context: The DLL must know sun, wetness and lamps of the game.
 Decision: Three fields at the end of the record (`docs/state.md`), and version 2.
 Consequences: A writer of version 1 is ignored.
+
+## D-040: The performance target is confirmed, and missed so far
+Date: 2026-12-26
+Status: accepted
+Context: The user ran the benchmark of M10 on the RTX 4070 Super: native Linux build, driver 620.85.02, 2560x1440, 1200 frames
+per run. Total GPU time in ms:
+
+| Run | Chase mean / 95 % | Cockpit mean / 95 % |
+|---|---|---|
+| normal | 12.8 / 15.4 | 10.4 / 12.0 |
+| 1 sample per pixel | 10.0 / 13.3 | 8.3 / 10.2 |
+| fast occlusion | 12.4 / 15.5 | 9.5 / 11.2 |
+| temporal | 14.0 / 17.0 | 11.9 / 13.9 |
+| half-size shadow maps | 11.9 / 14.4 | 10.0 / 11.7 |
+| wet | 18.3 / 22.0 | 11.2 / 13.1 |
+| wet night, all lamps | 23.7 / 33.1 | 12.4 / 16.6 |
+| no mirrors or live reflections | 10.3 / 12.6 | 8.4 / 10.0 |
+
+Decision: At 2560x1440 with 4x MSAA and default settings, in the chase and the cockpit view, the mean is at most 8.3 ms on a dry day,
+and at most 11.1 ms when wet and on a wet night. The user does not accept the numbers above as final.
+Consequences: M11 is added for performance. M6 and M10 are done all the same, as their benchmark has been run.
+
+## D-041: Temporal anti-aliasing stays off by default
+Date: 2026-12-26
+Status: accepted
+Context: Asked since M9 (D-033). In the run of D-040 it adds 1.2 ms in the chase view and 1.5 ms in the cockpit.
+Decision: The user keeps it off by default.
+Consequences: Look at it again once the target of D-040 is met.
+
+## D-042: Count the work of shaders where time cannot be measured
+Date: 2026-12-27
+Status: accepted
+Context: Only the user can measure times (D-022), and lavapipe's say nothing. But where the work is does not depend on the device.
+Decision: `acvk-bench --work yes` counts how often vertex, fragment and compute shaders run in each pass, with Vulkan's pipeline statistics.
+Consequences: It explained the peaks of D-040: mirrors at night had 25 million vertices per frame in the chase view, now 1.2 million.
+It is a guide, not a proof. The target still needs a run of the user.
+
+## D-043: Cheaper frames, with small losses that hardly show
+Date: 2026-12-27
+Status: accepted
+Context: The target of D-040 was missed by up to 12 ms.
+Decision: Fast occlusion is the default. Plants mirror the light that arrives, not the cubes. Rough wet roads follow a quarter of the rays.
+Mirrors that are small on the screen get small pictures. Small views have two shadow maps up to 200 m, and none of lamps.
+Of the two farthest shadow maps, one is drawn per frame. Leaves stay at 5 pixels; the benchmark has a run with 6.5 (`leaves`).
+Consequences: Trees under lamps are darker and no longer greyish, which was a known fault. The user must accept the pictures in `out/m11/`.
+
+## D-044: Prereleases on GitHub
+Date: 2026-12-27
+Status: accepted
+Context: The user wants other tools to fetch and test what was built. The hook DLL reports no frame rates or GPU times.
+Decision: `scripts/release.sh --publish` makes prereleases `v0.1.0-pre.N` with the benchmark, hook DLL, injector, test app and CC0
+textures for Windows. It runs here, not in GitHub Actions.
+Consequences: Speed is still measured with `acvk-bench`. The zip has none of AC's files.
+
+## D-045: The performance target is met
+Date: 2026-12-27
+Status: accepted
+Context: The user ran the benchmark of M11 twice on the RTX 4070 Super. Mean GPU ms per frame:
+
+| Run | M10 | M11 | M11 repeat | Target |
+| --- | --- | --- | --- | --- |
+| dry, chase | 12.8 | 6.7 | 6.5 | 8.3 |
+| dry, cockpit | 10.4 | 5.5 | 5.4 | 8.3 |
+| wet, chase | 18.3 | 8.0 | 7.6 | 11.1 |
+| wet, cockpit | 11.2 | 5.7 | 6.0 | 11.1 |
+| wet night, chase | 23.7 | 8.2 | 8.4 | 11.1 |
+| wet night, cockpit | 12.4 | 6.3 | 6.5 | 11.1 |
+
+Decision: The target of D-040 is met in all runs. No more tuning in M11; `leaf_size` stays at 5.
+Consequences: The user sent means only, so peaks (95 % and worst) after M11 are not known here.

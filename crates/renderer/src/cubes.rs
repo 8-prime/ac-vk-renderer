@@ -1,5 +1,6 @@
 //! Turns pictures of the surroundings into cubes that show what mirrors of growing roughness would show.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use ash::vk;
@@ -177,37 +178,39 @@ impl CubeMaker {
         self.dispatch(passes, pipeline, step, self.size, (0, side, 0.0));
     }
 
-    /// Makes all levels of a cube from the sides.
-    pub fn filter(&self, passes: &mut Passes, target: &Image) {
+    /// Makes all levels of some sides of a cube. After the last side comes the first one again.
+    pub fn filter(&self, passes: &mut Passes, target: &Image, sides: Range<u32>) {
+        let sides = || sides.clone().map(|side| side % SIDES);
         let sharp = Use::Storage(&self.sharp);
         for (level, steps) in (0..).zip(&self.steps.sharp).skip(1) {
             passes.barrier(&[sharp]);
-            for (side, step) in (0..).zip(steps) {
-                let pipeline = &self.pipelines.half;
-                self.dispatch(passes, pipeline, *step, self.size >> level, (0, side, 0.0));
+            for side in sides() {
+                let (step, pipeline) = (steps[side as usize], &self.pipelines.half);
+                self.dispatch(passes, pipeline, step, self.size >> level, (0, side, 0.0));
             }
         }
         passes.barrier(&[Use::Compute(&self.sharp), Use::Storage(&self.rough)]);
         for (level, steps) in (0..).zip(&self.steps.rough) {
             let roughness = level as f32 / (LEVELS - 1) as f32;
-            for (side, step) in (0..).zip(steps) {
-                let pipeline = &self.pipelines.blur;
+            for side in sides() {
+                let (step, pipeline) = (steps[side as usize], &self.pipelines.blur);
                 self.dispatch(
                     passes,
                     pipeline,
-                    *step,
+                    step,
                     self.size >> level,
                     (0, side, roughness),
                 );
             }
         }
         passes.barrier(&[Use::CopyFrom(&self.rough), Use::CopyTo(target)]);
-        let regions: [_; LEVELS as usize] = std::array::from_fn(|level| {
+        let parts = sides().flat_map(|side| (0..LEVELS).map(move |level| (side, level)));
+        let regions = parts.map(|(side, level)| {
             let layers = vk::ImageSubresourceLayers {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
-                mip_level: level as u32,
-                base_array_layer: 0,
-                layer_count: SIDES,
+                mip_level: level,
+                base_array_layer: side,
+                layer_count: 1,
             };
             vk::ImageCopy::default()
                 .src_subresource(layers)
@@ -218,6 +221,7 @@ impl CubeMaker {
                     depth: 1,
                 })
         });
+        let regions: Vec<_> = regions.collect();
         unsafe {
             self.device.raw.cmd_copy_image(
                 passes.commands,

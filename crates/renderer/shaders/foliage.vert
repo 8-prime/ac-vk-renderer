@@ -8,6 +8,9 @@
 
 layout(set = 0, binding = 0) uniform sampler2D textures[];
 
+// Whether the pass draws colours, and not depth alone.
+layout(constant_id = 3) const bool COLORED = false;
+
 layout(location = 0) out vec3 out_position;
 layout(location = 1) out vec3 out_normal;
 layout(location = 2) out vec2 out_uv;
@@ -153,6 +156,11 @@ bool make(out vec3 world) {
         out_normal = normalize(seed.normal * 1.2 + across.zyx * vec3(0.35, 0.0, -0.35) * side
             + vec3(lean.x, 0.0, lean.y) * 0.35);
         out_uv = vec2(0.0);
+        if (!COLORED) {
+            out_tint = vec4(1.0);
+            out_position = world;
+            return true;
+        }
         // Dark between the blades, so that the mean stays the ground's own colour.
         float bright = mix(mix(0.55, 1.6, up), 1.0, smoothstep(0.3, 1.0, far / frame.grass_reach));
         bright *= mix(0.75, 1.25, random(number + 0x60000000u));

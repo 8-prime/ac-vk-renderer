@@ -88,7 +88,7 @@ bool is_hidden(Box box) {
     return box.depth * 1.0001 < farthest;
 }
 
-uint select_lod(Mesh mesh, Transform to_world, View view, float distance) {
+uint select_lod(Mesh mesh, Transform to_world, View view, float distance, bool camera) {
     vec3 x = vec3(to_world.rows[0].x, to_world.rows[1].x, to_world.rows[2].x);
     vec3 y = vec3(to_world.rows[0].y, to_world.rows[1].y, to_world.rows[2].y);
     vec3 z = vec3(to_world.rows[0].z, to_world.rows[1].z, to_world.rows[2].z);
@@ -108,7 +108,7 @@ uint select_lod(Mesh mesh, Transform to_world, View view, float distance) {
         // no more.
         float seen = mesh.size * pixels_per_metre(distance, 0) * scale;
         float full = mesh.kind == GRASS ? 0.7 * frame.leaf_size : 2.0 * frame.leaf_size;
-        return seen > full && view.perspective != 0 ? 0 : 1;
+        return seen > full && camera ? 0 : 1;
     }
     while (lod + 1 < mesh.lod_count && mesh.lods[lod + 1].error * pixels <= frame.lod_error) {
         lod++;
@@ -145,7 +145,7 @@ void main() {
         float distance = distance(transform_point(to_world, mesh.center), frame.eye.xyz);
         Box box = project(view.matrix, to_world, mesh);
         if (box.outside || distance < mesh.distances.x || distance >= mesh.distances.y
-                || (camera ? object.hidden != 0 : mesh.casts_shadows == 0)) {
+                || (camera ? object.hidden != 0 : mesh.casts_shadows == 0 || view.perspective == 2)) {
             atomicAdd(outside, 1);
         } else {
             bool behind = false;
@@ -157,7 +157,7 @@ void main() {
             if (behind) {
                 atomicAdd(hidden, 1);
             } else {
-                uint lod = select_lod(mesh, to_world, view, distance);
+                uint lod = select_lod(mesh, to_world, view, distance, camera);
                 count = mesh.lods[lod].index_count / 3;
                 if (mesh.kind != TRIANGLES) {
                     uint all = mesh.items * mesh.seeds;

@@ -28,6 +28,7 @@ pub(crate) struct GpuMirror {
     pub matrix: Mat4,
     pub middle: Vec4,
     pub normal: Vec4,
+    pub part: Vec4,
 }
 
 /// One mirror of a model.
@@ -179,6 +180,8 @@ struct Mirror {
 struct Job {
     mirror: usize,
     lens: Lens,
+    /// The part of the picture that is used, in both directions.
+    part: f32,
 }
 
 #[derive(Default)]
@@ -204,6 +207,16 @@ impl Mirrors {
         leaf_size: 4.0,
         ..SMALL_VIEW
     };
+
+    /// The part of a picture that a mirror needs which is `size` pixels large on the screen. In a few steps, as a
+    /// change can be seen.
+    fn part(size: f32) -> f32 {
+        let parts = [0.25, 0.5];
+        let enough = parts
+            .into_iter()
+            .find(|part| part * Self::SIZE.height as f32 >= size);
+        enough.unwrap_or(1.0)
+    }
 
     pub fn new(per_frame: u32) -> Self {
         Self {
@@ -321,12 +334,14 @@ impl Mirrors {
             let Some(window) = adjusted.window(&points, eye, normal) else {
                 continue;
             };
+            let part = Self::part(size);
             let shown = GpuMirror {
                 matrix: window.matrix(),
                 middle: adjusted.middle.extend(adjusted.radius * 1.1),
                 normal: adjusted.normal.extend(adjusted.bend),
+                part: Vec4::splat(part),
             };
-            wanted.push((i, window, shown));
+            wanted.push((i, window, shown, part));
         }
         // Those without a picture, or with that of another camera, must be drawn. Then come the oldest ones.
         let known = |mirror: &Mirror| mirror.shown.middle.w > 0.0 && mirror.eye.distance(eye) < 0.3;
@@ -335,7 +350,7 @@ impl Mirrors {
             .iter()
             .filter(|(i, ..)| !known(&self.mirrors[*i]))
             .count();
-        for (mirror, window, shown) in wanted.into_iter().take(new.max(self.per_frame)) {
+        for (mirror, window, shown, part) in wanted.into_iter().take(new.max(self.per_frame)) {
             self.mirrors[mirror].shown = shown;
             self.mirrors[mirror].age = 0;
             self.mirrors[mirror].eye = eye;
@@ -347,7 +362,7 @@ impl Mirrors {
                 up: turned(window.up),
                 ..window
             };
-            self.jobs.push(Job { mirror, lens });
+            self.jobs.push(Job { mirror, lens, part });
         }
         self.shown = self.mirrors.iter().map(|mirror| mirror.shown).collect();
     }
@@ -368,7 +383,11 @@ impl Mirrors {
             ..*lighting
         };
         passes.group("mirrors", |passes| {
-            for Job { mirror, lens } in &self.jobs {
+            for Job { mirror, lens, part } in &self.jobs {
+                view.set_area(vk::Extent2D {
+                    width: (Self::SIZE.width as f32 * part) as u32,
+                    height: (Self::SIZE.height as f32 * part) as u32,
+                });
                 view.upload(passes, lens, &lighting, wind, instances)?;
                 view.draw(passes, &lighting);
                 let picture = self.mirrors[*mirror].picture.as_ref().expect("made before");

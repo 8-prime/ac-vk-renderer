@@ -171,12 +171,15 @@ struct Mirror {
     vec4 middle;
     // Which way it faces, as the driver has adjusted it. w is 1 / the radius if it is a piece of a ball, or 0.
     vec4 normal;
+    // How much of its picture is drawn, from the first pixel on.
+    vec4 part;
 };
 
 struct View {
     mat4 matrix;
     // Pixels for one metre, at a distance of one metre if it is a perspective view.
     float scale;
+    // 0, 1, or 2 for a shadow map that is not drawn in this frame.
     uint perspective;
     // World size of a pixel, and how many metres the depth goes from 0 to 1. For shadows only.
     float texel;

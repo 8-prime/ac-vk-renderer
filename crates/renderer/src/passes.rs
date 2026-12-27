@@ -231,6 +231,9 @@ impl<'a> Passes<'a> {
 
     /// The names of all passes, for [`Timer::finish`].
     pub fn names(self) -> Vec<&'static str> {
+        // What comes after the last pass is not counted, but must end too.
+        self.timer
+            .stop_counting(self.commands, self.names.len() as u32 + 1);
         self.names
     }
 
@@ -268,7 +271,9 @@ impl<'a> Passes<'a> {
     fn end(&mut self, name: &'static str) {
         if !self.grouped {
             self.names.push(name);
-            self.timer.write(self.commands, self.names.len() as u32);
+            let passes = self.names.len() as u32;
+            self.timer.write(self.commands, passes);
+            self.timer.count(self.commands, passes);
         }
     }
 
@@ -316,10 +321,19 @@ impl<'a> Passes<'a> {
     }
 }
 
-/// Measures the GPU time of passes.
+/// How often shaders ran.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub vertices: u64,
+    pub fragments: u64,
+    pub compute: u64,
+}
+
+/// Measures the GPU time of passes, and counts their work if the device was made for that.
 pub(crate) struct Timer {
     device: Arc<Device>,
     pool: Owned<vk::QueryPool>,
+    counters: Option<Owned<vk::QueryPool>>,
     /// Which part of the pool the last frame uses.
     frame: u32,
     /// The passes of the last frames, each at the place of its part of the pool.
@@ -335,12 +349,22 @@ impl Timer {
         let info = vk::QueryPoolCreateInfo::default()
             .query_type(vk::QueryType::TIMESTAMP)
             .query_count(Self::FRAMES * Self::QUERIES);
-        let pool = unsafe { device.raw.create_query_pool(&info, None)? };
+        let new = |info: &vk::QueryPoolCreateInfo| -> Result<_> {
+            let pool = unsafe { device.raw.create_query_pool(info, None)? };
+            Ok(Owned::new(device, pool, |device, pool| unsafe {
+                device.destroy_query_pool(pool, None);
+            }))
+        };
+        let counted = vk::QueryPipelineStatisticFlags::VERTEX_SHADER_INVOCATIONS
+            | vk::QueryPipelineStatisticFlags::FRAGMENT_SHADER_INVOCATIONS
+            | vk::QueryPipelineStatisticFlags::COMPUTE_SHADER_INVOCATIONS;
+        let counters = info
+            .query_type(vk::QueryType::PIPELINE_STATISTICS)
+            .pipeline_statistics(counted);
         Ok(Self {
             device: device.clone(),
-            pool: Owned::new(device, pool, |device, pool| unsafe {
-                device.destroy_query_pool(pool, None);
-            }),
+            pool: new(&info)?,
+            counters: device.counts_work.then(|| new(&counters)).transpose()?,
             frame: 0,
             names: Default::default(),
         })
@@ -363,6 +387,65 @@ impl Timer {
             unsafe { raw.cmd_reset_query_pool(commands, *self.pool, first, Self::QUERIES) };
             self.write(commands, 0);
         }
+        if let Some(counters) = &self.counters {
+            let (raw, first) = (&self.device.raw, self.frame * Self::QUERIES);
+            unsafe { raw.cmd_reset_query_pool(commands, **counters, first, Self::QUERIES) };
+            self.count(commands, 0);
+        }
+    }
+
+    /// Starts to count the work of the pass with this number. That of the one before ends.
+    fn count(&self, commands: vk::CommandBuffer, pass: u32) {
+        self.stop_counting(commands, pass);
+        if let Some(counters) = self.counters.as_ref().filter(|_| pass < Self::QUERIES) {
+            let query = self.frame * Self::QUERIES + pass;
+            let none = vk::QueryControlFlags::empty();
+            unsafe { (self.device.raw).cmd_begin_query(commands, **counters, query, none) };
+        }
+    }
+
+    /// Ends the counting of the pass before this one.
+    fn stop_counting(&self, commands: vk::CommandBuffer, pass: u32) {
+        let pass = pass.checked_sub(1).filter(|pass| *pass < Self::QUERIES);
+        if let Some((counters, pass)) = self.counters.as_ref().zip(pass) {
+            let query = self.frame * Self::QUERIES + pass;
+            unsafe { (self.device.raw).cmd_end_query(commands, **counters, query) };
+        }
+    }
+
+    /// Like `read`, but how often shaders ran. Empty if the device was not made to count that.
+    pub fn work(&self, age: u32) -> Result<Vec<(&'static str, Work)>> {
+        if age >= Self::FRAMES {
+            return Err("the frame is too old".into());
+        }
+        let frame = (self.frame + Self::FRAMES - age) % Self::FRAMES;
+        let names = &self.names[frame as usize];
+        let Some(counters) = self.counters.as_ref().filter(|_| !names.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        // In the order of the bits of the flags.
+        let mut numbers = vec![[0_u64; 3]; names.len().min(Self::QUERIES as usize)];
+        unsafe {
+            self.device.raw.get_query_pool_results(
+                **counters,
+                frame * Self::QUERIES,
+                &mut numbers,
+                vk::QueryResultFlags::TYPE_64,
+            )?;
+        }
+        let mut all: Vec<(&str, Work)> = Vec::new();
+        for (name, [vertices, fragments, compute]) in names.iter().zip(numbers) {
+            let i = all.iter().position(|(known, _)| known == name);
+            let i = i.unwrap_or_else(|| {
+                all.push((name, Work::default()));
+                all.len() - 1
+            });
+            let sum = &mut all[i].1;
+            sum.vertices += vertices;
+            sum.fragments += fragments;
+            sum.compute += compute;
+        }
+        Ok(all)
     }
 
     fn write(&self, commands: vk::CommandBuffer, query: u32) {

@@ -162,5 +162,6 @@ pub fn vulkan_device(d3d11: &ID3D11Device) -> Result<Arc<Device>> {
         }),
         extensions: &[khr::external_memory_win32::NAME],
         validation: false,
+        count_work: false,
     })
 }

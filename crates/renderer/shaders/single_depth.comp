@@ -1,0 +1,16 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+// Copies one sample of each pixel, as shaders read that much faster than a multisampled image.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 2, binding = 0) uniform texture2DMS source;
+layout(set = 2, binding = 1, r32f) uniform writeonly image2D target;
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(at, imageSize(target)))) {
+        imageStore(target, at, texelFetch(source, at, 0));
+    }
+}

@@ -3,18 +3,18 @@
 use std::sync::Arc;
 
 use ash::vk;
-use glam::{Mat4, Vec2, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::atmosphere::{HAZE_HEIGHT, SkyLight, brightness, haze_loss};
 use crate::buffer::bytes;
-use crate::cascades::cascades;
+use crate::cascades::{cascades, count as cascade_count};
 use crate::culling::VISIBLE;
 use crate::culling::{
     CONSTANT_STAGES, Constants, CullPipelines, Culling, FIRST, SECOND, SHADOWS, Statistics,
 };
 use crate::device::Owned;
 use crate::frame::{BLEND, FrameData, Instance, MAX_CASCADES, Objects, ProbeTable, View};
-use crate::lamps::{Chosen, LampBuffers, lamp_pipeline, measured};
+use crate::lamps::{Chosen, LAMP_MAP, LampBuffers, lamp_pipeline, measured};
 use crate::lens::Lens;
 use crate::mirrors::GpuMirror;
 use crate::passes::{Passes, Use};
@@ -100,7 +100,7 @@ impl Layouts {
             (texture, compute),
             (texture, fragment | compute),
             (texture, compute),
-            (image, compute),
+            (texture, fragment),
             (texture, fragment),
             (texture, fragment | compute),
         ])?;
@@ -168,6 +168,23 @@ pub(crate) struct SceneView {
     next: Option<Before>,
     /// Counts the frames, if they are blended.
     number: u32,
+    /// The part of the targets that is drawn, from their first pixel.
+    area: vk::Extent2D,
+    /// How many shadow maps the frame has that was uploaded last.
+    shadow_maps: u32,
+    /// The sun's shadow maps of the last frame.
+    kept: Option<KeptShadows>,
+    /// One of them, if it is used again.
+    idle: Option<usize>,
+    /// The far one that was used again the last time.
+    last_idle: usize,
+}
+
+struct KeptShadows {
+    views: [View; MAX_CASCADES],
+    sun: Vec3,
+    eye: Vec3,
+    objects: usize,
 }
 
 /// What blending needs to know of the last frame.
@@ -216,13 +233,14 @@ struct Pipelines {
     solid: [Owned<vk::Pipeline>; 3],
     /// The same, but these also say where water is.
     solid_wet: Option<[Owned<vk::Pipeline>; 3]>,
-    /// Finds what the water mirrors, and adds it.
-    reflections: Option<[Owned<vk::Pipeline>; 2]>,
+    /// Finds what rough and smooth water mirrors, and adds it.
+    reflections: Option<[Owned<vk::Pipeline>; 3]>,
     glow: Option<GlowPipelines>,
     sky: Owned<vk::Pipeline>,
     blend: [Owned<vk::Pipeline>; 1],
     /// Finds the occlusion, and smooths it.
     occlusion: Option<[Owned<vk::Pipeline>; 2]>,
+    single_depth: Option<Owned<vk::Pipeline>>,
     pyramid: Owned<vk::Pipeline>,
     pyramid_from_depth: Owned<vk::Pipeline>,
     output: Owned<vk::Pipeline>,
@@ -248,6 +266,10 @@ struct Targets {
     /// Where water is, and what it mirrors. Of one pixel if nobody asks for that, like the next one.
     water: Multisampled,
     reflections: Image,
+    /// The same for one of 2x2 pixels, where the road is rough.
+    rough_reflections: Image,
+    /// To write the last two.
+    reflect: [vk::DescriptorSet; 2],
     /// Blurred pictures of half the size and less.
     glow: Image,
     /// For each level but the last: what it is made from on the way down and up, and itself.
@@ -255,6 +277,8 @@ struct Targets {
     glow_up: Vec<vk::DescriptorSet>,
     normals: Multisampled,
     depth: Image,
+    /// One of its samples, if there are several and something needs it, and the set to make it.
+    single_depth: Option<(Image, vk::DescriptorSet)>,
     /// How things move, and the last two blended pictures.
     temporal: Option<(Image, [Image; 2])>,
     /// For each of the blended pictures: the other one, and itself to write.
@@ -427,6 +451,11 @@ impl SceneView {
             before: None,
             next: None,
             number: 0,
+            area: extent,
+            shadow_maps: 0,
+            kept: None,
+            idle: None,
+            last_idle: 0,
         })
     }
 
@@ -452,13 +481,19 @@ impl SceneView {
             )?;
             self.pyramid_matrix = None;
             self.before = None;
+            self.area = extent;
         }
         Ok(())
     }
 
+    /// Draws smaller pictures from now on, without new images. Only for views that need nothing of earlier frames.
+    pub fn set_area(&mut self, area: vk::Extent2D) {
+        self.area = area;
+    }
+
     /// What the last frame drew. It must be done.
     pub fn statistics(&self, age: u32) -> Result<Statistics> {
-        self.culling.statistics(age, MAX_CASCADES as u32)
+        self.culling.statistics(age, self.shadow_maps)
     }
 
     /// Sends what is new in this frame to the GPU. Returns where the shaders find it.
@@ -478,7 +513,8 @@ impl SceneView {
         self.culling.prepare(&objects)?;
         // At night, the sun's maps are free.
         let sun = brightness(lighting.sky.sun) * lighting.light.sun / lighting.sky.boost;
-        let free = (sun < 2e-3).then_some(self.settings.shadow_size);
+        let is_night = sun < 2e-3;
+        let free = (is_night && self.settings.lamp_shadows).then_some(self.settings.shadow_size);
         let lamps = &lighting.lamps.lamps;
         let boost = lighting.sky.boost;
         self.lamps = if lighting.fixed_lamps {
@@ -487,7 +523,14 @@ impl SceneView {
         } else {
             Chosen::new(lamps, boost, lens, free)
         };
-        let frame = self.frame_data(lens, lighting, wind, &objects);
+        self.shadow_maps = match self.lamps.shadows.len() {
+            // The moon's are too faint to see beside lamps.
+            0 if is_night && !self.lamps.lamps.is_empty() && !self.settings.lamp_shadows => 0,
+            0 => cascade_count(self.settings.shadow_reach) as u32,
+            lamps => lamps as u32,
+        };
+        let shadows = self.shadows(lens, lighting.sky.to_sun, &objects);
+        let frame = self.frame_data(lens, lighting, wind, &objects, &shadows);
         self.matrix = frame.views[0].matrix;
         self.culling.upload(passes, &frame, &objects);
         self.lamp_buffers
@@ -503,6 +546,51 @@ impl SceneView {
             });
         }
         Ok(self.culling.constants(0).frame)
+    }
+
+    /// The views of all shadow maps. Of the two farthest ones of the sun, one is drawn in each frame, as nobody sees that
+    /// the shadows there are a frame old.
+    fn shadows(&mut self, lens: &Lens, sun: Vec3, objects: &Objects) -> [View; MAX_CASCADES] {
+        /// Only maps with larger texels may be old, in metres.
+        const COARSE: f32 = 0.1;
+        /// How far the camera may have moved, in metres, and the cosine of how far the sun may.
+        const SAME: (f32, f32) = (3.0, 0.99999);
+        let Settings {
+            shadow_size: size,
+            shadow_reach: reach,
+            ..
+        } = self.settings;
+        let mut views = cascades(lens, sun, objects.corners, size, reach);
+        self.idle = None;
+        if !self.lamps.shadows.is_empty() || self.shadow_maps < MAX_CASCADES as u32 {
+            self.kept = None;
+            for (view, shadow) in views.iter_mut().zip(&self.lamps.shadows) {
+                *view = *shadow;
+            }
+            return views;
+        }
+        let count = objects.objects.len();
+        let kept = self.kept.as_ref().filter(|kept| {
+            kept.objects == count
+                && kept.eye.distance(lens.eye) < SAME.0
+                && kept.sun.dot(sun) > SAME.1
+        });
+        let next = if self.last_idle == 2 { 3 } else { 2 };
+        if let Some(kept) = kept.filter(|_| views[next].texel > COARSE) {
+            views[next] = kept.views[next];
+            self.idle = Some(next);
+            self.last_idle = next;
+        }
+        self.kept = Some(KeptShadows {
+            views,
+            sun,
+            eye: lens.eye,
+            objects: count,
+        });
+        if let Some(idle) = self.idle {
+            views[idle].perspective = 2;
+        }
+        views
     }
 
     /// Puts the transforms of the last frame behind those of this one.
@@ -553,12 +641,30 @@ impl SceneView {
         if self.pyramid_matrix.is_some() {
             passes.keep(pyramid);
         }
-        culling.first(passes, layout, pyramid, MAX_CASCADES as u32);
+        culling.first(passes, layout, pyramid, self.shadow_maps);
 
         let shadow = &self.shadow;
-        passes.run("shadows", &[Use::DrawBuffers, Use::Depth(shadow)], || {
-            for (i, view) in shadow.parts.iter().enumerate() {
-                self.begin(commands, &[], depth_target(*view, Some(1.0)), shadow.extent);
+        let mut extent = shadow.extent;
+        if !self.lamps.shadows.is_empty() {
+            extent.width = extent.width.min(LAMP_MAP);
+            extent.height = extent.height.min(LAMP_MAP);
+        }
+        let maps = &shadow.parts[..self.shadow_maps as usize];
+        let shadow_uses = [Use::DrawBuffers, Use::Depth(shadow)];
+        let shadow_uses = if maps.is_empty() {
+            &[][..]
+        } else {
+            &shadow_uses
+        };
+        if self.idle.is_some() {
+            passes.keep(Use::Fragment(shadow));
+        }
+        passes.run("shadows", shadow_uses, || {
+            for (i, view) in maps.iter().enumerate() {
+                if self.idle == Some(i) {
+                    continue;
+                }
+                self.begin(commands, &[], depth_target(*view, Some(1.0)), extent);
                 let (view, selection) = (1 + i as u32, SHADOWS + i as u32);
                 self.draw_buckets(commands, view, selection, 0, &self.pipelines.shadow);
                 unsafe { raw.cmd_end_rendering(commands) };
@@ -594,7 +700,7 @@ impl SceneView {
                     .store_op(vk::AttachmentStoreOp::STORE)
             });
             let colors: Vec<_> = std::iter::once(normals).chain(motion).collect();
-            self.begin(commands, &colors, depth, targets.extent);
+            self.begin(commands, &colors, depth, self.area);
             self.draw_buckets(commands, 0, selection, 0, &self.pipelines.depth);
             unsafe { raw.cmd_end_rendering(commands) };
         };
@@ -615,16 +721,12 @@ impl SceneView {
                     .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                     .load_op(vk::AttachmentLoadOp::LOAD)
                     .store_op(vk::AttachmentStoreOp::STORE);
-                self.begin(
-                    commands,
-                    &[motion],
-                    tested(targets.depth.view),
-                    targets.extent,
-                );
+                self.begin(commands, &[motion], tested(targets.depth.view), self.area);
                 self.draw_buckets(commands, 0, VISIBLE, BLEND, &self.pipelines.motion);
                 unsafe { raw.cmd_end_rendering(commands) };
             });
         }
+        self.single_depth(passes, wet.is_some());
         self.occlusion(passes);
 
         // The shader names the occlusion even where it does not read it.
@@ -649,7 +751,7 @@ impl SceneView {
             let depth = tested(targets.depth.view);
             let water = wet.map(|_| targets.water.attachment(Some(Vec4::ZERO), true));
             let colors: Vec<_> = std::iter::once(light).chain(water).collect();
-            self.begin(commands, &colors, depth, targets.extent);
+            self.begin(commands, &colors, depth, self.area);
             let solid = wet.unwrap_or(&self.pipelines.solid);
             self.draw_buckets(commands, 0, VISIBLE, 0, solid);
             unsafe { raw.cmd_end_rendering(commands) };
@@ -661,7 +763,7 @@ impl SceneView {
                     .resolve_image_view(average.view)
                     .resolve_image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
             }
-            self.begin(commands, &[light], depth, targets.extent);
+            self.begin(commands, &[light], depth, self.area);
             self.push_constants(commands, 0, *self.pipelines.sky);
             unsafe { raw.cmd_draw(commands, 3, 1, 0, 0) };
             self.draw_buckets(commands, 0, VISIBLE, BLEND, &self.pipelines.blend);
@@ -739,30 +841,42 @@ impl SceneView {
     }
 
     /// Adds what the water on the road mirrors.
-    fn reflect(&self, passes: &mut Passes, pipelines: &[Owned<vk::Pipeline>; 2]) {
+    fn reflect(&self, passes: &mut Passes, pipelines: &[Owned<vk::Pipeline>; 3]) {
         let (raw, commands) = (&self.device.raw, passes.commands);
         let targets = &self.targets;
         let light = targets.average.as_ref().unwrap_or(&targets.light);
-        let uses = [
-            Use::ComputeBuffers,
-            Use::Compute(&targets.depth),
-            Use::Compute(targets.water.single()),
-            Use::Compute(light),
-            Use::Compute(&targets.glow),
-            Use::Storage(&targets.reflections),
-        ];
-        let vk::Extent2D { width, height } = targets.extent;
-        passes.run("water", &uses, || unsafe {
-            raw.cmd_bind_pipeline(commands, vk::PipelineBindPoint::COMPUTE, *pipelines[0]);
-            let constants = [self.culling.constants(0)];
-            let (layout, stages) = (*self.layouts.pipeline, CONSTANT_STAGES);
-            raw.cmd_push_constants(commands, layout, stages, 0, bytes(&constants));
-            raw.cmd_dispatch(commands, width.div_ceil(8), height.div_ceil(8), 1);
-        });
+        for (pipeline, set, image) in [
+            (
+                &pipelines[0],
+                targets.reflect[0],
+                &targets.rough_reflections,
+            ),
+            (&pipelines[1], targets.reflect[1], &targets.reflections),
+        ] {
+            let uses = [
+                Use::ComputeBuffers,
+                Use::Compute(targets.flat_depth()),
+                Use::Compute(targets.water.single()),
+                Use::Compute(light),
+                Use::Compute(&targets.glow),
+                Use::Storage(image),
+            ];
+            let vk::Extent2D { width, height } = image.extent;
+            passes.run("water", &uses, || unsafe {
+                let point = vk::PipelineBindPoint::COMPUTE;
+                raw.cmd_bind_pipeline(commands, point, **pipeline);
+                let constants = [self.culling.constants(0)];
+                let (layout, stages) = (*self.layouts.pipeline, CONSTANT_STAGES);
+                raw.cmd_bind_descriptor_sets(commands, point, layout, 2, &[set], &[]);
+                raw.cmd_push_constants(commands, layout, stages, 0, bytes(&constants));
+                raw.cmd_dispatch(commands, width.div_ceil(8), height.div_ceil(8), 1);
+            });
+        }
         let uses = [
             Use::DrawBuffers,
             Use::Fragment(targets.water.single()),
             Use::Fragment(&targets.reflections),
+            Use::Fragment(&targets.rough_reflections),
             Use::Color(&targets.light),
         ];
         passes.run("water", &uses, || {
@@ -777,7 +891,7 @@ impl SceneView {
                 vk::RenderingAttachmentInfo::default(),
                 targets.extent,
             );
-            self.push_constants(commands, 0, *pipelines[1]);
+            self.push_constants(commands, 0, *pipelines[2]);
             unsafe {
                 raw.cmd_draw(commands, 3, 1, 0, 0);
                 raw.cmd_end_rendering(commands);
@@ -848,7 +962,7 @@ impl SceneView {
         let region = vk::ImageCopy::default()
             .src_subresource(layers)
             .dst_subresource(layers)
-            .extent(light.extent.into());
+            .extent(self.area.into());
         unsafe {
             self.device.raw.cmd_copy_image(
                 passes.commands,
@@ -861,6 +975,30 @@ impl SceneView {
         }
     }
 
+    /// Copies one sample of the depth image, for occlusion and reflections on water.
+    fn single_depth(&self, passes: &mut Passes, wet: bool) {
+        let (targets, commands) = (&self.targets, passes.commands);
+        let copy = targets
+            .single_depth
+            .as_ref()
+            .zip(self.pipelines.single_depth.as_ref());
+        let Some(((image, set), pipeline)) = copy else {
+            return;
+        };
+        if !wet && self.pipelines.occlusion.is_none() {
+            return;
+        }
+        let uses = [Use::Compute(&targets.depth), Use::Storage(image)];
+        let vk::Extent2D { width, height } = targets.extent;
+        passes.run("occlusion", &uses, || unsafe {
+            let raw = &self.device.raw;
+            let (point, layout) = (vk::PipelineBindPoint::COMPUTE, *self.layouts.pipeline);
+            raw.cmd_bind_pipeline(commands, point, **pipeline);
+            raw.cmd_bind_descriptor_sets(commands, point, layout, 2, &[*set], &[]);
+            raw.cmd_dispatch(commands, width.div_ceil(8), height.div_ceil(8), 1);
+        });
+    }
+
     /// Finds how much of its surroundings each point sees, from the depth image.
     fn occlusion(&self, passes: &mut Passes) {
         let Some(pipelines) = &self.pipelines.occlusion else {
@@ -869,7 +1007,7 @@ impl SceneView {
         let commands = passes.commands;
         let targets = &self.targets;
         let [rough, smooth] = &targets.occlusion;
-        let depth = Use::Compute(&targets.depth);
+        let depth = Use::Compute(targets.flat_depth());
         let normals = Use::Compute(targets.normals.single());
         let vk::Extent2D { width, height } = targets.extent;
         for (pipeline, uses) in [
@@ -896,9 +1034,10 @@ impl SceneView {
         lighting: &Lighting,
         wind: &Wind,
         objects: &Objects,
+        shadows: &[View; MAX_CASCADES],
     ) -> FrameData {
         let Lighting { light, sky, .. } = *lighting;
-        let extent = self.targets.extent;
+        let extent = self.area;
         let half = lens.half();
         let sun = sky.to_sun;
         // In clip space, where the picture is 2 wide.
@@ -913,11 +1052,7 @@ impl SceneView {
             perspective: 1,
             ..Default::default()
         };
-        let size = self.settings.shadow_size;
-        views[1..].copy_from_slice(&cascades(lens, sun, objects.corners, size));
-        for (view, shadow) in views[1..].iter_mut().zip(&self.lamps.shadows) {
-            *view = *shadow;
-        }
+        views[1..].copy_from_slice(shadows);
         let shadowed_lamps = self.lamps.shadows.len() as u32;
         let mut lenses = [0.0; 8];
         for (to, from) in lenses.iter_mut().zip(lighting.lamps.lenses) {
@@ -965,7 +1100,8 @@ impl SceneView {
             wetness: lighting.wetness,
             glow: self.settings.glow,
             lamp_count: self.lamps.lamps.len() as u32,
-            stars: sky.stars,
+            // Cubes are so coarse that they would turn stars into large spots.
+            stars: if lighting.sun_disc { sky.stars } else { 0.0 },
             blockers: objects.blockers,
             buffers,
             first_block: objects.first_block,
@@ -974,7 +1110,7 @@ impl SceneView {
             cascades: if shadowed_lamps > 0 {
                 0
             } else {
-                MAX_CASCADES as u32
+                self.shadow_maps
             },
             shadowed_lamps,
             lenses,
@@ -1164,6 +1300,12 @@ impl SceneView {
 }
 
 impl Targets {
+    /// The depth image with one sample per pixel. If there are several, `SceneView::single_depth` makes it.
+    fn flat_depth(&self) -> &Image {
+        let single = self.single_depth.as_ref().map(|(image, _)| image);
+        single.unwrap_or(&self.depth)
+    }
+
     fn new(
         device: &Arc<Device>,
         extent: vk::Extent2D,
@@ -1212,6 +1354,14 @@ impl Targets {
             ..desc
         };
         let reflections = Image::new(device, &desc)?;
+        let desc = ImageDesc {
+            extent: vk::Extent2D {
+                width: water_extent.width.div_ceil(2),
+                height: water_extent.height.div_ceil(2),
+            },
+            ..desc
+        };
+        let rough_reflections = Image::new(device, &desc)?;
         let normals = Multisampled::new(device, NORMAL_FORMAT, extent, samples)?;
         let desc = ImageDesc {
             format: DEPTH_FORMAT,
@@ -1221,6 +1371,15 @@ impl Targets {
             ..Default::default()
         };
         let depth = Image::new(device, &desc)?;
+        let needs_depth = settings.occlusion != Occlusion::Off || settings.screen_reflections;
+        let single_desc = ImageDesc {
+            format: PYRAMID_FORMAT,
+            samples: 1,
+            usage: vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+            ..desc
+        };
+        let single_depth = (samples > 1 && needs_depth).then(|| Image::new(device, &single_desc));
+        let single_depth = single_depth.transpose()?;
         let temporal = if settings.temporal {
             let motion = ImageDesc {
                 format: MOTION_FORMAT,
@@ -1275,19 +1434,20 @@ impl Targets {
         let count = MAX_PYRAMID_LEVELS as u32 + 2 * GLOW_LEVELS;
         let sizes = [
             pool_size(vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 1),
-            pool_size(vk::DescriptorType::SAMPLED_IMAGE, 12 + 2 + count),
-            pool_size(vk::DescriptorType::STORAGE_IMAGE, 3 + 2 + count),
+            pool_size(vk::DescriptorType::SAMPLED_IMAGE, 13 + 5 + count),
+            pool_size(vk::DescriptorType::STORAGE_IMAGE, 2 + 5 + count),
         ];
         let info = vk::DescriptorPoolCreateInfo::default()
-            .max_sets(1 + 2 + count)
+            .max_sets(1 + 5 + count)
             .pool_sizes(&sizes);
         let target = *layouts.target;
         let blended = if settings.temporal { 2 } else { 0 };
         let glow_steps = 2 * glow_views.len() - 1;
-        let mut layouts = vec![*layouts.step; 1 + level_views.len() + blended + glow_steps];
+        let mut layouts = vec![*layouts.step; 4 + level_views.len() + blended + glow_steps];
         layouts[0] = target;
         let (pool, sets) = descriptor_sets(device, &info, &layouts)?;
-        let (blend, levels) = sets[1..].split_at(blended);
+        let (single_set, reflect) = (sets[1], [sets[2], sets[3]]);
+        let (blend, levels) = sets[4..].split_at(blended);
         let (glow_sets, levels) = levels.split_at(glow_steps);
         let (glow_down, glow_up) = glow_sets.split_at(glow_views.len());
         let (set, blend, levels) = (sets[0], blend.to_vec(), levels.to_vec());
@@ -1317,13 +1477,22 @@ impl Targets {
         write(set, 4, texture, occlusion[1].view, read);
         write(set, 5, storage, occlusion[0].view, general);
         write(set, 6, texture, occlusion[0].view, read);
-        write(set, 7, texture, depth.view, read_depth);
+        match &single_depth {
+            Some(single) => {
+                write(set, 7, texture, single.view, read);
+                write(single_set, 0, texture, depth.view, read_depth);
+                write(single_set, 1, storage, single.view, general);
+            }
+            None => write(set, 7, texture, depth.view, read_depth),
+        }
         write(set, 8, storage, occlusion[1].view, general);
         write(set, 9, texture, shadow.view, read_depth);
         let single = average.as_ref().unwrap_or(&light);
         write(set, 11, texture, water.single().view, read);
         write(set, 12, texture, single.view, read);
-        write(set, 13, storage, reflections.view, general);
+        write(set, 13, texture, rough_reflections.view, read);
+        write(reflect[0], 1, storage, rough_reflections.view, general);
+        write(reflect[1], 1, storage, reflections.view, general);
         write(set, 14, texture, reflections.view, read);
         write(set, 15, texture, glow.view, read);
         for (i, set) in glow_down.iter().enumerate() {
@@ -1359,11 +1528,14 @@ impl Targets {
             average,
             water,
             reflections,
+            rough_reflections,
+            reflect,
             glow,
             glow_down: glow_down.to_vec(),
             glow_up: glow_up.to_vec(),
             normals,
             depth,
+            single_depth: single_depth.map(|image| (image, single_set)),
             temporal,
             blend,
             occlusion,
@@ -1429,7 +1601,7 @@ impl Pipelines {
             ..Default::default()
         };
         let depth_alpha_test = PipelineDesc {
-            constants: [true, multisampled, false],
+            constants: [true, multisampled, false, false],
             alpha_to_coverage: multisampled,
             ..depth
         };
@@ -1443,14 +1615,14 @@ impl Pipelines {
         };
         let opaque = PipelineDesc {
             fragment: Some(spirv!("scene.frag")),
-            constants: [false, multisampled, true],
+            constants: [false, multisampled, true, false],
             color: Some(COLOR_FORMAT),
             more_color: None,
             depth: test(vk::CompareOp::GREATER_OR_EQUAL),
             ..depth
         };
         let alpha_test = PipelineDesc {
-            constants: [true, multisampled, true],
+            constants: [true, multisampled, true, false],
             // Where the pre-pass left a hole, the depth is that of something else.
             depth: test(vk::CompareOp::EQUAL),
             ..opaque
@@ -1466,7 +1638,7 @@ impl Pipelines {
             ..Default::default()
         };
         let blend = PipelineDesc {
-            constants: [false, multisampled, false],
+            constants: [false, multisampled, false, false],
             alpha_blend: true,
             ..opaque
         };
@@ -1499,7 +1671,7 @@ impl Pipelines {
             } else {
                 spirv!("output.frag")
             }),
-            constants: [settings.output == Output::Normals, false, false],
+            constants: [settings.output == Output::Normals, false, false, false],
             color: Some(format),
             ..Default::default()
         };
@@ -1532,7 +1704,10 @@ impl Pipelines {
             more_color: Some(WATER_FORMAT),
             ..desc
         };
-        let foliage = foliage(opaque);
+        let foliage = PipelineDesc {
+            constants: [false, multisampled, true, true],
+            ..foliage(opaque)
+        };
         let (opaque_wet, alpha_test_wet, foliage_wet) =
             (wet(opaque), wet(alpha_test), wet(foliage));
         let add_reflections = PipelineDesc {
@@ -1572,14 +1747,11 @@ impl Pipelines {
                 None
             },
             reflections: if settings.screen_reflections {
-                Some([
-                    compute(if multisampled {
-                        spirv!("reflections_ms.comp")
-                    } else {
-                        spirv!("reflections.comp")
-                    })?,
-                    pipeline(&add_reflections)?,
-                ])
+                let find = |rough| {
+                    let code = spirv!("reflections.comp");
+                    compute_pipeline(device, layout, code, [rough, false, false])
+                };
+                Some([find(true)?, find(false)?, pipeline(&add_reflections)?])
             } else {
                 None
             },
@@ -1601,21 +1773,15 @@ impl Pipelines {
                 Occlusion::Off => None,
                 quality => {
                     let fine = [quality == Occlusion::Fine, false, false];
-                    let find: &[u8] = if multisampled {
-                        spirv!("occlusion_ms.comp")
-                    } else {
-                        spirv!("occlusion.comp")
-                    };
                     Some([
-                        compute_pipeline(device, layout, find, fine)?,
-                        compute(if multisampled {
-                            spirv!("occlusion_blur_ms.comp")
-                        } else {
-                            spirv!("occlusion_blur.comp")
-                        })?,
+                        compute_pipeline(device, layout, spirv!("occlusion.comp"), fine)?,
+                        compute(spirv!("occlusion_blur.comp"))?,
                     ])
                 }
             },
+            single_depth: multisampled
+                .then(|| compute(spirv!("single_depth.comp")))
+                .transpose()?,
             pyramid: compute(spirv!("pyramid.comp"))?,
             pyramid_from_depth: compute(from_depth)?,
             temporal: if settings.temporal {

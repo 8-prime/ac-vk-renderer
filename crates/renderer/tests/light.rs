@@ -457,6 +457,38 @@ fn moving_things_mirror_what_is_around_them() {
     offscreen.finish();
 }
 
+/// Cubes are too coarse for stars. On the car they were large white flecks.
+#[test]
+fn moving_things_do_not_mirror_stars() {
+    let mut offscreen = Offscreen::new(160, 160);
+    let mirror = ball(Material {
+        metallic: 1.,
+        roughness: 0.,
+        ..Default::default()
+    });
+    let mirror = Model::new(&offscreen.renderer, &mirror).unwrap();
+    let light = Light {
+        sun_direction: Vec3::new(0.3, -0.5, 0.5),
+        ..Default::default()
+    };
+    let camera = Camera::look_at(Vec3::new(0., 5., 1.), Vec3::ZERO, 0.4);
+    let ball = Instance {
+        fixed: false,
+        ..at(&mirror, Vec3::ZERO)
+    };
+    let picture = offscreen.render(&camera, &light, &[ball]);
+    // The sky behind the stars is smooth, so each pixel is like the mean of its neighbours.
+    let pixels = (50..110).flat_map(|y| (50..110).map(move |x| (x, y)));
+    let spots = pixels.map(|(x, y)| {
+        let around = picture.brightness(x - 3, y) + picture.brightness(x + 3, y);
+        (2 * picture.brightness(x, y)).abs_diff(around) / 2
+    });
+    let worst = spots.max().unwrap();
+    assert!(worst < 10, "a spot of {worst}");
+    drop(mirror);
+    offscreen.finish();
+}
+
 /// The mirror of a car shows what is behind it: things on the left are on the left. The glass in the model points to
 /// the ground, as if nobody had adjusted it.
 #[test]
@@ -529,6 +561,18 @@ fn mirrors_show_what_is_behind() {
     let picture = offscreen.render(&camera, &light, &instances);
     let (left, right) = (picture.brightness(75, 60), picture.brightness(125, 60));
     assert!(left > 150 && right < 30, "{left} left, {right} right");
+    // From further away, a small part of the picture is enough. Nothing beyond that may be seen.
+    let middle = place.transform_point3(glass.0);
+    let camera = Camera {
+        eye: middle + (camera.eye - middle) * 3.5,
+        ..camera
+    };
+    let picture = offscreen.render(&camera, &light, &instances);
+    let (left, right) = (picture.brightness(93, 60), picture.brightness(107, 60));
+    assert!(
+        left > 150 && right < 30,
+        "far away: {left} left, {right} right"
+    );
     drop((white, black, car));
     offscreen.finish();
 }

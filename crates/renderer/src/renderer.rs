@@ -9,7 +9,7 @@ use crate::culling::Statistics;
 use crate::environment::Environment;
 use crate::frame::{Instance, MAX_PROBES};
 use crate::lens::Lens;
-use crate::passes::{Passes, Timer};
+use crate::passes::{Passes, Timer, Work};
 use crate::scene::{Camera, Lamps, Light, Wind};
 use crate::storage::Storage;
 use crate::view::{SceneView, ViewPipelines};
@@ -23,6 +23,11 @@ pub struct Settings {
     pub samples: u32,
     /// Width and height of the shadow map of each cascade.
     pub shadow_size: u32,
+    /// From this distance on, in metres, nothing is in the sun's shadow. Two maps are enough for less than 500 m, and
+    /// all others have four.
+    pub shadow_reach: f32,
+    /// At night, the closest lamps throw shadows.
+    pub lamp_shadows: bool,
     /// How many pixels a simpler version of a mesh may be off.
     pub lod_error: f32,
     /// Leaves are not drawn smaller than so many pixels. Far away, fewer and larger ones take their place.
@@ -71,14 +76,16 @@ impl Default for Settings {
         Self {
             samples: 4,
             shadow_size: 4096,
+            shadow_reach: f32::INFINITY,
+            lamp_shadows: true,
             lod_error: 0.5,
             leaf_size: 5.0,
             grass_reach: 100.0,
             occlusion_culling: true,
-            occlusion: Occlusion::Fine,
+            occlusion: Occlusion::Fast,
             temporal: false,
             probe_sides: 1,
-            car_sides: 2,
+            car_sides: 1,
             mirrors: 1,
             screen_reflections: true,
             glow: 0.04,
@@ -181,6 +188,12 @@ impl SceneRenderer {
     /// ages up to 3.
     pub fn times_of(&self, age: u32) -> Result<Vec<(&'static str, f64)>> {
         self.timer.read(age)
+    }
+
+    /// How often shaders ran in each pass, for the same frames as `times_of`. Unlike times, this is about the same
+    /// on every device. Empty without `DeviceOptions::count_work`.
+    pub fn work_of(&self, age: u32) -> Result<Vec<(&'static str, Work)>> {
+        self.timer.work(age)
     }
 
     /// What the last frame drew. It must be done.

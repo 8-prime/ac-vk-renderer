@@ -22,6 +22,8 @@ const CELLS: [u32; 3] = [16, 9, 24];
 const WORDS: u32 = 8;
 /// The most that one picture can have. More are left out, the farthest first.
 pub(crate) const MAX_LAMPS: usize = 32 * WORDS as usize;
+/// Width and height of the part of a shadow map that a lamp uses, if it is larger. surface.glsl has the same.
+pub(crate) const LAMP_MAP: u32 = 2048;
 /// The size of a group in lamps.comp.
 const GROUP: [u32; 3] = [8, 9, 8];
 
@@ -78,6 +80,7 @@ impl Chosen {
             let order = |lamp: &Lamp| (!lamp.shadows, lamp.fixed, lamp.position.distance(ahead));
             lamps.sort_by(|a, b| order(a).partial_cmp(&order(b)).expect("no NaN"));
             let first = lamps.iter().take(MAX_CASCADES).filter(|lamp| lamp.shadows);
+            let size = size.min(LAMP_MAP);
             shadows = first.map(|lamp| shadow_view(lamp, size)).collect();
         }
         Self {

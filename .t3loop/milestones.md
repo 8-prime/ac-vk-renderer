@@ -37,7 +37,7 @@ Exit criteria:
   and camera.
 
 ## M6: GPU-driven foundation
-Status: active
+Status: done
 Exit criteria:
 - Culling and level of detail run in compute; draws are indirect; materials are bindless. Before
   any change of the look, pictures match M5's within the tests' tolerance.
@@ -78,9 +78,15 @@ Exit criteria:
 - Leaves, fences and power lines do not shimmer in a slow camera video. 4x MSAA alone stays usable.
 
 ## M10: Reflections, wet road and night
-Status: active
+Status: done
 Exit criteria:
 - The car reflects its live surroundings. The mirrors show the scene.
 - The road can be dry, damp or wet, with puddles and screen-space reflections.
 - At night, headlights and track lights work, with 100 or more lights in view.
 - The final views, a video and the final benchmark are accepted by the user.
+
+## M11: Performance
+Status: active
+Exit criteria:
+- The benchmark on the RTX 4070 Super meets the targets in `goal.md`.
+- Before and after pictures of the standard views show no loss that the user has not accepted.
