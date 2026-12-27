@@ -111,6 +111,7 @@ impl Parts {
         transforms: &mut [Mat4],
     ) -> Vec<Part> {
         let places = places(pose);
+        let reached = reached(pose);
         let mut ours: Vec<Mat4> = Vec::with_capacity(self.nodes.len());
         let mut shown: Vec<bool> = Vec::with_capacity(self.nodes.len());
         // While the game shows another model, it does not care for this one.
@@ -129,7 +130,13 @@ impl Parts {
                     transforms[i] = above.inverse() * place;
                 }
                 let ours = parent.is_none() || TURNING.iter().any(|start| name.starts_with(start));
-                visible = ours || pose.shown[joint];
+                // What hangs elsewhere has other parents there. The game hides the steering wheel with one that it adds.
+                visible = ours
+                    || if attached {
+                        pose.shown[joint]
+                    } else {
+                        reached[joint]
+                    };
             }
             ours.push(place);
             shown.push(visible && parent.is_none_or(|parent| shown[parent]));
@@ -166,6 +173,15 @@ pub(crate) fn places(pose: &Pose) -> Vec<Mat4> {
         places.push(parent * Mat4::from_cols_array(transform));
     }
     places
+}
+
+/// Which joints are shown with all of their parents.
+fn reached(pose: &Pose) -> Vec<bool> {
+    let mut reached: Vec<bool> = Vec::with_capacity(pose.shown.len());
+    for (joint, shown) in pose.skeleton.joints.iter().zip(&pose.shown) {
+        reached.push(*shown && joint.parent.is_none_or(|parent| reached[parent]));
+    }
+    reached
 }
 
 /// The game's numbers go from 1 for a lit gauge to 100 for a lamp, and it squeezes them into what a screen can show.
@@ -296,5 +312,21 @@ mod tests {
         pose.shown[1] = false;
         let (shown, _) = move_to(&parts, &pose);
         assert!(shown[0].shown && !shown[2].shown);
+    }
+
+    #[test]
+    fn the_steering_wheel_goes_with_its_new_parent() {
+        let (mut parts, mut pose) = parts();
+        parts.nodes[2].0 = "STEER_HR".into();
+        let mut skeleton = (*pose.skeleton).clone();
+        skeleton.joints[3] = joint("STEER_TRANSFORM", Some(0));
+        skeleton.joints[5] = joint("STEER_HR", Some(3));
+        skeleton.meshes[2].parent = Some(5);
+        pose.skeleton = Arc::new(skeleton);
+        assert!(move_to(&parts, &pose).0[1].shown);
+        // As from the dash.
+        pose.shown[3] = false;
+        let (shown, _) = move_to(&parts, &pose);
+        assert!(shown[0].shown && !shown[1].shown);
     }
 }

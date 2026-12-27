@@ -172,7 +172,10 @@ def make_material(number, m):
     if m["glass"]:
         inside = n.mix(alpha, clear, n.add("ShaderNodeBsdfDiffuse", {"Color": color}).outputs[0])
         mirror = n.add("ShaderNodeBsdfAnisotropic", {"Color": 1.0, "Roughness": m["roughness"]}).outputs[0]
-        result = n.mix(n.add("ShaderNodeFresnel", {"IOR": 1.5}).outputs[0], inside, mirror)
+        # A window is thin. From behind, the node would take it for the inside of a block of glass, which mirrors all.
+        behind = n.add("ShaderNodeNewGeometry").outputs["Backfacing"]
+        ior = n.math("ADD", n.math("MULTIPLY", behind, 1 / 1.5 - 1.5), 1.5)
+        result = n.mix(n.add("ShaderNodeFresnel", {"IOR": ior}).outputs[0], inside, mirror)
     else:
         level = n.math("MULTIPLY_ADD", reflects, 0.6, 0.4)
         inputs = {

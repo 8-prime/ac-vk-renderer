@@ -332,6 +332,9 @@ fn sum_up(parts: &[Vec3; 9], normal: Vec3) -> Vec3 {
         .max(Vec3::ZERO)
 }
 
+/// See `SkyLight::daylight`.
+const NOON: f32 = 3.3;
+
 impl SkyLight {
     /// `haze` is the loss of light per metre at sea level, and `clouds` the part of the sky that they cover.
     pub fn new(to_sun: Vec3, haze: f32, clouds: f32) -> Self {
@@ -494,19 +497,30 @@ impl SkyLight {
         Vec4::new(value, 0.0, up, 0.0)
     }
 
+    /// The light of the sun and the sky outdoors, which is about `NOON` at noon.
+    fn daylight(&self) -> f32 {
+        // Things that stand up get more of a low sun than the ground does.
+        let facing = 0.35 + 0.65 * self.to_sun.y.max(0.0);
+        let light = brightness(self.sun) * facing + brightness(self.irradiance(Vec3::Y)) * PI;
+        light / self.boost
+    }
+
+    /// How much eyes adapt to the inside of a car: 1 by day, and 0 from the time on when it is not much darker than the
+    /// road.
+    pub fn cabin(&self) -> f32 {
+        const NIGHT: f32 = 0.02;
+        (1.0 - (self.daylight() / NOON).ln() / NIGHT.ln()).clamp(0.0, 1.0)
+    }
+
     /// A factor for all light, as a camera would choose it: a grey card on the ground comes out a
     /// bit brighter than it is at noon, and somewhat darker when there is less light.
     /// `lamps` is the light of lamps on the ground.
     pub fn exposure(&self, lamps: f32) -> f32 {
-        const NOON: f32 = 3.3;
         /// Tracks are darker than a grey card on average, and a camera would make up for it.
         const BRIGHTER: f32 = 1.75;
         /// How much of a change of the light the camera makes up for.
         const ADAPTS: f32 = 0.75;
-        // Things that stand up get more of a low sun than the ground does.
-        let facing = 0.35 + 0.65 * self.to_sun.y.max(0.0);
-        let light = brightness(self.sun) * facing + brightness(self.irradiance(Vec3::Y)) * PI;
-        let light = light / self.boost;
+        let light = self.daylight();
         /// It never gets darker than that for the camera.
         const DARKEST: f32 = 5e-5;
         // People do not mind some noise at night, and want to see where they drive.

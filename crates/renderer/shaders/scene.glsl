@@ -256,7 +256,8 @@ layout(buffer_reference, std430) readonly buffer Frame {
     vec4 up;
     // w is 0 if the sun's disc is not to be seen.
     vec4 sun_direction;
-    // The light of the sun on a surface that faces it. Its strength outside of the atmosphere is 4.
+    // The light of the sun on a surface that faces it. Its strength outside of the atmosphere is 4. w is how much eyes
+    // adapt to the inside of a car.
     vec4 sun;
     // The light of an open sky on white matt surfaces, as spherical harmonics.
     vec4 above[9];

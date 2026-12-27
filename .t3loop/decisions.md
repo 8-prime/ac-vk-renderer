@@ -444,3 +444,14 @@ Windows program also under Proton, as files from Linux differ in the last digits
 or all tracks when the user wants it. The DLL still computes light itself if there is no file.
 Consequences: `"bake": true` in `package.json`. The program always loads the track to see whether its file still fits, which takes
 seconds, so Muretto keeps a note for which version of the renderer and of the track it did.
+
+## D-049: The eye adapts to the cabin
+Date: 2026-12-27
+Status: accepted
+Context: The cabin was nearly black by day. A path tracer shows it even darker, so no light is missing. Pictures of the game are bright
+there because its light does not differ as much between inside and outside as real light does.
+Decision: Someone in a car sees both, as the eye adapts to each while it looks there. `adapted_to_cabin` in `surface.glsl` brightens
+what is dark in the car that the camera is in, up to 5 times, and leaves patches of sun alone. It fades out towards night, when the
+eye has adapted to the dark already. Banners and stickers on windows are foil, which light falls through, and cover what is behind
+them where they are over 80 % opaque: in AC a sixth comes through, but there nothing is brighter than white.
+Consequences: This is taste, like the grade of D-046, and must be off in comparisons with a path tracer from inside a car.

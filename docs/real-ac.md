@@ -162,7 +162,8 @@ the cars in them, if the models are there. In the traces, transforms and materia
 ### The Lua app
 
 It stays for those who start the game with CSP, and costs nothing without it. Do not add to it: what is new belongs into the
-DLL. `ACVK_SOURCE=draws` tries the DLL's own source beside CSP, which was not tested. If that works, the app can go.
+DLL. `ACVK_SOURCE=engine` tries the DLL's own source beside CSP: it shows what Muretto's users see, while scripts of CSP move the
+camera. For these, the game still draws its own scene first, which costs time.
 
 ## The package for Muretto
 

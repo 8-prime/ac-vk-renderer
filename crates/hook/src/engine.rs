@@ -271,6 +271,10 @@ unsafe fn build(module: usize) -> Option<([u8; 16], u32)> {
 
 /// Stands in for `SimScreen::render`, which only draws the scene. The user interface comes after it.
 unsafe extern "system" fn render(this: *mut c_void, time: f32) {
+    if crate::game::has_csp() {
+        // Only with $ACVK_SOURCE=engine: scripts of CSP run while the scene is drawn.
+        unsafe { RENDER.get()(this, time) };
+    }
     // A panic must not get into the game's own code.
     let ours = catch_unwind(|| {
         let shown = is_active() && Object::new(this as usize).is_some_and(show);

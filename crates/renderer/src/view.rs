@@ -1080,7 +1080,7 @@ impl SceneView {
             forward: lens.middle().extend(0.0),
             right: (lens.right * half.x).extend(0.0),
             up: (lens.up * half.y).extend(0.0),
-            sun: (sky.sun * light.sun).extend(0.0),
+            sun: (sky.sun * light.sun).extend(sky.cabin()),
             above: sky.above.map(|part| part.extend(0.0)),
             land: sky.land().map(|part| part.extend(0.0)),
             ground: sky.ground.extend(0.0),

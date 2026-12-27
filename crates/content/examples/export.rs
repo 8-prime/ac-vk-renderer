@@ -225,7 +225,8 @@ fn meshes(model: &ModelData, eye: Option<Vec3>, root: Mat4, first_material: u32)
             (low.min(p), high.max(p))
         });
         let far = eye.map_or(0.0, |eye| eye.distance((low + high) / 2.0));
-        if !(mesh.distances.0 <= far && far < mesh.distances.1) {
+        // Such as panes that are shattered after a crash.
+        if mesh.hidden || !(mesh.distances.0 <= far && far < mesh.distances.1) {
             continue;
         }
         let shape = &mut shapes[usize::from(!mesh.cast_shadows)];

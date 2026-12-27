@@ -66,14 +66,14 @@ Stars, moonlight, and headlights that light road and grass.
 Both are ours, and rendered outside of the game: AC and this version of CSP have no rain to compare with, so nothing
 in the game makes the track wet yet. The renderer has wet roads and cars, puddles, and reflections in them.
 
-### Where the game is still ahead: the cockpit
+### The cockpit
 
 | Assetto Corsa with CSP | This renderer |
 | --- | --- |
 | ![Cockpit of the Porsche 911 GT3 R, Assetto Corsa](docs/images/cockpit-ac.jpg) | ![Cockpit of the Porsche 911 GT3 R, this renderer](docs/images/cockpit-acvk.jpg) |
 
-Ours is too dark inside, has no driver, and the mirror shows less. The display on the steering wheel is missing here because CSP is
-running. Without CSP, the text and numbers on displays are drawn.
+Ours still has no driver, and its mirror shows less. Text and numbers on displays are drawn when the game starts without CSP, as
+Muretto does; this picture shows that. With CSP they are missing.
 
 ## What is still missing
 
@@ -225,7 +225,7 @@ Environment variables for the hook DLL:
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. Default: none of them. If AC loaded the DLL as `dinput8.dll`: `layers=ui` with CSP, and `ui-blend=required,depth=bound` without. |
-| `ACVK_SOURCE`      | `memory`: the state comes from shared memory. `draws`: from the game's own draws. Default: `memory` with CSP and outside of AC. In AC without CSP, what the game itself has in its memory, or `draws` if it is not version 1.16.4. |
+| `ACVK_SOURCE`      | `memory`: the state comes from shared memory. `draws`: from the game's own draws. Default: `memory` with CSP and outside of AC. In AC without CSP, `engine`: what the game itself has in its memory, or `draws` if it is not version 1.16.4. With CSP, `engine` is only for tests, as the game's own picture is drawn too. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw, with its mesh and constants. `@FILE` traces the next frame each time that this file appears, and deletes it. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_TIMES`  | `1`: logs the frames per second and the longest frame, every 5 seconds. |
 | `ACVK_HOOK_PICTURE` | A path: the next frame is written there as a BMP file whenever there is none. |

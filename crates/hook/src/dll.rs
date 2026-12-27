@@ -68,6 +68,8 @@ unsafe extern "system" fn start(module: *mut c_void) -> u32 {
     let from_draws = match std::env::var("ACVK_SOURCE").as_deref() {
         Ok("draws") => true,
         Ok("memory") => false,
+        // What the game does without CSP, but with the tools that CSP has for tests.
+        Ok("engine") => !engine::start(),
         // Only a version of the game that we do not know has to be watched.
         _ => in_ac && !has_csp && scene::configured() && !engine::start(),
     };

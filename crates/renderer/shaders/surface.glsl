@@ -117,9 +117,6 @@ float filtered_shadow(uint number, vec3 at, vec3 n, float turn) {
     if (count == 0.0) {
         return 1.0;
     }
-    if (count == float(LOOKS)) {
-        return 0.0;
-    }
     radius = clamp(SUN * sum / count * cascade.reach, 1.25 * cascade.texel, radius);
     // Each one covers 2x2 texels, so a small disc needs fewer.
     int samples = PLANT ? 6 : radius < 2.5 * cascade.texel ? 8 : 16;
@@ -129,6 +126,11 @@ float filtered_shadow(uint number, vec3 at, vec3 n, float turn) {
         vec2 offset = disc * SPIRAL[i];
         vec4 place = vec4(uv + offset * in_metres, number, at.z + dot(offset, slope));
         lit += textureLod(shadow_map, place, 0.0);
+        // Where all of the looks met something, there may still be a patch of sun that is smaller than they are apart,
+        // as in a car. The first few, in the middle, tell.
+        if (i == 3 && lit == 0.0 && count == float(LOOKS)) {
+            return 0.0;
+        }
     }
     return lit / float(samples);
 }
@@ -564,6 +566,29 @@ bool mirror_light(out vec3 light) {
     return false;
 }
 
+// How much brighter the inside of a car is drawn for somebody who sits in it. `light` is what the surface sends to the
+// eye, and `open` the part of its surroundings that it sees past the rest of the car. A cabin is many times darker than
+// a road in the sun, and a picture that is right for the road shows it black, as does a path tracer. But eyes adapt to
+// each of the two while they look at it. What is bright in there, as in a patch of sun, stays as it is. At night, there
+// is little to adapt to. They adapt to the colour too: what the blue sky lights in there does not look as blue as it is.
+vec3 adapted_to_cabin(vec3 light, float open, Arriving arriving) {
+    const float MOST = 5.0;
+    // Half of that is left for a light like this, with 1 for white.
+    const float HALF = 0.04;
+    if (!has_live_cube) {
+        return vec3(1.0);
+    }
+    vec3 eye = abs(transform_point(frame.blockers[0].to_box, frame.eye.xyz));
+    vec3 room = frame.blockers[0].half_size.xyz - eye;
+    // Slowly, as a camera may fly in and out.
+    float inside = smoothstep(0.0, 0.2, min(room.x, min(room.y, room.z))) * (1.0 - smoothstep(0.6, 0.95, open));
+    float level = dot(light, BRIGHTNESS) * frame.exposure;
+    float part = frame.sun.w * inside * HALF / (HALF + level);
+    vec3 usual = ambient_light(arriving, vec3(0.0, 1.0, 0.0)) + ambient_light(arriving, vec3(0.0, -1.0, 0.0));
+    vec3 balance = dot(usual, BRIGHTNESS) / max(usual, vec3(1e-6));
+    return (1.0 + (MOST - 1.0) * part) * mix(vec3(1.0), balance, 0.7 * part);
+}
+
 void main() {
     Material material = frame.materials.at[material_and_lenses & MATERIAL_MASK];
     if (PLANT) {
@@ -711,12 +736,21 @@ void main() {
 
     // Blended surfaces add their light to what is behind them. Glass always mirrors fully.
     float alpha = OPAQUE ? 1.0 : color.a;
+    if (!OPAQUE && !glass && has_live_cube) {
+        // In AC, banners on the windscreen let a sixth of what is behind them through, but nothing there is brighter than
+        // white. Of our lamps and sky, that would outshine the banner. Real foil lets nothing through.
+        alpha = 1.0 - (1.0 - alpha) * smoothstep(0.2, 0.5, 1.0 - alpha);
+    }
     vec3 sum = light.matt * alpha + light.mirrored * (glass ? 1.0 : alpha);
     if (glass) {
         // What is mirrored does not come through.
         vec3 once, often, rest;
         even_parts(s.reflectance, clamp(dot(s.n, s.to_eye), 0.0, 1.0), s.roughness, once, often, rest);
         alpha = 1.0 - (1.0 - alpha) * rest.g;
+    }
+    if (!glass) {
+        // Dust on a window is not part of the cabin.
+        sum *= mix(vec3(1.0), adapted_to_cabin(sum, tint.a, arriving), alpha);
     }
     // Haze covers what is behind the surface too, but that has its own.
     vec3 added = through_haze(vec3(0.0), position);

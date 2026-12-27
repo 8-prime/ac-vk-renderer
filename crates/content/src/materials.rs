@@ -22,6 +22,8 @@ enum Kind {
     /// Painted or cast parts such as rims, that have a metallic look but no sharp reflections.
     Alloy,
     Glass,
+    /// Printed foil on a window.
+    Foil,
     Rubber,
     Asphalt,
     /// Lines, words and numbers painted on the road.
@@ -76,6 +78,16 @@ const NAMES: [(&str, Kind); 37] = [
     ("grass", Kind::Foliage),
 ];
 
+/// Parts of the names of what AC draws like glass, but is printed on something else.
+const PRINTS: [(&str, Kind); 6] = [
+    ("banner", Kind::Foil),
+    ("sticker", Kind::Foil),
+    ("decal", Kind::Other),
+    ("logo", Kind::Other),
+    ("label", Kind::Other),
+    ("badge", Kind::Other),
+];
+
 fn kind(material: &kn5::Material, surface: Surface, mean: Option<Mean>) -> Kind {
     let shader = &*material.shader;
     let name = material.name.to_lowercase();
@@ -105,7 +117,10 @@ fn kind(material: &kn5::Material, surface: Surface, mean: Option<Mean>) -> Kind 
         // Dust and scratches on the inside. The glass itself is another mesh.
         "ksWindscreen" => Kind::Other,
         _ if shader.contains("_damage_dirt") => Kind::Paint,
-        "ksPerPixelReflection" | "ksBrokenGlass" if surface == Surface::Blend => Kind::Glass,
+        "ksPerPixelReflection" | "ksBrokenGlass" if surface == Surface::Blend => PRINTS
+            .iter()
+            .find(|(part, _)| name.contains(part))
+            .map_or(Kind::Glass, |(_, kind)| *kind),
         _ => match by_name() {
             // The ground below the grass is no leaf, and tyre marks are dirt on the road.
             Kind::Foliage if surface != Surface::AlphaTest => Kind::Other,
@@ -226,6 +241,10 @@ pub(crate) fn describe(
             result.roughness = 0.35;
             result.coat = 0.5;
             result.coat_roughness = 0.2;
+        }
+        Kind::Foil => {
+            // From inside, it is bright against the sky.
+            result.translucency = 0.5;
         }
         Kind::Glass => {
             result.glass = true;
@@ -349,6 +368,10 @@ mod tests {
         assert!(paint.coat == 1.0 && paint.metallic == 0.0);
         let glass = described("CAR_Vetro", "ksPerPixelReflection", Surface::Blend);
         assert!(glass.glass && glass.roughness < 0.1);
+        let banner = described("INT_BANNER", "ksPerPixelReflection", Surface::Blend);
+        assert!(!banner.glass && banner.translucency > 0.0);
+        let logo = described("RIM_LOGO", "ksPerPixelReflection", Surface::Blend);
+        assert!(!logo.glass && logo.translucency == 0.0);
         let plastic = described("INT_Plastica", "ksPerPixelReflection", Surface::Opaque);
         assert!(!plastic.glass && plastic.metallic == 0.0);
         let leaves = described("Trees_ext", "ksPerPixelAT", Surface::AlphaTest);
