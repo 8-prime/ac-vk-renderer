@@ -389,3 +389,11 @@ Decision: Fast occlusion is the default. Plants mirror the light that arrives, n
 Mirrors that are small on the screen get small pictures. Small views have two shadow maps up to 200 m, and none of lamps.
 Of the two farthest shadow maps, one is drawn per frame. Leaves stay at 5 pixels; the benchmark has a run with 6.5 (`leaves`).
 Consequences: Trees under lamps are darker and no longer greyish, which was a known fault. The user must accept the pictures in `out/m11/`.
+
+## D-044: Prereleases on GitHub
+Date: 2026-12-27
+Status: accepted
+Context: The user wants other tools to fetch and test what was built. The hook DLL reports no frame rates or GPU times.
+Decision: `scripts/release.sh --publish` makes prereleases `v0.1.0-pre.N` with the benchmark, hook DLL, injector, test app and CC0
+textures for Windows. It runs here, not in GitHub Actions.
+Consequences: Speed is still measured with `acvk-bench`. The zip has none of AC's files.

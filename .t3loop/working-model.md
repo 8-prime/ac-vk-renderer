@@ -18,6 +18,9 @@
   push its branch and open a PR into `main` (D-010). `gh` has no login of its own; run
   `t3-vault run github-pr-token -- git -c credential.helper='!gh auth git-credential' push ...`
   and `t3-vault run github-pr-token -- gh ...`.
+- At the end of a milestone, and whenever the user should test something, publish a prerelease (D-044):
+  `t3-vault run github-pr-token -- scripts/release.sh --publish --notes FILE`, after the push. Never attach
+  AC's files or pictures made from them.
 - Link every PR in the chat thread with the `link_pull_request` tool, if it exists.
 - At the end of a milestone, summarise it in chat (what to look at, how to run it, known gaps)
   and ask the user to review and merge the branch. Wait for that before the next milestone.

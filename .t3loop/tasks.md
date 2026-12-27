@@ -140,6 +140,8 @@ chase view would still take 10.3 ms.
 - [x] T-091 Remove the mirror peaks at night in the chase view (mean 3.1 ms, 95 % 10.1, worst 19.6)
 - [x] T-092 Make shadows at night cheaper (mean 1.1 ms, 95 % 3.2)
 - [x] T-093 Let the benchmark run only chosen settings, and correct its help: a full run takes about 5 minutes, not one
+- [x] T-096 Publish Windows builds as prereleases on GitHub
+  - Asked for by the user in the review of T-095.
 - [x] T-094 Find the cause of white flecks on the car's paint and glass in the dark
   - Seen by the user in real AC with the sun below the horizon, brake lights on and track lamps off.
     Their picture: `out/m11/flecks-real-ac.png`. They were stars, drawn as large spots into the car's coarse cube.

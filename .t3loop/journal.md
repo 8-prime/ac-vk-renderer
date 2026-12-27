@@ -74,7 +74,7 @@ exists. Nothing of M11 is started. T-093 first makes later runs of the user shor
 - `scripts/test-wine.sh` takes 15 minutes now.
 
 ## Iteration 6 of the loop "Renderer improvements" (2026-12-27)
-Worked on: T-087 to T-095
+Worked on: T-087 to T-096
 Outcome: continue
 Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user has to run the benchmark and accept the pictures, see T-095.
 - `acvk-bench --work yes --runs normal,wet,night --frames 12 --reflections 4` counts the runs of shaders; before and after are in
@@ -88,3 +88,4 @@ Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user has to 
 - A picture that is drawn in part only (`SceneView::set_area`) has garbage beyond that. A filter with a weight of 0 still takes its NaN.
 - Pictures are in `out/m11/`: `before`, `after`, `cmp` (both, one above the other), `leaf5` and `leaf65`, `drive.mp4`.
 - `RENDER=<another build> scripts/views.sh` draws with an earlier renderer. The shell keeps no variables between calls.
+- `scripts/release.sh` publishes prereleases (D-044). The packed programs were run under Wine from a directory of their own.

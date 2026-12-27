@@ -164,3 +164,6 @@ so it shows on lavapipe where the work is, though not how long it takes. A resol
 `SceneRenderer::work_of` has the numbers.
 
 Only times from a real GPU count. Those of lavapipe say nothing about speed.
+
+`scripts/release.sh --publish` puts the Windows programs, the hook DLL and the `assets` directory on GitHub as a prerelease,
+`acvk-windows-x64.zip`. GitHub's "latest release" leaves prereleases out, so tools have to list the releases.
