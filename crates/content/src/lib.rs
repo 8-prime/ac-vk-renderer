@@ -18,10 +18,23 @@ mod pose;
 mod rails;
 pub mod world;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// How many threads work on something large. Not all that the processor has, as a game may run beside them.
+/// What `use_threads` was told. 0: nothing.
+static THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many threads work on something large. Usually half of what the processor has, as a game may run beside them.
 fn threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |count| usize::from(count).div_ceil(2))
+    match THREADS.load(Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(1, |count| usize::from(count).div_ceil(2)),
+        count => count,
+    }
+}
+
+/// For programs that have no game beside them.
+pub fn use_threads(count: usize) {
+    THREADS.store(count, Ordering::Relaxed);
 }

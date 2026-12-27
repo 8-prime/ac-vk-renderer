@@ -9,7 +9,7 @@ use acvk_renderer::volume::{Grid, Patch, RAYS, ray_directions, sun_directions};
 use glam::{IVec3, Mat4, Vec2, Vec3, Vec4};
 
 use super::solid::{Builder, Solid};
-use super::{Digest, cache, parallel};
+use super::{Digest, Progress, cache, parallel_with};
 
 /// The volume ends so far from the line that cars drive, in metres: the first of these with which it is not too large
 /// for the graphics card.
@@ -23,6 +23,8 @@ const HIGHEST: f32 = 24.0;
 /// Room below and above surfaces. Points below a surface are filled from those above.
 const BELOW: f32 = 0.6;
 const ABOVE: f32 = 1.5;
+/// The line of the log if the file cannot be written begins so.
+pub const NOT_KEPT: &str = "light volume not kept";
 /// Things further away than this do not matter.
 const FAR: f32 = 800.0;
 /// The size of patches, and that of patches that are far from the point which sees them or that consist of leaves.
@@ -39,11 +41,13 @@ const MANY: usize = 300;
 
 /// Models with all the places where they stand, and places along the track's line. Returns nothing if there is
 /// no line, and lines for a log. `name` is that of the file that keeps the result. The volume has at most `most` bricks.
+/// `progress` is only called if there is no such file yet.
 pub fn light_volume(
     name: &str,
     models: &[(&ModelData, &[Mat4])],
     line: &[Vec3],
     most: usize,
+    progress: Progress,
 ) -> (Option<LightVolume>, Vec<String>) {
     if line.is_empty() {
         return (
@@ -92,7 +96,7 @@ pub fn light_volume(
             ));
             continue;
         }
-        let volume = bake(builder, &near, &bricks);
+        let volume = bake(builder, &near, &bricks, progress);
         log.push(format!(
             "light volume with {} bricks up to {reach} m away, {} points and {} patches made in {} ms",
             volume.brick_count(),
@@ -103,7 +107,7 @@ pub fn light_volume(
         log.push(
             match cache::store(name, &digest, &cache::to_bytes(&volume)) {
                 Ok(path) => format!("light volume kept in {}", path.display()),
-                Err(error) => format!("light volume not kept: {error}"),
+                Err(error) => format!("{NOT_KEPT}: {error}"),
             },
         );
         return (Some(volume), log);
@@ -151,12 +155,17 @@ impl<'a> Line<'a> {
     }
 }
 
+/// The part of the time that `look_around` takes. The rest is for the suns.
+const LOOKING: f32 = 0.93;
+
 /// `bricks` are those of `bricks`.
-fn bake(builder: Builder, near: &Line, bricks: &[IVec3]) -> LightVolume {
+fn bake(builder: Builder, near: &Line, bricks: &[IVec3], progress: Progress) -> LightVolume {
     let solid = builder.build();
     let lattice = Lattice::new(bricks);
-    let seen = look_around(&solid, &lattice, near);
-    fill(&lattice, seen, bricks, near, &solid)
+    let seen = look_around(&solid, &lattice, near, &|done| progress(done * LOOKING));
+    fill(&lattice, seen, bricks, near, &solid, &|done| {
+        progress(LOOKING + done * (1.0 - LOOKING));
+    })
 }
 
 /// The cells that need bricks, in the order that `Grid` wants.
@@ -335,12 +344,17 @@ impl Patches {
 
 type Rays = Vec<[u32; RAYS]>;
 
-fn look_around(solid: &Solid, lattice: &Lattice, near: &Line) -> (Vec<Seen>, Rays, Patches) {
+fn look_around(
+    solid: &Solid,
+    lattice: &Lattice,
+    near: &Line,
+    progress: Progress,
+) -> (Vec<Seen>, Rays, Patches) {
     let directions = ray_directions();
     // So that an open field is exactly that.
     let open_sum = directions.iter().filter(|d| d.y > 0.0);
     let open_sum: f32 = open_sum.map(|d| 2.0 * d.y).sum();
-    let parts = parallel(lattice.points.len(), 1 << 12, |range| {
+    let parts = parallel_with(lattice.points.len(), 1 << 12, progress, |range| {
         let mut seen = Vec::with_capacity(range.len());
         let mut rays = Rays::new();
         let mut patches = Patches::new();
@@ -454,6 +468,7 @@ fn fill(
     bricks: &[IVec3],
     line: &Line,
     solid: &Solid,
+    progress: Progress,
 ) -> LightVolume {
     /// Points that are deeper inside of things than so many steps are never used.
     const ROUNDS: usize = 3;
@@ -566,7 +581,7 @@ fn fill(
     // Which suns reach the patches.
     let suns = sun_directions();
     let patches = patches.sums;
-    let finished = parallel(patches.len(), 1 << 10, |range| {
+    let finished = parallel_with(patches.len(), 1 << 10, progress, |range| {
         let finish = |i: usize| {
             let sum = &patches[i];
             let normal = sum.normal.normalize_or(Vec3::Y);
@@ -672,7 +687,7 @@ pub(super) mod tests {
         let line: Vec<_> = (-50..50).map(|i| Vec3::X * i as f32 * 2.).collect();
         let near = Line::new(&line, REACHES[0]);
         let bricks = bricks(&builder, &near);
-        let volume = bake(builder, &near, &bricks);
+        let volume = bake(builder, &near, &bricks, &|_| ());
         volume.check().unwrap();
 
         let below = open_above(&volume, Vec3::new(0., 1., 0.));
@@ -719,7 +734,7 @@ pub(super) mod tests {
             let bricks = bricks(&builder, &near);
             assert!(bricks.len() < wider, "{reach}");
             wider = bricks.len();
-            let volume = bake(builder, &near, &bricks);
+            let volume = bake(builder, &near, &bricks, &|_| ());
             volume.check().unwrap();
             // The roof goes on to the end of the volume, but it takes less and less of the sky.
             let open = |z: f32| open_above(&volume, Vec3::new(0., 1., z));

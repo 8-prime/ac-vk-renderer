@@ -36,7 +36,7 @@ if [ -n "$publish" ]; then
 fi
 
 windows=x86_64-pc-windows-gnu
-cargo build --locked --release --target "$windows" -p acvk-bench -p acvk-hook -p acvk-inject -p acvk-test-app
+cargo build --locked --release --target "$windows" -p acvk-bake -p acvk-bench -p acvk-hook -p acvk-inject -p acvk-test-app
 scripts/setup-assets.sh
 out=out/release
 package="$out/acvk-windows-x64"
@@ -59,9 +59,11 @@ printf '%s\n%s\n' "$name" "$commit" >"$package/VERSION"
 # Muretto installs this one. Paths and package.json are an agreement with it: raise "interface" when they,
 # or the environment variables that it sets, change in a way that it must know. See docs/real-ac.md.
 # Muretto knows the DLL by the text "acvk-hook" in it, and may start the game without CSP if "needs_csp" is false.
-cp "target/$windows/release/acvk_hook.dll" "$game/acvk/"
+# "bake" says that acvk-bake.exe is there, which prepares the light of a track.
+cp "target/$windows/release/"{acvk_hook.dll,acvk-bake.exe} "$game/acvk/"
+scripts/check-relocations.py "$game/acvk/acvk-bake.exe"
 grep -q acvk-hook "$game/acvk/acvk_hook.dll" || { echo "acvk_hook.dll lacks its name" >&2; exit 1; }
-printf '{"interface": 1, "version": "%s", "commit": "%s", "needs_csp": false, "online": true, "night": true}\n' "$name" "$commit" >"$game/acvk/package.json"
+printf '{"interface": 1, "version": "%s", "commit": "%s", "needs_csp": false, "online": true, "night": true, "bake": true}\n' "$name" "$commit" >"$game/acvk/package.json"
 for file in manifest.ini AcvkState.lua; do
     cp "crates/hook/lua/AcvkState/$file" "$game/apps/lua/AcvkState/"
 done

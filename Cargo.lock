@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "acvk-bake"
+version = "0.1.0"
+dependencies = [
+ "acvk-content",
+ "acvk-renderer",
+ "windows",
+]
+
+[[package]]
 name = "acvk-bench"
 version = "0.1.0"
 dependencies = [

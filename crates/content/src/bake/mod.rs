@@ -8,7 +8,7 @@ pub(crate) mod texels;
 mod track;
 
 pub use car::shade as shade_car;
-pub use track::light_volume;
+pub use track::{NOT_KEPT, light_volume};
 
 use glam::Vec3;
 
@@ -38,6 +38,9 @@ impl Digest {
     }
 }
 
+/// Hears which part of the work is done, from 0 to 1. Any thread may call it, and not always in order.
+pub type Progress<'a> = &'a (dyn Fn(f32) + Sync);
+
 /// Splits the numbers from 0 to `count` into parts, and calls `work` for each part. The results are in order and
 /// do not depend on the number of processors.
 fn parallel<T: Send>(
@@ -45,8 +48,18 @@ fn parallel<T: Send>(
     part: usize,
     work: impl Fn(std::ops::Range<usize>) -> T + Sync,
 ) -> Vec<T> {
+    parallel_with(count, part, &|_| (), work)
+}
+
+fn parallel_with<T: Send>(
+    count: usize,
+    part: usize,
+    progress: Progress,
+    work: impl Fn(std::ops::Range<usize>) -> T + Sync,
+) -> Vec<T> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
     let threads = crate::threads();
     let mut results: Vec<(usize, T)> = std::thread::scope(|scope| {
         let run = || {
@@ -57,7 +70,10 @@ fn parallel<T: Send>(
                 if start >= count {
                     return results;
                 }
-                results.push((number, work(start..(start + part).min(count))));
+                let end = (start + part).min(count);
+                results.push((number, work(start..end)));
+                let done = done.fetch_add(end - start, Ordering::Relaxed) + end - start;
+                progress(done as f32 / count as f32);
             }
         };
         let threads: Vec<_> = (0..threads).map(|_| scope.spawn(run)).collect();

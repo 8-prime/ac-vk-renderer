@@ -89,7 +89,8 @@ It needs more from the graphics card than the game does. With a GeForce RTX 4070
 these pictures mostly ran at 50 to 110 frames per second, and those with the game's own picture at 200 to 370.
 
 The first start on a track takes longer, as its light is computed then: about 80 seconds for Monza, and a little over three minutes for
-the Nordschleife. The game goes on with its own picture meanwhile. The result is kept. On graphics cards with less memory, the light of
+the Nordschleife. The game goes on with its own picture meanwhile. The result is kept.
+[Muretto](https://github.com/8-prime/Muretto) can also compute it before the first drive, for one track or for all. On graphics cards with less memory, the light of
 long tracks ends closer to the road.
 
 ## Try it

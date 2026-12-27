@@ -433,3 +433,14 @@ Decision: Textures are as large as the bricks need. Before baking, the renderer 
 the volume gets narrower in two steps, and then goes away. The size of the card's memory counts, not what is free: otherwise a
 volume might not fit the next time and would be baked again. Trees are kept once each while baking.
 Consequences: All tracks bake once more, as the files have a new format. A height map as a cheap substitute is put off.
+
+## D-048: A program of its own computes light ahead of the first drive
+Date: 2026-12-27
+Status: accepted
+Context: The first start on a track takes minutes with the game's own picture. Files with finished light cannot be offered for download:
+they are made from the geometry and colours of tracks that belong to others, and must match the user's files anyway.
+Decision: `acvk-bake.exe` in the package for Muretto does what the DLL does, with the same code, and prints how far it is. It is a
+Windows program also under Proton, as files from Linux differ in the last digits. Muretto asks it before the first drive, and for any
+or all tracks when the user wants it. The DLL still computes light itself if there is no file.
+Consequences: `"bake": true` in `package.json`. The program always loads the track to see whether its file still fits, which takes
+seconds, so Muretto keeps a note for which version of the renderer and of the track it did.

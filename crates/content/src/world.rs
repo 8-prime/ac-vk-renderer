@@ -238,6 +238,54 @@ pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'stat
     grown.zip(roots).collect()
 }
 
+/// In metres.
+const LINE_SPACING: f32 = 2.0;
+
+fn line_for_light(directory: &Path, layout: Option<&str>) -> Vec<Vec3> {
+    places_along(directory, layout, LINE_SPACING, usize::MAX)
+}
+
+/// See `bake::light_volume`.
+fn light(
+    directory: &Path,
+    layout: Option<&str>,
+    data: &TrackData,
+    grown: &[(ModelData, Vec<Mat4>)],
+    line: &[Vec3],
+    most: usize,
+    progress: bake::Progress,
+) -> (Option<LightVolume>, Vec<String>) {
+    let mut models = vec![(&data.model, &[Mat4::IDENTITY][..])];
+    models.extend(grown.iter().map(|(tree, roots)| (tree, &**roots)));
+    let name = directory.file_name().unwrap_or_default().to_string_lossy();
+    // Each layout has its own light, as it has its own models.
+    let name = match layout {
+        Some(layout) => format!("track-{name}-{layout}"),
+        None => format!("track-{name}"),
+    };
+    bake::light_volume(&name, &models, line, most, progress)
+}
+
+/// Makes the file with the light of a track, if there is none yet, so that `Track::load` finds it. `most` is that of
+/// `LightVolume::most_bricks`. Returns whether the track has such light at all, and lines for a log.
+pub fn bake_light(
+    directory: &Path,
+    layout: Option<&str>,
+    most: usize,
+    progress: bake::Progress,
+) -> Result<(bool, Vec<String>)> {
+    let line = line_for_light(directory, layout);
+    let files = Files::track(directory, layout)?;
+    let pictures = Pictures::load();
+    let data = files.track_with_plants(&pictures)?;
+    let grown = grow_trees(&data, &pictures);
+    let (volume, log) = light(directory, layout, &data, &grown, &line, most, progress);
+    if let Some(line) = log.iter().find(|line| line.starts_with(bake::NOT_KEPT)) {
+        return Err(line.clone().into());
+    }
+    Ok((volume.is_some(), log))
+}
+
 impl Track {
     /// Also returns lines for a log.
     pub fn load(
@@ -257,20 +305,12 @@ impl Track {
         let model = Model::new(renderer, &data.model)?;
 
         let grown = grow_trees(&data, &pictures);
-        let mut models = vec![(&data.model, &[Mat4::IDENTITY][..])];
-        models.extend(grown.iter().map(|(tree, roots)| (tree, &**roots)));
-        let name = directory.file_name().unwrap_or_default().to_string_lossy();
-        // Each layout has its own light, as it has its own models.
-        let name = match layout {
-            Some(layout) => format!("track-{name}-{layout}"),
-            None => format!("track-{name}"),
-        };
-        const SPACING: f32 = 2.0;
-        let line = places_along(directory, layout, SPACING, usize::MAX);
-        let (volume, lines) = bake::light_volume(&name, &models, &line, renderer.most_bricks());
+        let line = line_for_light(directory, layout);
+        let most = renderer.most_bricks();
+        let (volume, lines) = light(directory, layout, &data, &grown, &line, most, &|_| ());
         log.extend(lines.iter().map(|line| format!("track: {line}")));
         let shade = volume.as_ref();
-        let shade = shade.map(|volume| Shade::new(volume, &line, SPACING));
+        let shade = shade.map(|volume| Shade::new(volume, &line, LINE_SPACING));
         // Without one, that of an earlier track must go.
         renderer.set_light_volume(volume.unwrap_or_default())?;
 

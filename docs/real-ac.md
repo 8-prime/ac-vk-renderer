@@ -170,7 +170,8 @@ DLL. `ACVK_SOURCE=draws` tries the DLL's own source beside CSP, which was not te
 
     acvk/acvk_hook.dll
     acvk/package.json    {"interface": 1, "version": "v0.1.0-pre.2", "commit": "...", "needs_csp": false,
-                          "online": true, "night": true}
+                          "online": true, "night": true, "bake": true}
+    acvk/acvk-bake.exe   computes the light of a track ahead of the first drive on it
     acvk/assets/         the textures of scripts/setup-assets.sh
     apps/lua/AcvkState/  writes the shared memory, with CSP only
 
@@ -182,6 +183,25 @@ those of other mods by the text `acvk-hook` in it. `interface` is the number of 
 older Muretto could not start a newer package. `needs_csp` says whether the game must be started with CSP. A package
 without it needs CSP. `online` says that it sees the other drivers on a server, and `night` that sessions may start at
 any time of the day. Without them, Muretto lets the game draw online, and offers the hours from 8:00 to 18:00.
+`bake` says that there is `acvk-bake.exe`.
+
+### Light ahead of the first drive
+
+`acvk-bake.exe --until-input-ends TRACK LAYOUT` makes the file that the DLL would make at the first start on the track.
+`TRACK` is the track's directory as Windows sees it, and `LAYOUT` may be empty. `ACVK_CACHE` and `ACVK_ASSETS` must be
+the same as for the game. It prints lines:
+
+    progress 0.123       the part that is done, not if the file is there already
+    note TEXT            for a log
+    ready                the last line: the file is there and fits
+    none                 the last line: the renderer has no such light for this track
+    error TEXT           the last line
+
+- It needs the graphics card for a moment, as the size of the volume depends on it.
+- Under Proton it must run in the game's prefix, with `runinprefix`: `run` loses the output. A program for Linux would
+  compute numbers that differ in the last digits, and the DLL would not take its file.
+- It leaves two threads to others and runs with a low priority. It ends as soon as its input is closed, also if the
+  launcher crashed, and leaves no half file.
 
 If something fails, also a panic while the scene is loaded or drawn, the DLL writes the reason to its log and
 leaves the game its own picture. A car that cannot be loaded, as with a broken mod, is only left out. The log has
