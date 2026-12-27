@@ -73,7 +73,8 @@ the cars in them, if the models are there. In the traces, transforms and materia
 - In the same place in the pits, the state from the draws and that from CSP's Lua app agree: camera, body and wheels
   to 5 mm. Only the sun differs, as CSP computes that of the date, and AC has its own.
 - All seven cars of a race, on the grid and while driving, with models, skins and brake lights: compared by eye with
-  the game's own picture. Our picture has only the player's car so far, as the scene draws one.
+  the game's own picture. Our picture of such a race was only made outside of the game, from the recorded frames:
+  all seven are where the game has them.
 
 ### What CSP gives and AC does not
 
@@ -107,13 +108,20 @@ DLL. `ACVK_SOURCE=draws` tries the DLL's own source beside CSP, which was not te
 
 Muretto unpacks it there. If the user chooses this renderer, it copies the DLL to `dinput8.dll` beside `acs.exe`,
 with `dinput8=n,b` in `WINEDLLOVERRIDES` under Proton, and sets `ACVK_HOOK_SHOW=scene`, `ACVK_TRACK`,
-`ACVK_LAYOUT`, `ACVK_CAR`, `ACVK_SKIN`, `ACVK_ASSETS`, `ACVK_CACHE` and `ACVK_HOOK_LOG`. It tells our DLL from
+`ACVK_LAYOUT`, `ACVK_ASSETS`, `ACVK_CACHE` and `ACVK_HOOK_LOG`. It also sets `ACVK_CAR` and `ACVK_SKIN`, which
+nothing reads any more: the state says which cars there are. It tells our DLL from
 those of other mods by the text `acvk-hook` in it. `interface` is the number of this agreement: raise it if an
 older Muretto could not start a newer package. `needs_csp` says whether the game must be started with CSP. A package
 without it needs CSP.
 
 If something fails, also a panic while the scene is loaded or drawn, the DLL writes the reason to its log and
-leaves the game its own picture.
+leaves the game its own picture. A car that cannot be loaded, as with a broken mod, is only left out. The log has
+`left out` with its name and the reason.
+
+A protected mod may have data after the last node of its KN5, which ends in `ENC_v1__`. The model before it can be read,
+but its surfaces are scrambled on purpose. We draw that, so that the car can be seen on the track, and leave the
+protected data alone. Of the 892 KN5 files of cars in an install with many mods, one was like that. Whether the game
+draws the same without CSP was not checked.
 
 Do not link it with the mingw-w64 of Ubuntu 24.04 (binutils 2.41.90): it writes 32-bit base relocations for the
 offsets of thread-local variables, and the game crashes at our first hook, as with v0.1.0-pre.2.
@@ -140,11 +148,9 @@ are drawn without it, as on an open field.
 4. **Night.** `lightDirection` is that of the moon at night, and lamps of the track are never on.
 5. **Sync.** Now the app's thread waits for our whole frame. `CpuSync` in `slots.rs` is the one
    place to replace with a shared fence or keyed mutex (T-040).
-6. **Loading time.** `Scene::new` reads the models inside the app's frame: about 4 seconds in AC,
-   and 17 the first time, when the light is baked. The game does not respond meanwhile.
-   Move this to a thread, and keep AC's scene until it is done.
-7. **Which car and track.** They come from `ACVK_CAR`, `ACVK_SKIN` and `ACVK_TRACK`. AC knows them.
-   There is one car: other cars, driver and crew animations and LODs B to D are not handled.
+6. **Cars that appear late.** The scene has the cars that were on the track while it was loaded. Those that are seen
+   for the first time later are loaded then, and missing until that is done.
+7. **Which track.** It comes from `ACVK_TRACK`. AC knows it. Driver and crew animations are not handled.
 8. **Backbuffer.** Only 8-bit formats with one sample. HDR or a CSP post-processing chain would
    need colour handling, see D-015.
 9. **Performance** in AC is about a sixth of the game's own. Where the time goes was not measured.

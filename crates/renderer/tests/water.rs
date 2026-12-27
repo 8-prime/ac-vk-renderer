@@ -3,7 +3,7 @@
 mod common;
 
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
-use acvk_renderer::scene::{Camera, Light, Material, Mesh, ModelData, Node, Sky, Vertex};
+use acvk_renderer::scene::{Camera, Lenses, Light, Material, Mesh, ModelData, Node, Sky, Vertex};
 use acvk_renderer::{Instance, Model, Settings};
 use common::{Offscreen, Picture};
 
@@ -94,6 +94,7 @@ fn wet_roads_are_darker_and_mirror_what_stands_on_them() {
                 root: Mat4::IDENTITY,
                 transforms: &[Mat4::IDENTITY],
                 fixed: true,
+                lenses: Lenses::ALL,
             };
             let pictures = [0., 0.4, 1.].map(|wetness| {
                 offscreen.renderer.set_wetness(wetness);

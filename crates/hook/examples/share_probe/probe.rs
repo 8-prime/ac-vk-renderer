@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use acvk_hook::share::{Format, HandleKind, SharedTexture, vulkan_device};
+use acvk_hook::share::{Format, HandleKind, SharedTexture, adapter, vulkan_device};
 use acvk_renderer::ash::{khr, vk};
 use acvk_renderer::{Commands, Device, Image, Memory, Result};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE};
@@ -31,7 +31,7 @@ pub fn run() -> Result<()> {
     }
     let d3d11 = d3d11.ok_or("no D3D11 device")?;
     let context = context.ok_or("no D3D11 context")?;
-    let vulkan = vulkan_device(&d3d11)?;
+    let vulkan = vulkan_device(adapter(&d3d11)?)?;
     for line in vulkan.description() {
         println!("vulkan: {line}");
     }

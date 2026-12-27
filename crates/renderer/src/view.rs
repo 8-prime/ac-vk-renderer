@@ -1062,11 +1062,11 @@ impl SceneView {
         let mut buffers = self.culling.addresses();
         buffers.lamps = self.lamp_buffers.lamps.address;
         buffers.lamp_cells = self.lamp_buffers.cells.address;
-        let arrays = self.storage.arrays();
-        buffers.meshes = arrays.meshes.buffer.address;
-        buffers.materials = arrays.materials.buffer.address;
-        buffers.leaves = arrays.leaves.buffer.address;
-        buffers.seeds = arrays.seeds.buffer.address;
+        let models = self.storage.buffers();
+        buffers.meshes = models.meshes.address;
+        buffers.materials = models.materials.address;
+        buffers.leaves = models.leaves.address;
+        buffers.seeds = models.seeds.address;
         buffers.bricks = lighting.volume.bricks;
         FrameData {
             views,
@@ -1132,7 +1132,7 @@ impl SceneView {
     fn bind(&self, commands: vk::CommandBuffer, light: vk::DescriptorSet) {
         let raw = &self.device.raw;
         let sets = [self.storage.set, self.targets.set];
-        let arrays = self.storage.arrays();
+        let models = self.storage.buffers();
         unsafe {
             for point in [
                 vk::PipelineBindPoint::GRAPHICS,
@@ -1142,8 +1142,8 @@ impl SceneView {
                 raw.cmd_bind_descriptor_sets(commands, point, layout, 0, &sets, &[]);
                 raw.cmd_bind_descriptor_sets(commands, point, layout, 3, &[light], &[]);
             }
-            raw.cmd_bind_vertex_buffers(commands, 0, &[arrays.vertices.buffer.raw], &[0]);
-            let indices = arrays.indices.buffer.raw;
+            raw.cmd_bind_vertex_buffers(commands, 0, &[models.vertices.raw], &[0]);
+            let indices = models.indices.raw;
             raw.cmd_bind_index_buffer(commands, indices, 0, vk::IndexType::UINT32);
         }
     }

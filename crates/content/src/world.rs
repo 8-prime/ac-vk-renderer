@@ -1,22 +1,22 @@
-//! A car on a track, placed as the game says.
+//! Cars on a track, placed as the game says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use acvk_renderer::scene::{Camera, Lamp, Lamps, Light, ModelData, Wind};
-use acvk_renderer::{Instance, Model, SceneRenderer};
-use acvk_state::{Car, State, Transform};
+use acvk_renderer::ash::vk;
+use acvk_renderer::scene::{Camera, Lamp, Lamps, Lens, Lenses, Light, ModelData, Wind};
+use acvk_renderer::{Image, Instance, Model, SceneRenderer};
+use acvk_state::{BRAKE_LIGHTS, Car, HEADLIGHTS, Look, State};
 use glam::{Mat4, Vec3};
 
 use crate::Result;
 use crate::ai_line::AiLine;
 use crate::bake;
-use crate::lamps::{self, CarLamps};
+use crate::cars::{CarModel, Garage, USUAL_FOV, look};
+use crate::lamps;
 use crate::models::{Files, TrackData};
 use crate::plants::{Pictures, Random, Species, tree};
-
-/// In the order of `acvk_state::Car::wheels`.
-const WHEELS: [&str; 4] = ["LF", "RF", "LR", "RR"];
 
 /// A track in GPU memory, with its trees.
 pub struct Track {
@@ -143,11 +143,16 @@ impl Track {
 
     /// With the masts if the lamps are on.
     pub fn instances(&self, lamps: bool) -> Vec<Instance<'_>> {
+        let lenses = match lamps {
+            true => Lenses::NONE.with(Lens::Floodlight),
+            false => Lenses::NONE,
+        };
         let track = Instance {
             model: &self.model,
             root: Mat4::IDENTITY,
             transforms: &self.transforms,
             fixed: true,
+            lenses,
         };
         let masts = self.masts.iter().filter(|_| lamps);
         let trees = self.trees.iter().chain(masts).flat_map(|(model, roots)| {
@@ -156,6 +161,7 @@ impl Track {
                 root: *root,
                 transforms: &[Mat4::IDENTITY],
                 fixed: true,
+                lenses,
             })
         });
         std::iter::once(track).chain(trees).collect()
@@ -163,7 +169,7 @@ impl Track {
 }
 
 /// A line for a log.
-fn describe(what: &str, data: &ModelData) -> String {
+pub(crate) fn describe(what: &str, data: &ModelData) -> String {
     format!(
         "{what}: {} meshes, {} triangles, {} textures",
         data.meshes.len(),
@@ -172,29 +178,40 @@ fn describe(what: &str, data: &ModelData) -> String {
     )
 }
 
-/// How much each kind of a car's lamps shines when it is on, in the order of `Lens`. A white wall in the sun has 1.
-const LENSES: [f32; 5] = [2.5, 0.12, 0.7, 4.0, 2e-3];
+/// How much each kind of lamp's glass shines when it is on, in the order of `Lens`. A white wall in the sun has 1.
+pub const LENSES: [f32; 5] = [2.5, 0.12, 0.7, 4.0, 2e-3];
 
-/// Which lamps are on, for [`Lamps::lenses`].
-pub fn lenses(headlights: bool, brakes: bool, track: bool) -> [f32; 5] {
-    let on = [headlights, headlights, brakes, track, headlights];
-    std::array::from_fn(|i| if on[i] { LENSES[i] } else { 0.0 })
+/// What of a car shines.
+pub fn lenses(headlights: bool, brakes: bool) -> Lenses {
+    let mut lenses = Lenses::NONE;
+    if headlights {
+        lenses = lenses.with(Lens::Headlight).with(Lens::TailLight);
+        lenses = lenses.with(Lens::Dashboard);
+    }
+    if brakes {
+        lenses = lenses.with(Lens::BrakeLight);
+    }
+    lenses
 }
 
+/// A track with the cars that are on it.
 pub struct World {
     track: Track,
-    car: Model,
-    car_transforms: Vec<Mat4>,
-    wheels: [Wheel; 4],
-    car_lamps: CarLamps,
+    /// `None` for those that cannot be loaded.
+    cars: HashMap<Look, Option<Arc<CarModel>>>,
+    /// The cars of the last state, in the order in which they are drawn.
+    placed: Vec<Placed>,
 }
 
-/// Nodes of the car's model.
-struct Wheel {
-    /// Tyre, rim and brake disc.
-    rolling: Vec<usize>,
-    /// The brake caliper and other parts that only follow the steering.
-    hub: Vec<usize>,
+struct Placed {
+    /// In the state's list.
+    place: usize,
+    look: Look,
+    level: usize,
+    model: Arc<CarModel>,
+    root: Mat4,
+    transforms: Vec<Mat4>,
+    lenses: Lenses,
 }
 
 /// What to draw for one state.
@@ -250,97 +267,148 @@ pub fn shade_car(directory: &Path, model: &mut ModelData) -> Vec<String> {
 }
 
 impl World {
-    /// Also returns lines for a log.
+    /// Without cars.
+    pub fn new(track: Track) -> Self {
+        Self {
+            track,
+            cars: HashMap::new(),
+            placed: Vec::new(),
+        }
+    }
+
+    /// With a single car. Also returns lines for a log.
     pub fn load(
         renderer: &mut SceneRenderer,
-        track_directory: &Path,
+        track: &Path,
         layout: Option<&str>,
         car: &Path,
         skin: Option<&str>,
     ) -> Result<(Self, Vec<String>)> {
+        let cars = car.parent().ok_or("not a car directory")?;
+        Self::load_all(renderer, track, layout, cars, &[look(car, skin)?])
+    }
+
+    /// `cars` is the directory of all cars. Also returns lines for a log.
+    pub fn load_all(
+        renderer: &mut SceneRenderer,
+        track_directory: &Path,
+        layout: Option<&str>,
+        cars: &Path,
+        looks: &[Look],
+    ) -> Result<(Self, Vec<String>)> {
         let (track, mut log) = Track::load(renderer, track_directory, layout)?;
-        let files = Files::car(car, skin)?;
-        let (mut data, remarks) = files.model()?;
-        log.push(describe("car", &data));
-        log.extend(shade_car(car, &mut data));
-        log.extend(remarks.iter().map(|remark| format!("car: {remark}")));
-        let car_lamps = CarLamps::find(&data);
-        let car = Model::new(renderer, &data)?;
-        let wheels = WHEELS.map(|wheel| {
-            let nodes = |kinds: &[&str]| {
-                let names = kinds.iter().map(|kind| format!("{kind}_{wheel}"));
-                names.filter_map(|name| car.node(&name)).collect()
-            };
-            Wheel {
-                rolling: nodes(&["WHEEL", "DISC"]),
-                hub: nodes(&["SUSP"]),
-            }
-        });
         let places = reflection_places(track_directory, layout);
         log.push(format!("track: {} places for reflections", places.len()));
         renderer.set_probes(&places)?;
-        let world = Self {
-            car_transforms: car.transforms(),
-            track,
-            car,
-            wheels,
-            car_lamps,
-        };
+        let mut garage = Garage::new(renderer, cars);
+        let mut world = Self::new(track);
+        for look in looks {
+            if !world.cars.contains_key(look) {
+                world.add(*look, Some(garage.load(look, &mut log)?));
+            }
+        }
         Ok((world, log))
     }
 
-    /// The car at a place, with its wheels as in its file.
-    pub fn parked_car(&self, body: Mat4) -> Car {
-        let file = self.car.transforms();
-        let wheels = self.wheels.each_ref().map(|wheel| {
-            let node = wheel.rolling.first();
-            let hub = node.map_or(Mat4::IDENTITY, |node| file[*node]);
-            (body * hub).to_cols_array()
+    /// Cars that look like this are drawn from now on, or never if there is no model.
+    pub fn add(&mut self, look: Look, model: Option<Arc<CarModel>>) {
+        self.cars.insert(look, model);
+    }
+
+    /// Those of cars in the state that `add` was not called for, each once. They are not drawn. That of the focused car
+    /// comes first.
+    pub fn missing(&self, state: &State) -> Vec<Look> {
+        let focused = state.focused.and_then(|focused| state.cars.get(focused));
+        let mut missing = Vec::new();
+        for car in focused.into_iter().chain(&state.cars) {
+            let known = self.cars.contains_key(&car.look) || missing.contains(&car.look);
+            if car.is_present() && !known {
+                missing.push(car.look);
+            }
+        }
+        missing
+    }
+
+    /// Finds out where the cars are, and how detailed they are.
+    fn place(&mut self, state: &State) {
+        let last = std::mem::take(&mut self.placed);
+        let eye = Vec3::from(state.camera.eye);
+        // In a narrow picture, far things are as large as closer ones in a wide one.
+        let zoom = (state.camera.fov / 2.0).tan().clamp(0.01, 10.0) / (USUAL_FOV / 2.0).tan();
+        let distance = |car: &Car| Vec3::from_slice(&car.body[12..15]).distance(eye);
+        for (place, car) in state.cars.iter().enumerate() {
+            let Some(Some(model)) = self.cars.get(&car.look).filter(|_| car.is_present()) else {
+                continue;
+            };
+            let same = |last: &&Placed| last.place == place && last.look == car.look;
+            let level = last.iter().find(same).map(|last| last.level);
+            let level = model.level(distance(car) * zoom, level);
+            let on = |light: u32| car.flags & light != 0;
+            self.placed.push(Placed {
+                place,
+                look: car.look,
+                level,
+                model: model.clone(),
+                root: Mat4::from_cols_array(&car.body),
+                transforms: model.pose(level, car),
+                lenses: lenses(on(HEADLIGHTS), on(BRAKE_LIGHTS)),
+            });
+        }
+        // The renderer gives the first one its mirrors and the best reflections.
+        let focused = state.focused;
+        let first = self
+            .placed
+            .iter()
+            .position(|car| Some(car.place) == focused);
+        let first = first.or_else(|| {
+            let distance = |car: &Placed| car.root.w_axis.truncate().distance(eye);
+            let cars = self.placed.iter().enumerate();
+            let closest = cars.min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)));
+            closest.map(|(i, _)| i)
         });
-        Car {
-            flags: acvk_state::PRESENT,
-            body: body.to_cols_array(),
-            wheels,
-            ..Car::EMPTY
+        if let Some(first) = first {
+            self.placed[..=first].rotate_right(1);
         }
     }
 
-    /// Without a car if the state has none.
+    /// Draws one state, as `SceneRenderer::record` does.
+    pub fn record(
+        &mut self,
+        renderer: &mut SceneRenderer,
+        commands: vk::CommandBuffer,
+        image: &Image,
+        state: &State,
+        shared: bool,
+    ) -> Result<()> {
+        let view = self.view(state);
+        renderer.set_wind(view.wind);
+        renderer.set_wetness(view.wetness);
+        renderer.set_lamps(view.lamps);
+        let (camera, light) = (&view.camera, &view.light);
+        renderer.record(commands, image, camera, light, &view.instances, shared)
+    }
+
+    /// Without the cars of `missing`.
     pub fn view(&mut self, state: &State) -> View<'_> {
-        let matrix = |transform: &Transform| Mat4::from_cols_array(transform);
-        let focused = state.focused.and_then(|focused| state.cars.get(focused));
-        let car = focused
-            .filter(|car| car.is_present())
-            .unwrap_or(&Car::EMPTY);
-        let body = matrix(&car.body);
-        let from_world = body.inverse();
-        for (i, wheel) in self.wheels.iter().enumerate() {
-            // These nodes are children of the root, which does not move them.
-            let hub = from_world * matrix(&car.wheels[i]);
-            let rolling = hub * Mat4::from_rotation_x(car.rolled[i]);
-            for node in &wheel.hub {
-                self.car_transforms[*node] = hub;
-            }
-            for node in &wheel.rolling {
-                self.car_transforms[*node] = rolling;
-            }
-        }
-        let on = |light: u32| car.flags & light != 0;
-        let (headlights, brakes) = (on(acvk_state::HEADLIGHTS), on(acvk_state::BRAKE_LIGHTS));
+        self.place(state);
         let track_lights = state.lights & acvk_state::TRACK_LIGHTS != 0;
-        let mut lamps = self.car_lamps.lamps(&body, headlights, brakes);
+        let mut lamps = Vec::new();
+        for car in &self.placed {
+            let on = |light: u32| state.cars[car.place].flags & light != 0;
+            let own = &car.model.lamps;
+            lamps.extend(own.lamps(&car.root, on(HEADLIGHTS), on(BRAKE_LIGHTS)));
+        }
         if track_lights {
             lamps.extend_from_slice(self.track.lamps());
         }
         let mut instances = self.track.instances(track_lights);
-        if car.is_present() {
-            instances.push(Instance {
-                model: &self.car,
-                root: body,
-                transforms: &self.car_transforms,
-                fixed: false,
-            });
-        }
+        instances.extend(self.placed.iter().map(|car| Instance {
+            model: car.model.model(car.level),
+            root: car.root,
+            transforms: &car.transforms,
+            fixed: false,
+            lenses: car.lenses,
+        }));
         let camera = &state.camera;
         View {
             camera: Camera {
@@ -359,7 +427,7 @@ impl World {
             },
             lamps: Lamps {
                 lamps,
-                lenses: lenses(headlights, brakes, track_lights),
+                lenses: LENSES,
             },
             wetness: state.wetness,
             instances,

@@ -34,7 +34,7 @@ pub fn add(model: &mut ModelData) {
         }
         done
     };
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = crate::threads();
     let mut results: Vec<_> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
         let results = workers.into_iter().map(|worker| worker.join());

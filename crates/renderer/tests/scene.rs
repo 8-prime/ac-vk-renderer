@@ -9,7 +9,7 @@ use std::path::Path;
 use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
 use acvk_renderer::scene::{
-    Camera, Light, Material, Mesh, ModelData, Node, Sky, Surface, Texture, Vertex,
+    Camera, Lenses, Light, Material, Mesh, ModelData, Node, Sky, Surface, Texture, Vertex,
 };
 use acvk_renderer::{Instance, Model, Output, Settings};
 use common::Offscreen;
@@ -212,6 +212,7 @@ fn draws_all_features() {
         root: Mat4::IDENTITY,
         transforms: &transforms,
         fixed: true,
+        lenses: Lenses::ALL,
     };
     let picture = offscreen.render(&camera(), &light(), &[instance]);
     let again = offscreen.render(&camera(), &light(), &[instance]);
@@ -241,6 +242,7 @@ fn light_shadow_and_transforms_are_right() {
         root: Mat4::IDENTITY,
         transforms,
         fixed: true,
+        lenses: Lenses::ALL,
     };
     // The sun is at the left, at 45 degrees: the shadow of the cube falls to its right.
     let light = Light {
@@ -333,6 +335,7 @@ fn normal_maps_follow_the_texture() {
                     root: Mat4::IDENTITY,
                     transforms: &model.transforms(),
                     fixed: true,
+                    lenses: Lenses::ALL,
                 };
                 let picture = offscreen.render(&camera, &light, &[instance]);
                 let at = |angle: f32| {
@@ -401,6 +404,7 @@ fn constant_uv_shows_the_texture() {
         root: Mat4::IDENTITY,
         transforms: &model.transforms(),
         fixed: true,
+        lenses: Lenses::ALL,
     };
     let camera = Camera::look_at(Vec3::Z * 3., Vec3::ZERO, 0.4);
     let picture = offscreen.render(&camera, &Light::default(), &[instance]);
@@ -456,6 +460,7 @@ fn edges_are_smooth() {
             root: Mat4::IDENTITY,
             transforms: &model.transforms(),
             fixed: true,
+            lenses: Lenses::ALL,
         };
         let picture = offscreen.render(&camera, &light, &[instance]);
         // The background is red, and both surfaces have less red and more green.
@@ -503,6 +508,7 @@ fn normals_are_those_of_the_world() {
         root: Mat4::IDENTITY,
         transforms: &model.transforms(),
         fixed: true,
+        lenses: Lenses::ALL,
     };
     for normal in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
         let camera = Camera {

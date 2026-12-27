@@ -424,7 +424,7 @@ fn all_cars_are_found_in_recorded_frames() {
         eprintln!("skipped: assets/ac has not the cars");
         return;
     }
-    let parts = |path| Some(Arc::new(Parts::read(path).unwrap()));
+    let parts = |path| Some(Arc::new(Parts::read(path, &mut Vec::new()).unwrap()));
     let cars = ids.iter().zip(&paths);
     let cars: Vec<_> = cars.map(|(id, path)| (look(id), parts(path))).collect();
 

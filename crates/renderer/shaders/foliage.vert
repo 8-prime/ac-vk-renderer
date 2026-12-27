@@ -98,7 +98,7 @@ bool make(out vec3 world) {
     Transform to_world = frame.transforms.at[object.transform];
     Mesh mesh = frame.meshes.at[object.mesh];
     vec3 eye = frame.eye.xyz;
-    out_material = mesh.material;
+    out_material = mesh.material | object.flags / LENS_ON << MATERIAL_BITS;
     out_tangent = vec3(0.0);
     world = vec3(0.0);
 

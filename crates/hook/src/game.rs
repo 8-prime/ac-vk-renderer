@@ -1,7 +1,8 @@
 //! The state of the game from its own draws, so that nothing else has to be installed.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -94,24 +95,15 @@ pub fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// The cars of the session.
+/// The cars of the session. Without any, there is never a state, and the game keeps its own picture.
 fn cars() -> Vec<Look> {
-    let cars = documents().and_then(|documents| {
-        let path = documents.join("Assetto Corsa\\cfg\\race.ini");
+    let read = || -> Option<Vec<Look>> {
+        let path = documents()?.join("Assetto Corsa\\cfg\\race.ini");
         let race = std::fs::read(&path);
         let race = race.map_err(|error| log!("game: {}: {error}", path.display()));
         Some(session::cars(&String::from_utf8_lossy(&race.ok()?)))
-    });
-    cars.filter(|cars| !cars.is_empty()).unwrap_or_else(|| {
-        // The launcher may have told us at least this one.
-        let path = std::env::var_os("ACVK_CAR").map(PathBuf::from);
-        let id = path.as_deref().and_then(Path::file_name);
-        let name = |text: &str| Name::new(text).unwrap_or_default();
-        vec![Look {
-            id: name(&id.unwrap_or_default().to_string_lossy()),
-            skin: name(&std::env::var("ACVK_SKIN").unwrap_or_default()),
-        }]
-    })
+    };
+    read().unwrap_or_default()
 }
 
 fn documents() -> Option<PathBuf> {
@@ -134,8 +126,13 @@ fn read_parts(looks: Vec<Look>) -> Vec<(Look, Option<Arc<Parts>>)> {
             Some((_, parts)) => parts.clone(),
             None => {
                 let id = look.id.as_str().unwrap_or_default();
-                let parts = Parts::read(&directory.join(id));
-                let parts = parts.map_err(|error| log!("game: car {id:?}: {error}"));
+                let mut lines = Vec::new();
+                let read = || Parts::read(&directory.join(id), &mut lines);
+                let parts = catch_unwind(AssertUnwindSafe(read));
+                let parts = parts.unwrap_or_else(|_| Err("a panic".into()));
+                lines.iter().for_each(|line| log!("game: {line}"));
+                // It is not found in the draws then.
+                let parts = parts.map_err(|error| log!("game: car {id:?}: left out: {error}"));
                 let parts = parts.ok().map(Arc::new);
                 known.push((look.id, parts.clone()));
                 parts

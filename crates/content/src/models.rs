@@ -2,13 +2,15 @@
 //!
 //! `docs/materials.md` describes how AC's shaders are mapped to ours.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture};
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 
-use crate::kn5::{Blend, Kind, Kn5, Material, Mesh, Node};
+use crate::kn5::{self, Blend, Kind, Kn5, Material, Mesh, Node};
 use crate::lamps::{self, MastRule};
 use crate::plants::cards::{self, Card, PlacedTree, TreeRule};
 use crate::plants::{Pictures, forest, grass};
@@ -39,29 +41,14 @@ pub struct TrackData<'a> {
 }
 
 impl Files {
-    /// A car directory, with the textures of one of its skins.
+    /// The most detailed model of a car directory, with the textures of one of its skins.
     pub fn car(directory: &Path, skin: Option<&str>) -> Result<Self> {
-        let name = directory.file_name().ok_or("not a car directory")?;
-        let model = directory.join(name).with_extension("kn5");
-        let mut textures = HashMap::new();
-        if let Some(skin) = skin {
-            let directory = directory.join("skins").join(skin);
-            let entries = std::fs::read_dir(&directory);
-            for entry in entries.map_err(|e| format!("{}: {e}", directory.display()))? {
-                let path = entry?.path();
-                if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("dds"))
-                {
-                    let name = path.file_name().expect("a file").to_string_lossy();
-                    textures.insert(name.to_lowercase(), read(&path)?);
-                }
-            }
-        }
+        let model = &car_models(directory)?[0];
+        let textures = skin.map(|skin| read_skin(directory, skin)).transpose()?;
         Ok(Self {
             is_car: true,
-            kn5: vec![(read(&model)?, Mat4::IDENTITY)],
-            textures,
+            kn5: vec![(read(model)?, Mat4::IDENTITY)],
+            textures: textures.unwrap_or_default(),
             trees: Vec::new(),
             rails: Vec::new(),
             masts: Vec::new(),
@@ -88,17 +75,17 @@ impl Files {
 
     /// Returns the model and remarks about things that are missing or were left out.
     pub fn model(&self) -> Result<(ModelData<'_>, Vec<String>)> {
-        let mut builder = Builder {
-            is_car: self.is_car,
-            ..Default::default()
-        };
-        for (data, transform) in &self.kn5 {
-            builder.add(&Kn5::parse(data)?, *transform, &self.textures);
-        }
         if self.is_car {
-            // Inside of it is dry, and drops on the paint are something else.
-            let materials = builder.model.materials.iter_mut();
-            materials.for_each(|material| material.porosity = 0.0);
+            let kn5 = Kn5::parse(&self.kn5[0].0)?;
+            let CarData {
+                mut model, remarks, ..
+            } = CarData::new(&kn5, 0, &kn5, &self.textures);
+            lod::add(&mut model);
+            return Ok((model, remarks));
+        }
+        let mut builder = Builder::default();
+        for (data, transform) in &self.kn5 {
+            builder.add(&Kn5::parse(data)?, *transform, &[], &self.textures);
         }
         lod::add(&mut builder.model);
         Ok((builder.model, builder.remarks))
@@ -117,7 +104,7 @@ impl Files {
             ..Default::default()
         };
         for (data, transform) in &self.kn5 {
-            builder.add(&Kn5::parse(data)?, *transform, &self.textures);
+            builder.add(&Kn5::parse(data)?, *transform, &[], &self.textures);
         }
         let Builder {
             mut model,
@@ -153,6 +140,99 @@ impl Files {
             remarks,
         })
     }
+}
+
+/// One of a car's models, without simpler versions of its meshes.
+pub(crate) struct CarData<'a> {
+    pub model: ModelData<'a>,
+    /// Of each of the model's textures.
+    pub textures: Vec<TextureName>,
+    pub remarks: Vec<String>,
+}
+
+/// Tells a car's textures apart.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TextureName {
+    pub origin: Origin,
+    /// In lower case.
+    pub name: String,
+    /// Whether it is read as a colour.
+    pub color: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Origin {
+    /// A file of `car_models`, by its place.
+    Model(usize),
+    Skin,
+}
+
+impl<'a> CarData<'a> {
+    /// `number` is the place of `kn5` among the car's models. The simpler ones have few textures of their own, and use
+    /// those of the best one.
+    pub fn new(
+        kn5: &Kn5<'a>,
+        number: usize,
+        best: &Kn5<'a>,
+        skin: &'a HashMap<String, Vec<u8>>,
+    ) -> Self {
+        let mut builder = Builder {
+            is_car: true,
+            number,
+            ..Default::default()
+        };
+        builder.add(kn5, Mat4::IDENTITY, &best.textures, skin);
+        // Inside of it is dry, and drops on the paint are something else.
+        let materials = builder.model.materials.iter_mut();
+        materials.for_each(|material| material.porosity = 0.0);
+        Self {
+            model: builder.model,
+            textures: builder.names,
+            remarks: builder.remarks,
+        }
+    }
+}
+
+/// The models of a car directory, from the most detailed to the simplest. AC has a list of them, but in most cars that
+/// is encrypted, and most first ones are not named like the car. Their sizes tell.
+pub(crate) fn car_models(directory: &Path) -> Result<Vec<PathBuf>> {
+    /// AC has no more.
+    const MOST: usize = 4;
+    let entries = std::fs::read_dir(directory);
+    let mut models = Vec::new();
+    for entry in entries.map_err(|e| format!("{}: {e}", directory.display()))? {
+        let path = entry?.path();
+        let has = |part: Option<&OsStr>, text| part.is_some_and(|p| p.eq_ignore_ascii_case(text));
+        // The collider is only for the physics.
+        if has(path.extension(), "kn5") && !has(path.file_name(), "collider.kn5") {
+            let size = std::fs::metadata(&path)?.len();
+            models.push((Reverse(size), path));
+        }
+    }
+    if models.is_empty() {
+        return Err(format!("{}: no KN5 file", directory.display()).into());
+    }
+    models.sort();
+    let models = models.into_iter().map(|(_, path)| path);
+    Ok(models.take(MOST).collect())
+}
+
+/// The textures of a skin, by their names in lower case.
+pub(crate) fn read_skin(directory: &Path, skin: &str) -> Result<HashMap<String, Vec<u8>>> {
+    let mut textures = HashMap::new();
+    let directory = directory.join("skins").join(skin);
+    let entries = std::fs::read_dir(&directory);
+    for entry in entries.map_err(|e| format!("{}: {e}", directory.display()))? {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("dds"))
+        {
+            let name = path.file_name().expect("a file").to_string_lossy();
+            textures.insert(name.to_lowercase(), read(&path)?);
+        }
+    }
+    Ok(textures)
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
@@ -224,6 +304,10 @@ struct Builder<'a> {
     /// What the materials of the current file are.
     replaced: Vec<Replaced>,
     is_car: bool,
+    /// Of a car's model.
+    number: usize,
+    /// Of the textures in the model.
+    names: Vec<TextureName>,
     /// Materials that shine, made from others.
     lenses: HashMap<(usize, scene::Lens), usize>,
     pits: Vec<Vec3>,
@@ -249,15 +333,24 @@ enum Replaced {
 }
 
 impl<'a> Builder<'a> {
-    fn add(&mut self, kn5: &Kn5<'a>, transform: Mat4, replacements: &'a HashMap<String, Vec<u8>>) {
+    /// `fallback` is for textures that the file does not have.
+    fn add(
+        &mut self,
+        kn5: &Kn5<'a>,
+        transform: Mat4,
+        fallback: &[kn5::Texture<'a>],
+        replacements: &'a HashMap<String, Vec<u8>>,
+    ) {
         let mut textures = HashMap::new();
-        for texture in &kn5.textures {
-            let name = texture.name.to_lowercase();
-            let data = replacements.get(&name).map_or(texture.data, |data| data);
-            textures.insert(name, data);
+        for (origin, list) in [(0, fallback), (self.number, &kn5.textures)] {
+            let list = list.iter().map(|texture| {
+                let file = (Origin::Model(origin), texture.data);
+                (texture.name.to_lowercase(), file)
+            });
+            textures.extend(list);
         }
         for (name, data) in replacements {
-            textures.entry(name.clone()).or_insert(data);
+            textures.insert(name.clone(), (Origin::Skin, &**data));
         }
         let mut textures = Textures {
             files: textures,
@@ -495,13 +588,20 @@ impl<'a> Builder<'a> {
         if let Some(index) = textures.loaded.get(&key) {
             return *index;
         }
-        let texture: Result<Texture> = match textures.files.get(&key.0) {
-            Some(data) => dds::parse(data).map(|texture| Texture { color, ..texture }),
+        let texture: Result<_> = match textures.files.get(&key.0) {
+            Some((origin, data)) => {
+                dds::parse(data).map(|texture| (*origin, Texture { color, ..texture }))
+            }
             None => Err("not found".into()),
         };
         let index = match texture {
-            Ok(texture) => {
+            Ok((origin, texture)) => {
                 self.model.textures.push(texture);
+                self.names.push(TextureName {
+                    origin,
+                    name: key.0.clone(),
+                    color,
+                });
                 Some(self.model.textures.len() - 1)
             }
             Err(error) => {
@@ -517,7 +617,7 @@ impl<'a> Builder<'a> {
 
 /// The textures of one KN5 file.
 struct Textures<'a> {
-    files: HashMap<String, &'a [u8]>,
+    files: HashMap<String, (Origin, &'a [u8])>,
     /// Indices in the model, by the name and whether the texture is read as a colour. `None` if it
     /// cannot be used.
     loaded: HashMap<(String, bool), Option<usize>>,

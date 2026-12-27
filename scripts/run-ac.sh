@@ -3,6 +3,7 @@
 # usage: scripts/run-ac.sh [--watch] [--no-csp] <car> <skin> <track>[/<layout>] [options for `muretto drive`]
 # With --watch the game's own picture stays. With --no-csp, Custom Shaders Patch is not loaded.
 # The session is a hotlap, or another mode of `muretto drive` in $ACVK_MODE. The hook's log is out/ac/hook.log.
+#   ACVK_MODE=race scripts/run-ac.sh --no-csp abarth500 0_white_scorpion magione --opponents 6
 # ACVK_HOOK_* and other variables of the README are passed on.
 # The DLL and the Lua app are put into the game's directory, and removed when the game ends.
 set -euo pipefail
@@ -17,7 +18,7 @@ while :; do
     esac
     shift
 done
-[ $# -ge 3 ] || { sed -n 3,5p "$0" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n 3,6p "$0" >&2; exit 2; }
 car=$1 skin=$2 track=$3
 shift 3
 layout=
@@ -89,8 +90,8 @@ export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}dinput8=n,b"
 export ACVK_HOOK_LOG="${ACVK_HOOK_LOG:-$(windows "$PWD/out/ac/hook.log")}"
 export ACVK_ASSETS="${ACVK_ASSETS:-$(windows "$HOME/.local/share/ac-vk/assets")}"
 ACVK_TRACK=$(windows "$game/content/tracks/$track")
-ACVK_CAR=$(windows "$game/content/cars/$car")
-export ACVK_TRACK ACVK_LAYOUT="$layout" ACVK_CAR ACVK_SKIN="$skin"
+export ACVK_TRACK ACVK_LAYOUT="$layout"
 # Baked light, apart from the prefix that belongs to the game.
 export ACVK_CACHE="${ACVK_CACHE:-$(windows "$HOME/.cache/ac-vk")}"
-muretto drive "${ACVK_MODE:-hotlap}" --car "$car" --skin "$skin" --track "$track" ${layout:+--layout "$layout"} "$@"
+muretto drive "${ACVK_MODE:-hotlap}" --car "$car" --skin "$skin" --track "$track" \
+    ${layout:+--layout "$layout"} "$@"

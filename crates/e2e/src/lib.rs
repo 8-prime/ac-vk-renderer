@@ -107,6 +107,11 @@ impl App {
                 .arg(windows_path(Path::new(&variable("ACVK_HOOK"))))
                 .env("ACVK_HOOK_LOG", windows_path(&dir.join("hook.log")));
         }
+        // A path of this side, as the tests use the variable themselves.
+        if let Some(cache) = env::var_os("ACVK_CACHE") {
+            let cache = std::path::absolute(cache).expect("a path");
+            command.env("ACVK_CACHE", windows_path(&cache));
+        }
         let child = command
             .arg(variable("ACVK_APP"))
             .args(args.split_whitespace())

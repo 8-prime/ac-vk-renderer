@@ -4,8 +4,8 @@ mod common;
 
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
 use acvk_renderer::scene::{
-    Camera, Foliage, FoliageKind, Leaf, Light, Material, Mesh, ModelData, Node, Seed, Surface,
-    Sway, Vertex, Wind,
+    Camera, Foliage, FoliageKind, Leaf, Lenses, Light, Material, Mesh, ModelData, Node, Seed,
+    Surface, Sway, Vertex, Wind,
 };
 use acvk_renderer::{Instance, Model, Settings};
 use common::{Offscreen, Picture};
@@ -30,6 +30,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         root: Mat4::from_translation(place),
         transforms: HERE,
         fixed: true,
+        lenses: Lenses::ALL,
     }
 }
 

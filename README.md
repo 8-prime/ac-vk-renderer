@@ -69,6 +69,9 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # Look at out/demo/frame-*.png
     scripts/demo.sh
 
+    # Three cars, of which the last joins later
+    scripts/demo.sh --car abarth500/0_white_scorpion --car abarth500/pearl --car abarth500/white@50-120
+
     # Rain, night and lamps
     scripts/demo.sh --wet 1 --sun 0.3,-0.4,0.5 --lights car,track
 
@@ -114,10 +117,10 @@ Environment variables for the hook DLL:
 
 | Variable           | Meaning                                                         |
 | ------------------ | --------------------------------------------------------------- |
-| `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with a car on a track. `triangle`: with a test picture. Without it, the DLL only watches. |
-| `ACVK_TRACK`, `ACVK_CAR` | Directories of the track and car for `scene`.             |
+| `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with its cars on a track, once they are loaded. `triangle`: with a test picture. Without it, the DLL only watches. |
+| `ACVK_TRACK`       | Directory of the track for `scene`, in the `content/tracks` of AC. The cars are looked up in the `content/cars` beside it: which ones, the app says itself. |
 | `ACVK_LAYOUT`      | Name of the track's layout, for tracks that have a `models_<layout>.ini`. Empty or unset without one. |
-| `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
+| `ACVK_LOAD`        | `wait`: the app stands still while we load, so that no frame is without our picture. For tests. By default it goes on with its own picture meanwhile. |
 | `ACVK_ASSETS`      | Directory of the textures of `scripts/setup-assets.sh`, as a Windows path. Default: `assets` beside the program. |
 | `ACVK_REFLECTIONS` | `sky`: surfaces, also mirrors, reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
@@ -125,6 +128,7 @@ Environment variables for the hook DLL:
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. Default: none of them. If AC loaded the DLL as `dinput8.dll`: `layers=ui` with CSP, and `ui-blend=required,depth=bound` without. |
 | `ACVK_SOURCE`      | `memory`: the state comes from shared memory. `draws`: from the game's own draws. Default: `draws` in AC without CSP, else `memory`. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw, with its mesh and constants. `@FILE` traces the next frame each time that this file appears, and deletes it. Start here when an app's scene or UI is not recognised. |
+| `ACVK_HOOK_TIMES`  | `1`: logs the frames per second and the longest frame, every 5 seconds. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 
 | Crate      | Purpose                                                              |
@@ -132,7 +136,7 @@ Environment variables for the hook DLL:
 | `renderer` | Platform-independent Vulkan renderer core: GPU-driven culling, shadows and shading. |
 | `content`  | Reads KN5, DDS and INI files, and turns cars and tracks into models for the renderer. |
 | `bench`    | Measures GPU times with a car on a track.                             |
-| `state`    | The state of the game, and the shared memory for it, with the transforms of car, wheels and camera.     |
+| `state`    | The state of the game: all cars, their wheels and the camera, and the shared memory for it. |
 | `hook`     | The injected DLL. Hooks the swapchain and the immediate context, drops the app's scene draws and puts its own Vulkan image under the UI. |
 | `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
 | `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |

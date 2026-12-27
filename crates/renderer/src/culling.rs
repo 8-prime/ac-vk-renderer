@@ -30,7 +30,7 @@ const DRAW_SIZE: u32 = size_of::<vk::DrawIndexedIndirectCommand>() as u32;
 const BLOCK_SIZE: u64 = 20;
 const TOTALS: u64 = SELECTIONS as u64 * BUCKETS as u64;
 /// So many submissions may overlap without mixing their numbers.
-const READ_BACKS: u32 = 4;
+pub(crate) const READ_BACKS: u32 = 4;
 
 /// Matches `Constants` in scene.glsl.
 #[repr(C)]

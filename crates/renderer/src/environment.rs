@@ -18,11 +18,11 @@ use crate::frame::{Instance, MAX_PROBES, PROBE_GRID, ProbeTable, moving_box};
 use crate::lens::Lens;
 use crate::live::LiveCube;
 use crate::mirrors::{MAX_MIRRORS, Mirrors};
-use crate::model::upload_texture;
 use crate::passes::{Passes, Use};
 use crate::renderer::{Occlusion, Output, Settings};
 use crate::scene::{Lamp, Lamps, Light, Sky, Texture, Wind};
 use crate::storage::{Storage, descriptor_sets, set_layout};
+use crate::upload::upload_textures;
 use crate::view::{Layouts, Lighting, SceneView, ViewPipelines};
 use crate::volume::{GpuVolume, LightVolume, Relit};
 use crate::{Commands, Device, Image, ImageDesc, Result};
@@ -332,7 +332,9 @@ impl Environment {
             height: PART_SIZE as u32,
             levels: vec![reflected_parts().into()],
         };
-        let reflected_part = upload_texture(device, &mut Commands::new(device)?, &parts)?;
+        let mut commands = Commands::new(device)?;
+        let mut reflected_part = upload_textures(device, &mut commands, &[parts])?;
+        let reflected_part = reflected_part.pop().ok_or("no texture")?;
         let desc = ImageDesc {
             format: FORMAT,
             extent: vk::Extent2D {

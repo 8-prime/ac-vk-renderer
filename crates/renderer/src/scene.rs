@@ -458,7 +458,20 @@ pub enum Lens {
     Dashboard,
 }
 
-/// All lamps, and how much each kind of `Lens` shines, in the order of the enum.
+/// Which kinds of `Lens` of a model shine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lenses(pub(crate) u32);
+
+impl Lenses {
+    pub const NONE: Self = Self(0);
+    pub const ALL: Self = Self(0b11111);
+
+    pub fn with(self, lens: Lens) -> Self {
+        Self(self.0 | 1 << lens as u32)
+    }
+}
+
+/// All lamps, and how much each kind of `Lens` shines where it is on, in the order of the enum.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lamps {
     pub lamps: Vec<Lamp>,

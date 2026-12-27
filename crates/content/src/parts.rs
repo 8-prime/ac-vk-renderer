@@ -52,8 +52,8 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// Of all models in a car's directory.
-    pub fn read(directory: &Path) -> Result<Self> {
+    /// Of all models in a car's directory. Adds lines to a log for those that cannot be read.
+    pub fn read(directory: &Path, log: &mut Vec<String>) -> Result<Self> {
         let mut parts = Self::default();
         let entries = std::fs::read_dir(directory);
         let mut paths = Vec::new();
@@ -73,9 +73,13 @@ impl Parts {
         // For the same result each time.
         paths.sort();
         for path in paths {
-            let data = read(&path)?;
-            let model = Kn5::parse(&data).map_err(|e| format!("{}: {e}", path.display()))?;
-            parts.add(&model.root);
+            let mut read = || -> Result<()> {
+                parts.add(&Kn5::parse(&read(&path)?)?.root);
+                Ok(())
+            };
+            if let Err(error) = read() {
+                log.push(format!("{}: {error}", path.display()));
+            }
         }
         if parts.meshes.is_empty() {
             return Err(format!("no models in {}", directory.display()).into());

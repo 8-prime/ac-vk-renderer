@@ -148,18 +148,23 @@ impl SharedTexture {
     }
 }
 
-/// Creates a Vulkan device of our own on the adapter that a D3D11 device uses.
-pub fn vulkan_device(d3d11: &ID3D11Device) -> Result<Arc<Device>> {
+/// The adapter that a D3D11 device uses.
+pub fn adapter(d3d11: &ID3D11Device) -> Result<Adapter> {
     let desc = unsafe { d3d11.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
     let mut luid = [0; 8];
     luid[..4].copy_from_slice(&desc.AdapterLuid.LowPart.to_le_bytes());
     luid[4..].copy_from_slice(&desc.AdapterLuid.HighPart.to_le_bytes());
+    Ok(Adapter {
+        luid,
+        vendor: desc.VendorId,
+        device: desc.DeviceId,
+    })
+}
+
+/// Creates a Vulkan device of our own.
+pub fn vulkan_device(adapter: Adapter) -> Result<Arc<Device>> {
     Device::new(&DeviceOptions {
-        adapter: Some(Adapter {
-            luid,
-            vendor: desc.VendorId,
-            device: desc.DeviceId,
-        }),
+        adapter: Some(adapter),
         extensions: &[khr::external_memory_win32::NAME],
         validation: false,
         count_work: false,

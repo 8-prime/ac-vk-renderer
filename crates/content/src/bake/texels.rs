@@ -12,6 +12,8 @@ pub struct Small {
     width: usize,
     height: usize,
     texels: Vec<Vec4>,
+    /// The colour counts as much as it covers.
+    pub mean: Vec4,
 }
 
 impl Small {
@@ -27,23 +29,27 @@ impl Small {
         let (width, height) = size(level);
         let (width, height) = (width as usize, height as usize);
         let raw = read(texture.format, width, height, &texture.levels[level])?;
-        let texels = raw.into_iter().map(|[r, g, b, a]| {
-            let linear = |x: u8| {
-                let x = f32::from(x) / 255.0;
-                if !texture.color {
-                    x
-                } else if x <= 0.04045 {
-                    x / 12.92
-                } else {
-                    ((x + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            Vec4::new(linear(r), linear(g), linear(b), f32::from(a) / 255.0)
+        // Some textures only have their full size, so there may be millions.
+        let linear: [f32; 256] = std::array::from_fn(|x| {
+            let x = x as f32 / 255.0;
+            if !texture.color {
+                x
+            } else if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
         });
+        let texels = raw.into_iter().map(|[r, g, b, a]| {
+            let [r, g, b] = [r, g, b].map(|x| linear[usize::from(x)]);
+            Vec4::new(r, g, b, f32::from(a) / 255.0)
+        });
+        let texels: Vec<_> = texels.collect();
         Some(Self {
             width,
             height,
-            texels: texels.collect(),
+            mean: mean(&texels),
+            texels,
         })
     }
 
@@ -54,20 +60,18 @@ impl Small {
         let y = (part.y * self.height as f32) as usize;
         self.texels[y.min(self.height - 1) * self.width + x.min(self.width - 1)]
     }
+}
 
-    /// The colour counts as much as it covers.
-    pub fn mean(&self) -> Vec4 {
-        let sum: Vec4 = self
-            .texels
-            .iter()
-            .map(|t| (t.truncate() * t.w).extend(t.w))
-            .sum();
-        if sum.w <= 0.0 {
-            let colors: Vec3 = self.texels.iter().map(|t| t.truncate()).sum();
-            return (colors / self.texels.len() as f32).extend(0.0);
-        }
-        (sum.truncate() / sum.w).extend(sum.w / self.texels.len() as f32)
+fn mean(texels: &[Vec4]) -> Vec4 {
+    let sum: Vec4 = texels
+        .iter()
+        .map(|t| (t.truncate() * t.w).extend(t.w))
+        .sum();
+    if sum.w <= 0.0 {
+        let colors: Vec3 = texels.iter().map(|t| t.truncate()).sum();
+        return (colors / texels.len() as f32).extend(0.0);
     }
+    (sum.truncate() / sum.w).extend(sum.w / texels.len() as f32)
 }
 
 fn read(format: Format, width: usize, height: usize, data: &[u8]) -> Option<Vec<[u8; 4]>> {
@@ -205,7 +209,7 @@ mod tests {
         };
         let small = Small::new(&texture).unwrap();
         assert!((small.at(Vec2::new(-1.8, 7.0)).x - 0.5).abs() < 0.01);
-        let mean = small.mean();
+        let mean = small.mean;
         assert!((mean.x - 0.5).abs() < 0.01 && mean.w == 0.5);
     }
 }

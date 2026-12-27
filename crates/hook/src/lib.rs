@@ -32,5 +32,7 @@ mod swapchain;
 #[cfg(windows)]
 mod telemetry;
 #[cfg(windows)]
+mod times;
+#[cfg(windows)]
 mod vtable;
 pub mod watcher;

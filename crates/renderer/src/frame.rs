@@ -6,6 +6,7 @@ use glam::{Mat4, Vec3, Vec4};
 use crate::buffer::Plain;
 use crate::mirrors::{GpuMirror, MAX_MIRRORS};
 use crate::model::{Bounds, Model};
+use crate::scene::Lenses;
 
 /// Objects are culled in blocks of this size. Matches `BLOCK` in scene.glsl.
 pub(crate) const BLOCK: usize = 64;
@@ -32,6 +33,8 @@ pub struct Instance<'a> {
     pub transforms: &'a [Mat4],
     /// Never moves, so that captured reflections may show it.
     pub fixed: bool,
+    /// Which of its lamps are on.
+    pub lenses: Lenses,
 }
 
 /// A box around a thing that moves, whose shade no baked light can know. Matches `Blocker` in scene.glsl.
@@ -56,20 +59,8 @@ impl Blocker {
 
 /// The box around a thing that moves: from its middle, with its own axes, to the world, and half of its size.
 pub(crate) fn moving_box(instance: &Instance) -> Option<(Mat4, Vec3)> {
-    // As in the file, so that turning wheels do not change it. Else shade and reflections would tremble.
-    let transforms = instance.model.transforms();
-    let to_model = instance.model.to_world(&Mat4::IDENTITY, &transforms);
-    let start = (Vec3::MAX, Vec3::MIN);
-    let corners = instance
-        .model
-        .meshes()
-        .filter(|(_, item)| item.bucket != BLEND);
-    let (low, high) = corners.fold(start, |(low, high), (_, item)| {
-        let Bounds { center, half_size } = item.bounds.transformed(&to_model[item.node]);
-        (low.min(center - half_size), high.max(center + half_size))
-    });
-    let middle = instance.root * Mat4::from_translation((low + high) / 2.0);
-    (low.x < high.x).then_some((middle, (high - low) / 2.0))
+    let (middle, half_size) = instance.model.body_box()?;
+    Some((instance.root * Mat4::from_translation(middle), half_size))
 }
 
 /// Matches `View` in scene.glsl.
@@ -192,18 +183,20 @@ unsafe impl Plain for FrameData {}
 pub(crate) struct Object {
     pub transform: u32,
     pub mesh: u32,
-    /// 1 if it is not seen, but throws shadows.
-    pub hidden: u32,
+    /// `HIDDEN`, and the bits of `Lenses` above it.
+    pub flags: u32,
 }
 
 unsafe impl Plain for Object {}
 
 impl Object {
+    /// It is not seen, but throws shadows. Matches `HIDDEN` in scene.glsl.
+    const HIDDEN: u32 = 1;
     /// Fills up a block.
     const NONE: Self = Self {
         transform: 0,
         mesh: u32::MAX,
-        hidden: 0,
+        flags: 0,
     };
 }
 
@@ -217,7 +210,7 @@ pub(crate) struct Objects {
     pub first_block: [u32; BUCKETS + 1],
     /// Everything is within these corners.
     pub corners: (Vec3, Vec3),
-    /// Of the first things that move.
+    /// Of the first thing that moves, and of others that are close.
     pub blockers: [Blocker; MAX_BLOCKERS],
 }
 
@@ -233,11 +226,13 @@ impl Objects {
             let first = transforms.len();
             let to_world = instance.model.to_world(&instance.root, instance.transforms);
             transforms.extend(to_world.iter().map(rows));
+            let is_hidden = hide_moving && !instance.fixed;
+            let flags = (instance.lenses.0 * 2) | if is_hidden { Object::HIDDEN } else { 0 };
             for (mesh, item) in instance.model.meshes() {
                 let object = Object {
                     transform: (first + item.node) as u32,
                     mesh,
-                    hidden: u32::from(hide_moving && !instance.fixed),
+                    flags,
                 };
                 let Bounds { center, half_size } = item.bounds.transformed(&to_world[item.node]);
                 corners.0 = corners.0.min(center - half_size);
@@ -261,9 +256,16 @@ impl Objects {
         if corners.0.x > corners.1.x {
             corners = (eye, eye);
         }
+        // The first one also has the live reflections and the mirrors. Of the others, the closest matter most.
+        let mut moving: Vec<_> = instances.iter().filter(|i| !i.fixed).collect();
+        if let Some((_, others)) = moving.split_first_mut() {
+            let distance =
+                |instance: &Instance| instance.root.w_axis.truncate().distance_squared(eye);
+            others.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        }
         let mut blockers = [Blocker::default(); MAX_BLOCKERS];
-        let moving = instances.iter().filter(|instance| !instance.fixed);
-        for (entry, blocker) in blockers.iter_mut().zip(moving.filter_map(Blocker::new)) {
+        let moving = moving.into_iter().filter_map(Blocker::new);
+        for (entry, blocker) in blockers.iter_mut().zip(moving) {
             *entry = blocker;
         }
         Self {

@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 use acvk_bench::report::{Run, compare};
 use acvk_content::Result;
 use acvk_content::ai_line::AiLine;
+use acvk_content::cars::look;
 use acvk_content::world::{View as Scene, World, line_file};
 use acvk_renderer::ash::vk;
 use acvk_renderer::{
     Commands, Device, DeviceOptions, Image, ImageDesc, Occlusion, SceneRenderer, Settings,
 };
-use acvk_state::{Camera, Car, HEADLIGHTS, PRESENT, State, TRACK_LIGHTS};
+use acvk_state::{Camera, Car, HEADLIGHTS, Look, PRESENT, State, TRACK_LIGHTS};
 use glam::{Mat4, Vec3};
 
 const HELP: &str = "\
@@ -25,7 +26,9 @@ time, when it bakes the light of the track. The runs that the target is about ta
 --ac DIRECTORY       where AC is installed. Default: Steam's usual place, or assets/ac
 --track NAME         default: magione
 --layout NAME        of the track, if it has several
---car NAME           default: abarth500
+--car NAMES          default: abarth500. With commas between several: the others take turns
+--cars NUMBER        how many there are, each with another skin. The others are ahead of the first one and
+                     behind it, in two rows. Default: 1
 --size WIDTHxHEIGHT  default: 2560x1440
 --frames NUMBER      for each camera and setting. Default: 1200
 --runs NAMES         only these of the runs, with commas between them. Default: all of
@@ -71,7 +74,9 @@ struct Options {
     ac: PathBuf,
     track: String,
     layout: Option<String>,
-    car: String,
+    /// Never empty.
+    car: Vec<String>,
+    cars: usize,
     size: (u32, u32),
     frames: usize,
     pictures: usize,
@@ -138,7 +143,8 @@ fn options() -> Result<Option<Options>> {
         ac: PathBuf::new(),
         track: "magione".into(),
         layout: None,
-        car: "abarth500".into(),
+        car: vec!["abarth500".into()],
+        cars: 1,
         size: (2560, 1440),
         frames: 1200,
         pictures: 0,
@@ -165,7 +171,8 @@ fn options() -> Result<Option<Options>> {
             "--ac" => options.ac = value.into(),
             "--track" => options.track = value,
             "--layout" => options.layout = Some(value),
-            "--car" => options.car = value,
+            "--car" => options.car = value.split(',').map(Into::into).collect(),
+            "--cars" => options.cars = value.parse::<usize>()?.clamp(1, acvk_state::MAX_CARS),
             "--size" => {
                 let (width, height) = value.split_once('x').ok_or("--size WIDTHxHEIGHT")?;
                 options.size = (width.parse()?, height.parse()?);
@@ -221,7 +228,7 @@ enum View {
 
 /// The state in a frame. Depends on nothing else, so that all runs draw the same.
 fn state(
-    world: &World,
+    looks: &[Look],
     line: &AiLine,
     conditions: Conditions,
     view: View,
@@ -231,15 +238,34 @@ fn state(
     let parts = frames.div_ceil(part);
     let start = line.length() * (frame / part) as f32 / parts as f32;
     let distance = start + (frame % part) as f32 * STEP;
-    let place = line.at(distance) - Vec3::Y * LINE_HEIGHT;
-    let ahead = line.at(distance + 4.0) - line.at(distance - 4.0);
-    let heading = ahead.x.atan2(ahead.z);
-    let body = Mat4::from_translation(place) * Mat4::from_rotation_y(heading);
+    let on_line = |distance: f32| {
+        let place = line.at(distance) - Vec3::Y * LINE_HEIGHT;
+        let ahead = line.at(distance + 4.0) - line.at(distance - 4.0);
+        let heading = ahead.x.atan2(ahead.z);
+        Mat4::from_translation(place) * Mat4::from_rotation_y(heading)
+    };
+    let body = on_line(distance);
     let (eye, target, fov) = match view {
         View::Chase => (Vec3::new(0., 1.9, -5.5), Vec3::new(0., 0.9, 3.), 55_f32),
         // The driver sits on the left, which is +x.
         View::Cockpit => (Vec3::new(0.33, 1.12, -0.25), Vec3::new(0.3, 1., 2.), 60.),
     };
+    let cars = looks.iter().enumerate().map(|(i, look)| {
+        // 8 m apart: one ahead, one behind, the next one ahead of the first one and so on.
+        let side = if i % 4 < 2 { 0.0 } else { 3.0 };
+        let along = i.div_ceil(2) as f32 * if i % 2 == 1 { 8.0 } else { -8.0 };
+        let body = match i {
+            0 => body,
+            _ => on_line(distance + along) * Mat4::from_translation(Vec3::X * side),
+        };
+        Car {
+            flags: PRESENT | if conditions.night { HEADLIGHTS } else { 0 },
+            body: body.to_cols_array(),
+            look: *look,
+            // The wheels are where the model has them.
+            ..Car::EMPTY
+        }
+    });
     State {
         frame: frame as u32,
         time: frame as f32 / 60.0,
@@ -250,10 +276,7 @@ fn state(
             fov: fov.to_radians(),
         },
         focused: Some(0),
-        cars: vec![Car {
-            flags: PRESENT | if conditions.night { HEADLIGHTS } else { 0 },
-            ..world.parked_car(body)
-        }],
+        cars: cars.collect(),
         sun: if conditions.night {
             [0.3, -0.4, 0.5]
         } else {
@@ -262,6 +285,23 @@ fn state(
         wetness: conditions.wetness,
         lights: if conditions.night { TRACK_LIGHTS } else { 0 },
     }
+}
+
+/// The cars take turns, and each one's skins do.
+fn looks(cars: &Path, options: &Options) -> Result<Vec<Look>> {
+    let looks = (0..options.cars).map(|i| {
+        let names = &options.car;
+        let car = cars.join(&names[i % names.len()]);
+        let mut skins = Vec::new();
+        for entry in std::fs::read_dir(car.join("skins")).into_iter().flatten() {
+            skins.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        skins.sort();
+        // The first car has the paint in its model, as before there were others.
+        let turn = (i / names.len()).checked_rem(skins.len()).filter(|_| i > 0);
+        look(&car, turn.map(|turn| &*skins[turn]))
+    });
+    looks.collect()
 }
 
 fn set_conditions(renderer: &mut SceneRenderer, scene: &Scene) {
@@ -274,6 +314,7 @@ struct Bench {
     device: std::sync::Arc<Device>,
     extent: vk::Extent2D,
     line: AiLine,
+    looks: Vec<Look>,
     frames: usize,
     conditions: Conditions,
     work: bool,
@@ -315,7 +356,14 @@ impl Bench {
             }
             // The warm-up shows the last part of the path.
             let frame = (i + self.frames * warm_up - warm_up) % self.frames;
-            let state = state(world, &self.line, self.conditions, view, frame, self.path());
+            let state = state(
+                &self.looks,
+                &self.line,
+                self.conditions,
+                view,
+                frame,
+                self.path(),
+            );
             let recording = Instant::now();
             let scene = world.view(&state);
             set_conditions(renderer, &scene);
@@ -343,7 +391,7 @@ impl Bench {
         let mut commands = Commands::new(&self.device)?;
         let count = renderer.missing_probes().min(most);
         let state = state(
-            world,
+            &self.looks,
             &self.line,
             self.conditions,
             View::Chase,
@@ -378,7 +426,14 @@ impl Bench {
     ) -> Result<()> {
         let image = self.image()?;
         let mut commands = Commands::new(&self.device)?;
-        let state = state(world, &self.line, self.conditions, view, frame, self.path());
+        let state = state(
+            &self.looks,
+            &self.line,
+            self.conditions,
+            view,
+            frame,
+            self.path(),
+        );
         let scene = world.view(&state);
         set_conditions(renderer, &scene);
         commands.submit(|c| {
@@ -412,7 +467,7 @@ fn main() -> Result<()> {
     };
     let content = options.ac.join("content");
     let track = content.join("tracks").join(&options.track);
-    let car = content.join("cars").join(&options.car);
+    let cars = content.join("cars");
     let layout = options.layout.as_deref();
     let path = line_file(&track, layout);
     let line = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -428,6 +483,7 @@ fn main() -> Result<()> {
         frames: options.frames,
         work: options.work,
         line,
+        looks: looks(&cars, &options)?,
         device,
     };
 
@@ -438,8 +494,9 @@ fn main() -> Result<()> {
     }
     writeln!(
         report,
-        "{} on {} {}, {width}x{height}, {} frames per run",
-        options.car,
+        "{} {} on {} {}, {width}x{height}, {} frames per run",
+        options.cars,
+        options.car.join(" "),
         options.track,
         layout.unwrap_or_default(),
         options.frames
@@ -458,7 +515,7 @@ fn main() -> Result<()> {
         };
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
-        let (mut world, _) = World::load(&mut renderer, &track, layout, &car, None)?;
+        let (mut world, _) = World::load_all(&mut renderer, &track, layout, &cars, &bench.looks)?;
         bench.capture(&mut renderer, &mut world, options.reflections)?;
         for frame in 0..options.pictures {
             let path = options.output.with_extension(format!("{frame:04}.png"));
@@ -477,7 +534,7 @@ fn main() -> Result<()> {
         let start = Instant::now();
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
-        let (mut world, log) = World::load(&mut renderer, &track, layout, &car, None)?;
+        let (mut world, log) = World::load_all(&mut renderer, &track, layout, &cars, &bench.looks)?;
         if totals.is_empty() {
             for line in log {
                 writeln!(report, "{line}")?;
