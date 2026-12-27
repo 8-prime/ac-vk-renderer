@@ -195,6 +195,8 @@ pub(crate) struct Mirrors {
     jobs: Vec<Job>,
     /// Where the driver's eye is in the car. Known as soon as a camera was there.
     driver: Option<Vec3>,
+    /// The model of the last frame's car, and where it was.
+    car: Option<(u32, Vec3)>,
     to_car: [Vec4; 3],
 }
 
@@ -275,6 +277,14 @@ impl Mirrors {
         let glasses = &glasses[..glasses.len().min(MAX_MIRRORS)];
         if glasses.is_empty() {
             return;
+        }
+        // Nothing of another car is of use, nor of the same one in another place.
+        let now = (car.model.number(), car.root.w_axis.truncate());
+        let same = |(model, place): (u32, Vec3)| model == now.0 && place.distance(now.1) < 20.0;
+        if !self.car.replace(now).is_some_and(same) {
+            self.driver = None;
+            let mirrors = self.mirrors.iter_mut();
+            mirrors.for_each(|mirror| mirror.shown = GpuMirror::default());
         }
         let to_car = car.root.inverse();
         self.to_car = rows(&to_car);

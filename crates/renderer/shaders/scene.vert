@@ -37,7 +37,7 @@ void main() {
     out_normal = transform_vector(to_world, normal);
     out_tangent = transform_vector(to_world, tangent);
     out_uv = uv;
-    out_material = frame.meshes.at[object.mesh].material;
+    out_material = frame.meshes.at[object.mesh].material | object.flags / LENS_ON << MATERIAL_BITS;
     out_now = vec3(0.0, 0.0, 1.0);
     out_before = out_now;
     if (frame.temporal != 0) {

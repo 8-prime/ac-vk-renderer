@@ -14,7 +14,7 @@ use crate::scene::{Camera, Lamps, Light, Wind};
 use crate::storage::Storage;
 use crate::view::{SceneView, ViewPipelines};
 use crate::volume::LightVolume;
-use crate::{Device, Image, Result};
+use crate::{Device, Image, Result, Uploader};
 
 /// Trades quality for speed.
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +104,7 @@ pub struct SceneRenderer {
     environment: Environment,
     timer: Timer,
     wind: Wind,
+    format: vk::Format,
 }
 
 impl SceneRenderer {
@@ -127,8 +128,27 @@ impl SceneRenderer {
             environment,
             timer: Timer::new(device)?,
             wind: Wind::default(),
+            format,
             storage,
         })
+    }
+
+    /// Loads models for this renderer, also in other threads and while it draws.
+    pub fn uploader(&self) -> Uploader {
+        Uploader::new(&self.device, &self.storage)
+    }
+
+    pub fn device(&self) -> &Arc<Device> {
+        &self.device
+    }
+
+    /// Of the images that it draws into.
+    pub fn format(&self) -> vk::Format {
+        self.format
+    }
+
+    pub fn extent(&self) -> vk::Extent2D {
+        self.view.extent()
     }
 
     /// For images of another size from now on. Waits until the GPU is idle.
@@ -208,7 +228,7 @@ impl SceneRenderer {
 
     /// Replaces the whole image, which must have the renderer's format and size. It ends in the
     /// `GENERAL` layout and, if `shared`, is released to the other API. The models must live
-    /// until the commands are done. No model may be added between recording and submitting.
+    /// until the commands are done.
     pub fn record(
         &mut self,
         commands: vk::CommandBuffer,
@@ -221,6 +241,7 @@ impl SceneRenderer {
         if image.extent != self.view.extent() {
             return Err("the image does not have the renderer's size".into());
         }
+        self.storage.begin_frame();
         let device = self.device.clone();
         let aspect = image.extent.width as f32 / image.extent.height as f32;
         let lens = Lens::of(camera, aspect);
