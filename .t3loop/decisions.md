@@ -414,3 +414,12 @@ Context: The user ran the benchmark of M11 twice on the RTX 4070 Super. Mean GPU
 
 Decision: The target of D-040 is met in all runs. No more tuning in M11; `leaf_size` stays at 5.
 Consequences: The user sent means only, so peaks (95 % and worst) after M11 are not known here.
+
+## D-046: A grade before the tone curve, and roads by the classes of the CIE
+Date: 2026-12-27
+Status: accepted
+Context: The user found the look natural but dull, graffiti too dark, and the road's texture gone in the glare of a low sun.
+Decision: `graded` in `tone.glsl` brightens sunlit things more than shaded ones and makes colours 18 % stronger. That is taste. The
+light before it stays physical, and is what is compared with Blender. The gloss of asphalt is scaled to the same mean on all
+tracks, so that its glare is that of class R3. Paint on roads is brightened to 55 %. Kerbs and concrete are matt, by name.
+Consequences: Baked light is made again once per track, as colours of the ground have changed. Pictures are in `out/tone-and-roads/`.

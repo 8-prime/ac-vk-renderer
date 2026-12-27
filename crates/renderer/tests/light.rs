@@ -97,7 +97,18 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
     }
 }
 
-/// Undoes the curve and the encoding of the picture: the light times the exposure. Not for the dark
+/// How much `graded` in tone.glsl brightens a light, and how much stronger it makes its colour.
+fn grade(light: f32) -> (f32, f32) {
+    let smoothstep = |low: f32, high: f32, x: f32| {
+        let t = ((x - low) / (high - low)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let part = smoothstep(-4.322, -1.322, light.log2());
+    let color = 1.18 - 0.18 * smoothstep(0.4, 1.5, light);
+    (1.2 + (1.42 - 1.2) * part, color)
+}
+
+/// Undoes the grade, the curve and the encoding of the picture: the light times the exposure. Not for the dark
 /// start of the curve.
 fn linear(picture: &Picture, x: u32, y: u32) -> Vec3 {
     let decode = |value: u8| {
@@ -112,7 +123,20 @@ fn linear(picture: &Picture, x: u32, y: u32) -> Vec3 {
             END - (1. - END) * ((1. - light) / (1. - END)).ln()
         }
     };
-    Vec3::from(picture.pixel(x, y).map(decode))
+    let graded = Vec3::from(picture.pixel(x, y).map(decode));
+    let bright = graded.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    // More light is always brighter, so halving finds it.
+    let (mut low, mut high) = (0., bright);
+    for _ in 0..30 {
+        let middle = 0.5 * (low + high);
+        if middle * grade(middle).0 < bright {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let (gain, color) = grade(low);
+    low + (graded / gain - low) / color
 }
 
 /// A white surface in even light sends back all of it, whatever it is made of. So it cannot be seen

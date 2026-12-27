@@ -32,6 +32,8 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Exposure** follows from the place of the sun and the lamps around the camera, not from the picture. So it needs no earlier frame.
   In a wood, the light volume says how much of sky and sun reaches the road around the camera, and the picture gets up to 1.8 stops
   brighter (`Shade` in `crates/content/src/world.rs`). Without a volume, the light is that of an open field, and it stays as it is.
+- **Tone** (`tone.glsl`): before the curve, `graded` brightens what is in the sun by 1.42 and what is in the shade by 1.2, and
+  makes colours 18 % stronger. That is taste, not physics: the light before it is what is compared with Blender.
 - **Reflections** (`environment.rs`): cubes of 128 pixels at up to 63 places, about 40 m apart along AC's own
   line. A point blends the closest three. They show the track, not cars. One side is captured per
   frame, nearest first, so all of Magione takes 366 frames. Until then, surfaces reflect the sky.
@@ -138,6 +140,7 @@ with ours and with Cycles, and puts both side by side. The `export` example writ
 materials, and our sun and sky. `scripts/reference.py` turns them into a Blender scene. `truth.exr` has diffuse and glossy
 light apart, which shows what part is wrong. Good to know:
 
+- `DEVICE=GPU` renders on the graphics card, which is much faster. It crashed on one view of Magione, where the processor is needed.
 - It does not test the sky, the haze and the tone curve, which are ours in both.
 - Glass and dust on the inside of windows are not the same: ours have one side only.
 - Our shading of far leaves is made to look like many leaves, theirs is what single large leaves give.

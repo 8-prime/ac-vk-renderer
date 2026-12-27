@@ -73,6 +73,9 @@ pub(crate) struct GpuMaterial {
     pub detail_scale: f32,
     pub flags: u32,
     pub porosity: f32,
+    pub gloss: f32,
+    /// The vectors start at multiples of 8 bytes.
+    pub unused: u32,
     pub layer_scales: [Vec2; 4],
     pub detail_normal_scale: Vec2,
     pub maps: [u32; 10],
@@ -138,7 +141,7 @@ pub(crate) struct Parts {
 impl Storage {
     pub fn new(device: &Arc<Device>) -> Result<Arc<Self>> {
         let raw = &device.raw;
-        let anisotropy = device.max_anisotropy.min(8.0);
+        let anisotropy = device.max_anisotropy.min(16.0);
         let info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
             .min_filter(vk::Filter::LINEAR)

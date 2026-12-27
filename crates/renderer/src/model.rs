@@ -421,6 +421,8 @@ fn gpu_material(material: &Material, textures: &[SharedTexture]) -> GpuMaterial 
         translucency: material.translucency,
         leaves: material.leaves,
         porosity: material.porosity,
+        gloss: material.gloss,
+        unused: 0,
         emissive: material.emissive,
         alpha_ref: material.alpha_ref,
         detail_scale: material.detail_scale,

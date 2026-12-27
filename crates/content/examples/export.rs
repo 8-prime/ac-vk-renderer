@@ -133,7 +133,7 @@ impl Scene {
                 line,
                 "{{\"surface\":\"{surface}\",\"alpha_ref\":{},\"diffuse\":{},\"normal\":{},\"detail\":{},\
                  \"detail_scale\":{},\"detail_normal\":{},\"detail_normal_scale\":[{},{}],\"shine\":{},\
-                 \"color\":{},\"metallic\":{},\"metal_gain\":{},\"roughness\":{},\"reflectance\":{},\
+                 \"color\":{},\"metallic\":{},\"metal_gain\":{},\"roughness\":{},\"gloss\":{},\"reflectance\":{},\
                  \"coat\":{},\"coat_roughness\":{},\"translucency\":{},\"foliage\":{},\"glass\":{},\
                  \"emissive\":{}",
                 m.alpha_ref,
@@ -149,6 +149,7 @@ impl Scene {
                 m.metallic,
                 m.metal_gain,
                 m.roughness,
+                m.gloss,
                 m.reflectance,
                 m.coat,
                 m.coat_roughness,
@@ -353,6 +354,7 @@ fn main() -> Result<()> {
     let directory = PathBuf::from(args.next().ok_or("no output directory")?);
     std::fs::create_dir_all(&directory)?;
     let (mut car, mut track, mut skin) = (None, None, None);
+    let mut layout: Option<String> = None;
     let (mut eye, mut target, mut at) = (Vec3::new(3., 1.5, 4.), Vec3::Y * 0.6, Vec3::ZERO);
     let (mut fov, mut heading) = (45.0_f32, 0.0_f32);
     let mut sun = Vec3::new(0.4, 0.6, 0.3);
@@ -360,6 +362,7 @@ fn main() -> Result<()> {
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
         match &*name {
             "--car" => car = Some(value),
+            "--layout" => layout = Some(value),
             "--skin" => skin = Some(value),
             "--track" => track = Some(value),
             "--eye" => eye = vector(&value)?,
@@ -379,7 +382,7 @@ fn main() -> Result<()> {
     };
 
     if let Some(track) = &track {
-        let files = Files::track(Path::new(track), None)?;
+        let files = Files::track(Path::new(track), layout.as_deref())?;
         let pictures = Pictures::load();
         let data = files.track_with_plants(&pictures)?;
         let model = &data.model;

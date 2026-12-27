@@ -9,11 +9,12 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture};
-use glam::{EulerRot, Mat4, Vec2, Vec3};
+use glam::{EulerRot, Mat4, Vec2, Vec3, Vec4};
 
 use crate::bake::texels::Small;
 use crate::kn5::{self, Blend, Kind, Kn5, Material, Mesh, Node};
 use crate::lamps::{self, MastRule};
+use crate::materials::Mean;
 use crate::plants::cards::{self, Card, PlacedTree, Shown, TreeRule};
 use crate::plants::{Pictures, Species, forest, grass, texture_hash};
 use crate::rails::{self, RailRule, Strip, Version};
@@ -660,10 +661,14 @@ impl<'a> Builder<'a> {
         } else {
             1.0
         };
+        // Paint on the road has the bumps of the asphalt below it.
+        let repeated = shader.ends_with("_UVMult") && value("normalMult") > 0.0;
         // Finer bumps on top of the others: the grain of asphalt and of gravel.
         let (detail_normal, detail_normal_scale) = if shader.starts_with("ksMultilayer") {
             let scale = material.property("detailNMMult");
             ("txDetailNM", scale.map_or(Vec2::ZERO, |p| p.vec2.into()))
+        } else if repeated {
+            ("txNormal", Vec2::splat(value("normalMult")))
         } else {
             ("txNormalDetail", Vec2::splat(value("detailUVMultiplier")))
         };
@@ -674,7 +679,7 @@ impl<'a> Builder<'a> {
                 limit => limit,
             },
             diffuse_map: map("txDiffuse", COLOR),
-            normal_map: if dents {
+            normal_map: if dents || repeated {
                 None
             } else {
                 map("txNormal", NUMBERS)
@@ -687,25 +692,38 @@ impl<'a> Builder<'a> {
             layers,
             ..Default::default()
         };
-        let ground = (result.layers.as_ref())
-            .filter(|layers| layers.projection == Projection::Top)
-            .and_then(|layers| self.mean_color(result.diffuse_map?, layers));
-        materials::describe(material, gain, ground, &mut result);
+        // Only what is on the ground needs it.
+        let layered = (result.layers.as_ref()).map(|layers| layers.projection == Projection::Top);
+        let mean = (layered.unwrap_or(surface != Surface::Opaque) || shader == "ksPerPixel")
+            .then(|| self.mean(&result))
+            .flatten();
+        materials::describe(material, gain, mean, &mut result);
         result
     }
 
-    /// What the shader makes of the textures, where they are not black.
-    fn mean_color(&self, diffuse: usize, layers: &Layers) -> Option<Vec3> {
+    /// What the shader makes of the textures.
+    fn mean(&self, material: &scene::Material) -> Option<Mean> {
         let small = |map: usize| Small::new(&self.model.textures[map]);
-        let mean = |map| Some(small(map)?.plain_mean);
-        let mask = mean(layers.mask)?;
-        let mut sum = Vec3::ZERO;
-        for (i, map) in layers.maps.iter().enumerate() {
-            if let Some(map) = map {
-                sum += mean(*map)?.truncate() * mask[i];
+        let mut sum = Vec4::ONE;
+        if let Some(layers) = &material.layers {
+            let mask = small(layers.mask)?.plain_mean;
+            sum = Vec4::ZERO;
+            for (i, map) in layers.maps.iter().enumerate() {
+                if let Some(map) = map {
+                    sum += small(*map)?.plain_mean * mask[i];
+                }
             }
         }
-        Some(small(diffuse)?.bright_mean() * sum)
+        let diffuse = small(material.diffuse_map?)?;
+        let color = match material.surface {
+            Surface::Opaque => diffuse.bright_mean(),
+            // Clear parts have any colour.
+            _ => diffuse.mean.truncate(),
+        };
+        Some(Mean {
+            color: color * sum.truncate(),
+            alpha: diffuse.plain_mean.w * sum.w,
+        })
     }
 
     fn texture(

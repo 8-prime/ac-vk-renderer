@@ -94,6 +94,9 @@ struct Material {
     uint flags;
     // How much water it soaks up, from 0 to 1. 0 for things that rain does not change.
     float porosity;
+    // A factor for the gloss in the alpha channel.
+    float gloss;
+    uint unused;
     vec2 layer_scales[4];
     vec2 detail_normal_scale;
     // Diffuse, normal, detail, layer mask, the four layers, gloss and reflection, detail normal.

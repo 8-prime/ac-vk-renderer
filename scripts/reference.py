@@ -10,6 +10,7 @@ are ours, as they are not what is compared. Fine noise that stays is light that 
 
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -120,14 +121,17 @@ def make_material(number, m):
         parts = n.add("ShaderNodeSeparateColor", {0: mask})
         weights = [*parts.outputs[:3], last]
         total = (0, 0, 0)
+        shine = 0.0
         for entry, scale, weight in zip(layers["maps"], layers["scales"], weights):
-            layer = sample(entry, scaled(at, scale))[0] if entry else (1, 1, 1)
+            layer, layer_alpha = sample(entry, scaled(at, scale)) if entry else ((1, 1, 1), 1.0)
+            shine = n.math("MULTIPLY_ADD", layer_alpha, weight, shine)
             total = n.vector("ADD", total, n.vector("MULTIPLY", layer, weight))
         color = n.vector("MULTIPLY", color, total)
+        alpha = n.math("MULTIPLY", alpha, shine)
 
     # What scene.frag makes of the maps.
     opaque = m["surface"] == "opaque"
-    gloss = reflects = alpha if opaque and not m["detail"] and not m["foliage"] else 1.0
+    gloss = reflects = n.math("MULTIPLY", alpha, m["gloss"], clamp=True) if opaque and not m["detail"] and not m["foliage"] else 1.0
     coat = m["coat"]
     if m["shine"]:
         parts = n.add("ShaderNodeSeparateColor", {0: sample(m["shine"])[0]})
@@ -285,6 +289,14 @@ scene.camera = thing
 scene.render.engine = "CYCLES"
 cycles = scene.cycles
 cycles.device = "CPU"
+# DEVICE=GPU is much faster on NVIDIA's cards, if the scene fits into their memory.
+if os.environ.get("DEVICE") == "GPU":
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    preferences.compute_device_type = "OPTIX"
+    preferences.get_devices()
+    for device in preferences.devices:
+        device.use = device.type == "OPTIX"
+    cycles.device = "GPU"
 cycles.samples = samples
 cycles.use_adaptive_sampling = False
 cycles.use_denoising = False
@@ -355,9 +367,22 @@ behind = sky[np.minimum((v * sky_height).astype(int), sky_height - 1), (u * sky_
 light = np.where(hit[..., None], light * left + behind * (1 - left), light)
 
 
-# The curve of tone.glsl.
+# What tone.glsl does.
+def smoothstep(low, high, x):
+    t = np.clip((x - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def graded(x):
+    light = np.maximum(x @ np.array([0.2126, 0.7152, 0.0722]), 1e-5)[..., None]
+    color = 1.18 - 0.18 * smoothstep(0.4, 1.5, light)
+    part = smoothstep(-4.322, -1.322, np.log2(light))
+    return np.maximum(light + (x - light) * color, 0) * (1.2 + (1.42 - 1.2) * part)
+
+
 def tone_map(x):
-    start, length, black = 0.22, 0.4, 1.33
+    x = graded(x)
+    start, length, black = 0.22, 0.4, 1.25
     line = (1 - start) * length
     end = start + line
     toe = start * (x / start) ** black

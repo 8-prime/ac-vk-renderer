@@ -242,6 +242,8 @@ pub struct Material {
     pub metal_gain: f32,
     /// From 0, a mirror, to 1.
     pub roughness: f32,
+    /// Multiplies the gloss in the alpha channel of the diffuse map and the layers. Files use very different ranges.
+    pub gloss: f32,
     /// What a surface that is no metal mirrors when seen from the front. 0.04 for most things.
     pub reflectance: f32,
     /// How much clear lacquer there is over the surface.
@@ -330,6 +332,7 @@ impl Material {
         metallic: 0.0,
         metal_gain: 1.0,
         roughness: 0.8,
+        gloss: 1.0,
         reflectance: 0.04,
         coat: 0.0,
         coat_roughness: 0.1,

@@ -57,6 +57,8 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 | Alloy   | `cerchi`, `rim_`                                         | half metallic, thin lacquer             |
 | Chrome, mirror | `cromat`, `chrome`, `specchi`, `mirror`           | smooth metal                            |
 | Rubber  | `ksTyres`, `gomma`, `tyre`                               | rough, dark reflections                 |
+| Marking | `whiteline`, `yellowline`, `graffiti`, `scritt`, and `line` if blended | paint on the road, see below |
+| Concrete | `curb`, `kerb`, `concrete`, `karussell`                 | rough, hardly shines at flat angles     |
 | Asphalt | `ksMultilayer_fresnel_nm`, `asphalt`                     | rough, shines at flat angles            |
 | Ground  | other `ksMultilayer*`, and `_fresnel_nm` if it has the colour of grass or soil | matt              |
 | Foliage | what is left of `ksTree`, `ksGrass`, cut-outs with `tree` or `grass`     | lit as leaves that point everywhere     |
@@ -68,10 +70,19 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 - `txMaps`: red and blue say how much is reflected, green is the gloss, and blue scales the lacquer. Without
   it, opaque surfaces have their gloss in the alpha of `txDiffuse`, except where paint uses it. Less
   gloss is rougher, as if it scaled the exponent.
+- **Roads:** the gloss of asphalt is its texture's alpha times that of the layers, and only its differences are used: the
+  mean is scaled to 0.5 (`Material::gloss`). The numbers of AC are so small on some tracks that all of the road would be as
+  rough as can be, and against a low sun its grain vanished in one even glare. A roughness of about 0.8 at the mean gives the
+  glare of usual worn asphalt, class R3 of the CIE: the ratio of light sent back at a flat angle and straight up is 1.1 there.
+  Matt concrete is R1 (0.25), at a roughness of about 1.
+- **Paint on roads:** AC's constants make graffiti and lines reflect only 14 to 50 % of the light. They are brightened so that
+  the paint reflects about 55 %, and what was darker than others stays a bit darker (`lift_paint` in `materials.rs`).
 - Strongly coloured parts of metal are taken to be painted, such as the orange ends of guardrails.
 - `txNormal` is a tangent-space normal map with green pointing down in the texture. It is ignored
   for `*_damage*` shaders, where it holds the dents of a damaged car. `txNormalDetail` and `txDetailNM`
   add finer bumps.
+- Shaders that end in `_UVMult` repeat `txNormal` `normalMult` times. Read once across the mesh, it gave the graffiti of the
+  Nordschleife large blue patches.
 - Trees, grass and guardrails are replaced by models where [assets.md](assets.md) says so.
 - Shadows, sky and reflections are described in [renderer.md](renderer.md).
 

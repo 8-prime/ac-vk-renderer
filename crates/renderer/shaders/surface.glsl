@@ -180,6 +180,8 @@ struct Surface {
     bool leaves;
     // 1 for blades of grass, and less far away, where they turn into the ground.
     float grass;
+    // The part of the mirrored light that nothing next to it is in the way of.
+    float free;
 };
 
 // How much of an even light is mirrored, and how much of it is left for the matt part. Light that
@@ -403,7 +405,7 @@ void add_lamps(inout Shine result, Surface s, float outdoors, float occlusion, v
                     max(s.coat_roughness, 0.09));
             }
             // Leaves shade each other, which no shadow map of most lamps knows. Else trees would look frosted.
-            float open = s.leaves || s.translucency > 0.0 ? 0.15 : 1.0 - 0.75 * s.grass;
+            float open = s.leaves || s.translucency > 0.0 ? 0.15 : s.free;
             result.mirrored += mirrored * light * lit * open;
         }
     }
@@ -442,8 +444,7 @@ Shine shine(Surface s, vec3 to_sun, vec3 sun, float occlusion, float outdoors, A
     result.matt = s.color * rest * (around + from_front / PI * sun);
     result.mirrored = once * seen + often * around
         + sun_highlight(s.n, s.to_eye, to_sun, s.reflectance, s.roughness) * sun;
-    // Blades stand in the way of what others mirror.
-    result.mirrored *= 1.0 - 0.75 * s.grass;
+    result.mirrored *= s.free;
 
     if (s.coat > 0.0) {
         nv = clamp(dot(s.coat_normal, s.to_eye), 0.0, 1.0);
@@ -633,7 +634,7 @@ void main() {
 
     // How smooth the surface is and how much it reflects, as parts of what the material says.
     // Opaque surfaces have this in the alpha channel, unless paint uses it.
-    float gloss = GLOSS_IN_ALPHA && !detail ? color.a : 1.0;
+    float gloss = GLOSS_IN_ALPHA && !detail ? min(color.a * material.gloss, 1.0) : 1.0;
     float reflects = gloss;
     float coat = material.coat;
     if ((material.flags & SHINE_MAP) != 0) {
@@ -653,6 +654,8 @@ void main() {
     // Only leaves know a way out of a crown.
     bool blade = (material.flags & FOLIAGE) != 0 && dot(vertex_tangent, vertex_tangent) < 1e-6;
     s.grass = blade ? 1.0 - smoothstep(0.3, 1.0, distance(position, frame.eye.xyz) / frame.grass_reach) : 0.0;
+    // Blades stand in the way of what others mirror. Fits pictures from a path tracer with a low sun behind the grass.
+    s.free = blade ? 0.06 : 1.0;
 
     float highest = max(max(color.r, color.g), color.b);
     float lowest = min(min(color.r, color.g), color.b);

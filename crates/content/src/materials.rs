@@ -24,6 +24,10 @@ enum Kind {
     Glass,
     Rubber,
     Asphalt,
+    /// Lines, words and numbers painted on the road.
+    Marking,
+    /// Also that of kerbs, with paint on it.
+    Concrete,
     /// Grass seen from above, earth, sand, concrete.
     Ground,
     Foliage,
@@ -32,7 +36,7 @@ enum Kind {
 
 /// Parts of materials' names, in lower case, in English and in the Italian of AC's own cars. The first
 /// match counts. Only names that hardly ever mean something else belong here.
-const NAMES: [(&str, Kind); 29] = [
+const NAMES: [(&str, Kind); 37] = [
     ("guardrail", Kind::Steel),
     ("guard_rail", Kind::Steel),
     ("armco", Kind::Steel),
@@ -58,16 +62,28 @@ const NAMES: [(&str, Kind); 29] = [
     ("cintura", Kind::Cloth),
     ("tappeto", Kind::Cloth),
     ("carpet", Kind::Cloth),
+    ("whiteline", Kind::Marking),
+    ("yellowline", Kind::Marking),
+    ("graffiti", Kind::Marking),
+    ("scritt", Kind::Marking),
+    ("curb", Kind::Concrete),
+    ("kerb", Kind::Concrete),
+    ("concrete", Kind::Concrete),
+    ("karussell", Kind::Concrete),
     ("asphalt", Kind::Asphalt),
     ("tarmac", Kind::Asphalt),
     ("tree", Kind::Foliage),
     ("grass", Kind::Foliage),
 ];
 
-fn kind(material: &kn5::Material, surface: Surface, ground: Option<Vec3>) -> Kind {
+fn kind(material: &kn5::Material, surface: Surface, mean: Option<Mean>) -> Kind {
     let shader = &*material.shader;
     let name = material.name.to_lowercase();
     let by_name = || {
+        // As a word of its own, as there are lines of trees too.
+        if surface == Surface::Blend && name.split([' ', '_', '-']).any(|word| word == "line") {
+            return Kind::Marking;
+        }
         let mut rules = NAMES.iter();
         rules
             .find(|(part, _)| name.contains(part))
@@ -80,7 +96,8 @@ fn kind(material: &kn5::Material, surface: Surface, ground: Option<Vec3>) -> Kin
         "ksBrakeDisc" => Kind::Metal,
         // Made for asphalt, but some tracks use it for all of the ground. Grass and soil have little blue. Painted
         // asphalt may have, too, but is red then.
-        "ksMultilayer_fresnel_nm" => match ground {
+        "ksMultilayer_fresnel_nm" => match mean.map(|mean| mean.color) {
+            _ if by_name() == Kind::Concrete => Kind::Concrete,
             Some(c) if c.z < 0.7 * c.y && c.y > 0.7 * c.x => Kind::Ground,
             _ => Kind::Asphalt,
         },
@@ -113,16 +130,32 @@ fn lift(reflected: Vec3) -> f32 {
     (LEAST / reflected.max(1e-3)).max(1.0).powf(0.75)
 }
 
-/// Sets how `result` reflects light. `gain` is a factor that the shader applies to the colour. `ground` is the mean
-/// colour of the textures, for materials that lie on the ground.
+/// A factor for paint on the road, of which this part of the light is reflected by its strongest colour. New white paint
+/// reflects about 80 % of the light, and old one half of it. AC's files say 14 % on the Nordschleife.
+fn lift_paint(reflected: Vec3) -> f32 {
+    const USUAL: f32 = 0.55;
+    (USUAL / reflected.max_element().max(1e-3))
+        .clamp(1.0, 6.0)
+        .powf(0.75)
+}
+
+/// What the textures of a material are like on average, where they are not black.
+#[derive(Clone, Copy)]
+pub(crate) struct Mean {
+    pub color: Vec3,
+    pub alpha: f32,
+}
+
+/// Sets how `result` reflects light. `gain` is a factor that the shader applies to the colour. `mean` is needed for
+/// materials that lie on the ground.
 pub(crate) fn describe(
     material: &kn5::Material,
     gain: f32,
-    ground: Option<Vec3>,
+    mean: Option<Mean>,
     result: &mut Material,
 ) {
     let value = |name| material.property(name).map_or(0.0, |p| p.scalar);
-    let kind = kind(material, result.surface, ground);
+    let kind = kind(material, result.surface, mean);
 
     // The constants were tuned by eye, for colours that are not linear. 0.4 for both is what most
     // materials have, and stands for the colour as it is in the texture.
@@ -130,7 +163,13 @@ pub(crate) fn describe(
     // Textures are brighter than things really are.
     const REAL: f32 = 0.7;
     result.color = REAL * brightness.powf(2.2);
-    result.color *= ground.map_or(1.0, |mean| lift(mean * result.color));
+    if let Some(mean) = mean.map(|mean| mean.color * result.color) {
+        result.color *= match kind {
+            Kind::Marking => lift_paint(mean),
+            _ if result.layers.is_some() => lift(mean),
+            _ => 1.0,
+        };
+    }
 
     let exponent = value("ksSpecularEXP");
     let shiny = value("ksSpecular") >= 0.15 || value("fresnelMaxLevel") >= 0.05;
@@ -196,12 +235,29 @@ pub(crate) fn describe(
             result.roughness = 0.75;
         }
         Kind::Asphalt => {
+            // In the glare of a low sun, this is like the usual worn asphalt of the CIE's class R3. Where it is polished,
+            // it is like the smooth class R4, and where it is coarse, like R1. See `docs/materials.md`.
             result.roughness = 0.8;
+            result.reflectance = 0.03;
+            if let (Surface::Opaque, Some(mean)) = (result.surface, mean) {
+                const USUAL: f32 = 0.5;
+                result.gloss = (USUAL / mean.alpha.max(0.01)).min(20.0);
+                result.roughness *= USUAL.powf(0.25);
+                result.reflectance = 0.043;
+            }
+        }
+        Kind::Marking => {
+            result.roughness = 0.75;
+        }
+        Kind::Concrete => {
+            // The CIE's class R1.
+            result.roughness = 1.0;
             result.reflectance = 0.03;
         }
         Kind::Ground => {
             result.roughness = 1.0;
-            result.reflectance = 0.01;
+            // Hardly mirrors at flat angles either, as its bumps are in the way.
+            result.reflectance = 0.003;
         }
         Kind::Foliage => {
             result.roughness = 0.6;
@@ -223,7 +279,7 @@ pub(crate) fn describe(
     // Files::car takes this away again.
     let level = result.surface != Surface::AlphaTest;
     result.porosity = match kind {
-        Kind::Asphalt => 0.85,
+        Kind::Asphalt | Kind::Marking | Kind::Concrete => 0.85,
         Kind::Ground => 1.0,
         Kind::Rubber => 0.4,
         Kind::Foliage => 0.35,
@@ -237,7 +293,17 @@ pub(crate) fn describe(
 
 #[cfg(test)]
 mod tests {
+    use acvk_renderer::scene::{Layers, Projection};
+    use glam::Vec2;
+
     use super::*;
+
+    const LAYERS: Layers = Layers {
+        mask: 0,
+        maps: [None; 4],
+        scales: [Vec2::ONE; 4],
+        projection: Projection::Top,
+    };
     use crate::kn5::{Blend, Property};
 
     fn material(name: &str, shader: &str, constants: &[(&str, f32)]) -> kn5::Material {
@@ -299,6 +365,11 @@ mod tests {
             let constants = [("ksAmbient", 0.4), ("ksDiffuse", 0.4)];
             let material = material("08 - Default", "ksMultilayer_fresnel_nm", &constants);
             let mut result = Material::default();
+            let mean = Mean {
+                color: mean,
+                alpha: 0.2,
+            };
+            result.layers = Some(LAYERS);
             describe(&material, 1.0, Some(mean), &mut result);
             result
         };
@@ -307,10 +378,39 @@ mod tests {
         assert!(grass.reflectance < asphalt.reflectance);
         // These are bright enough.
         assert_eq!(grass.color, asphalt.color);
+        // The usual gloss is the same on all tracks, whatever their files say.
+        assert!((asphalt.gloss * 0.2 - 0.5).abs() < 1e-3);
         let dark = described(Vec3::splat(0.01));
         assert!(dark.color * 0.01 > 0.02 && dark.color * 0.01 < 0.05);
         let darker = described(Vec3::splat(0.005));
         assert!(darker.color * 0.005 < dark.color * 0.01);
+    }
+
+    #[test]
+    fn paint_on_the_road_is_bright() {
+        let described = |name: &str, constant: f32| {
+            let constants = [("ksAmbient", constant), ("ksDiffuse", constant)];
+            let mut result = Material {
+                surface: Surface::Blend,
+                ..Default::default()
+            };
+            let mean = Mean {
+                color: Vec3::splat(0.9),
+                alpha: 0.5,
+            };
+            describe(
+                &material(name, "ksPerPixel", &constants),
+                1.0,
+                Some(mean),
+                &mut result,
+            );
+            0.9 * result.color
+        };
+        for name in ["whiteline_B", "line end", "graffiti1"] {
+            assert!((0.35..0.55).contains(&described(name, 0.2)), "{name}");
+            assert!((0.5..0.65).contains(&described(name, 0.4)), "{name}");
+        }
+        assert!(described("treesline", 0.2) < 0.2);
     }
 
     #[test]
