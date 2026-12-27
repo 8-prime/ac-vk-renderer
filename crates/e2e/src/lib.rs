@@ -162,6 +162,16 @@ impl App {
         println!("ran on DXVK, {adapter}");
     }
 
+    /// Ends an app that would go on. Killing Wine's loader alone leaves the app behind it, whose state others would see.
+    pub fn stop(mut self) {
+        let end = Command::new("wine")
+            .args(["taskkill", "/F", "/IM", "acvk-test-app.exe"])
+            .stdout(Stdio::null())
+            .status();
+        assert!(end.expect("run wine").success(), "taskkill failed");
+        self.child.wait().expect("wait for wine");
+    }
+
     pub fn is_running(&mut self) -> bool {
         self.child.try_wait().expect("query wine").is_none()
     }
