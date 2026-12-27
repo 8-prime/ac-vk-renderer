@@ -1,5 +1,6 @@
 //! Puts our own Vulkan image into the app's backbuffer.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -63,7 +64,10 @@ pub fn draw(context: &ID3D11DeviceContext, backbuffer: &ID3D11Texture2D, frame: 
         return;
     }
     let mut overlay = OVERLAY.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Err(error) = try_draw(&mut overlay, context, backbuffer, frame) {
+    // A panic, for example over a broken file of a mod, must not get into the app's own code.
+    let draw = AssertUnwindSafe(|| try_draw(&mut overlay, context, backbuffer, frame));
+    let result = catch_unwind(draw).unwrap_or_else(|_| Err("a panic".into()));
+    if let Err(error) = result {
         log!("overlay: off after an error in frame {frame}: {error}");
         ENABLED.store(false, Ordering::Relaxed);
         *overlay = None;

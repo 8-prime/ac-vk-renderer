@@ -49,11 +49,14 @@ unsafe extern "system" fn start(module: *mut c_void) -> u32 {
     let module = HMODULE(module);
     log::open(module);
     log!("acvk-hook {} loaded", env!("CARGO_PKG_VERSION"));
+    log_panics();
+    // The game itself loads us under this name.
+    let in_ac = log::file_name(module).eq_ignore_ascii_case(proxy::NAME);
     overlay::configure();
-    context::configure();
+    context::configure(in_ac);
     if let Err(error) = pin() {
         log!("hooks: failed: {error}");
-    } else if log::file_name(module).eq_ignore_ascii_case(proxy::NAME) {
+    } else if in_ac {
         // The game and CSP are only starting, and CSP is about to hook D3D11 as well.
         log!("hooks: waiting for the game's first call");
         proxy::expect_call();
@@ -63,6 +66,11 @@ unsafe extern "system" fn start(module: *mut c_void) -> u32 {
     // Also after a failure: the app should run, with or without hooks.
     signal_ready();
     0
+}
+
+/// The app has no console that would show them.
+fn log_panics() {
+    std::panic::set_hook(Box::new(|panic| log!("{panic}")));
 }
 
 pub fn install() {
