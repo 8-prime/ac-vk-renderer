@@ -25,21 +25,25 @@ struct Bark {
 /// Leaves side by side, and one below the other, in `leaves.dds`.
 pub(super) const LEAVES: (u32, u32) = (3, 3);
 
+/// Looks in `$ACVK_ASSETS`, in `assets` beside the program, and where the script puts them.
+pub(super) fn directory() -> Option<PathBuf> {
+    let home = env::var_os("ACVK_HOME").map(PathBuf::from).or_else(|| {
+        let home = PathBuf::from(env::var_os("HOME")?);
+        Some(home.join(".local/share/ac-vk"))
+    });
+    let program = env::current_exe().ok();
+    let places = [
+        env::var_os("ACVK_ASSETS").map(PathBuf::from),
+        program.and_then(|p| Some(p.parent()?.join("assets"))),
+        home.map(|home| home.join("assets")),
+    ];
+    let found = |place: &PathBuf| place.join("leaves.dds").is_file();
+    places.into_iter().flatten().find(found)
+}
+
 impl Pictures {
-    /// Looks in `$ACVK_ASSETS`, in `assets` beside the program, and where the script puts them.
     pub fn load() -> Self {
-        let home = env::var_os("ACVK_HOME").map(PathBuf::from).or_else(|| {
-            let home = PathBuf::from(env::var_os("HOME")?);
-            Some(home.join(".local/share/ac-vk"))
-        });
-        let program = env::current_exe().ok();
-        let places = [
-            env::var_os("ACVK_ASSETS").map(PathBuf::from),
-            program.and_then(|p| Some(p.parent()?.join("assets"))),
-            home.map(|home| home.join("assets")),
-        ];
-        let found = |place: &PathBuf| place.join("leaves.dds").is_file();
-        Self::from(places.into_iter().flatten().find(found))
+        Self::from(directory())
     }
 
     /// Without any files.

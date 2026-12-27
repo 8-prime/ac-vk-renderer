@@ -152,7 +152,10 @@ fn main() -> Result<()> {
         println!("{}\n{:?}", log.join("\n"), start.elapsed());
         Ok(track)
     });
-    let track = track.transpose()?;
+    let mut track = track.transpose()?;
+    if let Some(track) = &mut track {
+        track.look_from(eye);
+    }
     let car = car.map(|c| load(&renderer, &c, Files::car(Path::new(&c), skin.as_deref())?));
     let (car, car_lamps) = car.transpose()?.unzip();
     let place = Mat4::from_translation(at) * Mat4::from_rotation_y(heading.to_radians());

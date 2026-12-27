@@ -4,7 +4,7 @@ mod bvh;
 mod cache;
 mod car;
 mod solid;
-mod texels;
+pub(crate) mod texels;
 mod track;
 
 pub use car::shade as shade_car;

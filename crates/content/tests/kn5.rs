@@ -197,6 +197,11 @@ fn reads_all_asset_files() {
         kn5.root.visit(&mut |node| {
             let Kind::Mesh(mesh) = &node.kind else { return };
             meshes += 1;
+            // Cards with pictures of plants have faces to both sides, and some files have nothing else.
+            let material = &kn5.materials[mesh.material];
+            if material.alpha_test || matches!(&*material.shader, "ksTree" | "ksGrass") {
+                return;
+            }
             for corners in mesh.indices.chunks(3) {
                 let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[usize::from(corners[i])]);
                 assert!([a, b, c].iter().all(|v| v.position.is_finite()));
@@ -209,10 +214,9 @@ fn reads_all_asset_files() {
             }
         });
         assert!(meshes > 0);
-        // Vertex layout and winding are right: only two-sided grass and trees have faces against
-        // their normals.
+        // Vertex layout and winding are right: few faces are against their normals.
         assert!(
-            outward > 3 * inward,
+            outward >= 3 * inward,
             "{}: {outward}, {inward}",
             path.display()
         );

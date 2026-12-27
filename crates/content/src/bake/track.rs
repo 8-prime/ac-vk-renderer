@@ -32,6 +32,38 @@ const INSIDE: f32 = 0.12;
 const EDGE: i32 = LightVolume::OPEN_EDGE as i32;
 const STEPS: i32 = EDGE - 1;
 
+/// Lines with more places than this belong to tracks that may be too large. That is found out before the leaves of a
+/// whole forest are looked at.
+const LONG: usize = 4000;
+/// Models at more places than this only count where they are close to the line.
+const MANY: usize = 300;
+
+/// Two crossed cards for each place of a model, that need no more bricks than the model itself.
+fn stand_ins(model: &ModelData, roots: &[Mat4], triangles: &mut Vec<Triangle>) {
+    let start = (Vec3::MAX, Vec3::MIN);
+    let (low, high) = model.leaves.iter().fold(start, |(low, high), leaf| {
+        (low.min(leaf.position), high.max(leaf.position))
+    });
+    if low.x > high.x {
+        return;
+    }
+    let wide = 0.35 * (high.x - low.x).min(high.z - low.z);
+    for root in roots {
+        for side in [Vec3::X, Vec3::Z] {
+            let corner =
+                |across: f32, y: f32| root.transform_point3(side * across * wide + Vec3::Y * y);
+            let [a, b, c, d] = [(-1.0, 0.0), (1.0, 0.0), (1.0, high.y), (-1.0, high.y)]
+                .map(|(across, y)| corner(across, y));
+            triangles.push(Triangle::new([a, b, c], 0));
+            triangles.push(Triangle::new([a, c, d], 0));
+        }
+    }
+}
+
+fn too_large(bricks: usize) -> String {
+    format!("no light volume, as one with {bricks} bricks is too large")
+}
+
 /// Models with all the places where they stand, and places along the track's line. Returns nothing if there is
 /// no line, and lines for a log. `name` is that of the file that keeps the result.
 pub fn light_volume(
@@ -46,9 +78,27 @@ pub fn light_volume(
         );
     }
     let start = Instant::now();
+    let near = Line::new(line);
     let mut builder = Builder::default();
-    for (model, roots) in models {
-        builder.add(model, roots);
+    for (i, (model, roots)) in models.iter().enumerate() {
+        // A forest has more trees than are worth a look. Those that are far away change little.
+        if roots.len() > MANY {
+            let close = |root: &&Mat4| near.distance(root.w_axis.truncate()) < REACH;
+            let close: Vec<_> = roots.iter().filter(close).copied().collect();
+            builder.add(model, &close);
+        } else {
+            builder.add(model, roots);
+        }
+        if i == 0 && line.len() > LONG {
+            let mut triangles = builder.triangles().to_vec();
+            for (model, roots) in &models[1..] {
+                stand_ins(model, roots, &mut triangles);
+            }
+            let count = bricks(&triangles, &near).len();
+            if count > LightVolume::MAX_BRICKS {
+                return (None, vec![too_large(count)]);
+            }
+        }
     }
     let mut digest = Digest::new();
     builder.digest(&mut digest);
@@ -125,10 +175,7 @@ pub(super) fn bake(builder: Builder, line: &[Vec3]) -> Result<LightVolume, Strin
     let near = Line::new(line);
     let bricks = bricks(builder.triangles(), &near);
     if bricks.len() > LightVolume::MAX_BRICKS {
-        let count = bricks.len();
-        return Err(format!(
-            "no light volume, as one with {count} bricks is too large"
-        ));
+        return Err(too_large(bricks.len()));
     }
     let solid = builder.build();
     let lattice = Lattice::new(&bricks);

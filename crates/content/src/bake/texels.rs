@@ -14,6 +14,8 @@ pub struct Small {
     texels: Vec<Vec4>,
     /// The colour counts as much as it covers.
     pub mean: Vec4,
+    /// Of all four channels, for textures whose alpha is something else.
+    pub plain_mean: Vec4,
 }
 
 impl Small {
@@ -49,8 +51,20 @@ impl Small {
             width,
             height,
             mean: mean(&texels),
+            plain_mean: texels.iter().sum::<Vec4>() / texels.len() as f32,
             texels,
         })
+    }
+
+    /// The mean colour, where bright texels count more. Large pictures of terrain have black parts that no mesh uses, and
+    /// these do not count. The same as the mean for even textures.
+    pub fn bright_mean(&self) -> Vec3 {
+        let colors = self.texels.iter().map(|texel| texel.truncate());
+        let (sum, weights) = colors.fold((Vec3::ZERO, 0.0), |(sum, weights), color| {
+            let weight = color.element_sum();
+            (sum + color * weight, weights + weight)
+        });
+        sum / weights.max(1e-6)
     }
 
     /// The texel at a place, with repetitions.
@@ -211,5 +225,8 @@ mod tests {
         assert!((small.at(Vec2::new(-1.8, 7.0)).x - 0.5).abs() < 0.01);
         let mean = small.mean;
         assert!((mean.x - 0.5).abs() < 0.01 && mean.w == 0.5);
+        // Here it is the black that does not count.
+        assert!((small.plain_mean.x - 0.25).abs() < 0.01);
+        assert!((small.bright_mean().x - 0.5).abs() < 0.01);
     }
 }

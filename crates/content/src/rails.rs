@@ -30,7 +30,8 @@ pub(crate) enum Version {
 }
 
 pub(crate) fn rules(track: &str) -> Vec<RailRule> {
-    let sections = track_file(track).map(ini::parse).unwrap_or_default();
+    let text = track_file(track).unwrap_or_default();
+    let sections = ini::parse(&text);
     let sections = sections.into_iter();
     let rule = |section: ini::Section| {
         let distances = |key| {

@@ -15,10 +15,15 @@ const MOST_BLADES: u32 = 1400;
 const CELL: f32 = 8.0;
 /// How far blades stand from the middle of their tuft, if there is room.
 const SPREAD: f32 = 0.75;
+/// On tracks with fewer tufts on a square metre than this, there are more between them.
+const SPARSE: f32 = 1.2;
+/// The highest grass.
+const HIGHEST: f32 = 0.5;
 
 /// The parts of the ground on which something may stand, to look up by place.
-pub(crate) struct Ground {
+struct Ground {
     triangles: Vec<Triangle>,
+    /// Only those that somebody asks for.
     cells: HashMap<(i32, i32), Vec<u32>>,
 }
 
@@ -39,7 +44,8 @@ struct Spot {
 impl Ground {
     const CELL: f32 = 4.0;
 
-    pub fn new(model: &ModelData) -> Self {
+    /// `places` are those to look up, with everything that is closer to them than a cell is wide.
+    fn new(model: &ModelData, places: impl Iterator<Item = Vec3>) -> Self {
         let mut world: Vec<Mat4> = Vec::with_capacity(model.nodes.len());
         for node in &model.nodes {
             let parent = node.parent.map_or(Mat4::IDENTITY, |parent| world[parent]);
@@ -49,6 +55,15 @@ impl Ground {
             triangles: Vec::new(),
             cells: HashMap::new(),
         };
+        let mut corners = (Vec3::MAX, Vec3::MIN);
+        for place in places {
+            corners = (corners.0.min(place), corners.1.max(place));
+            let (x, z) = Self::cell(place);
+            for (x, z) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x + i, z + j))) {
+                ground.cells.entry((x, z)).or_default();
+            }
+        }
+        let bounds = (corners.0 - Self::CELL, corners.1 + Self::CELL);
         for mesh in &model.meshes {
             let material = &model.materials[mesh.material];
             // Other versions of what is there already.
@@ -62,7 +77,9 @@ impl Ground {
                 let corners = vertices.map(|v| to_world.transform_point3(v.position));
                 let [a, b, c] = corners;
                 let normal = (b - a).cross(c - a).normalize_or_zero();
-                if normal.y > 0.7 {
+                let (low, high) = (a.min(b).min(c), a.max(b).max(c));
+                let near = low.cmple(bounds.1).all() && high.cmpge(bounds.0).all();
+                if normal.y > 0.7 && near {
                     ground.add(Triangle {
                         corners,
                         uv: vertices.map(|v| v.uv),
@@ -88,12 +105,18 @@ impl Ground {
             return;
         }
         let number = self.triangles.len() as u32;
+        let mut used = false;
         for x in low.0..=high.0 {
             for z in low.1..=high.1 {
-                self.cells.entry((x, z)).or_default().push(number);
+                if let Some(cell) = self.cells.get_mut(&(x, z)) {
+                    cell.push(number);
+                    used = true;
+                }
             }
         }
-        self.triangles.push(triangle);
+        if used {
+            self.triangles.push(triangle);
+        }
     }
 
     /// The ground that is the closest to a point, above or below it.
@@ -132,17 +155,70 @@ impl Ground {
     }
 }
 
+/// Every tuft needs some look-ups, and there are half a million of them.
+fn in_parts<T: Sync>(all: &[T], place: impl Fn(&T) -> Option<Seed> + Sync) -> Vec<Seed> {
+    let place = &place;
+    let part = all.len().div_ceil(crate::threads()).max(1);
+    std::thread::scope(|scope| {
+        let parts = all
+            .chunks(part)
+            .map(|part| scope.spawn(move || part.iter().filter_map(place).collect::<Vec<_>>()));
+        let parts: Vec<_> = parts.collect();
+        let seeds = parts.into_iter().map(|part| part.join());
+        seeds.flat_map(|part| part.expect("no panic")).collect()
+    })
+}
+
+/// Places between tufts that stand far from each other, with the height and the ground that the grass there should
+/// have. AC's pictures are wider than our tufts, and the lawn below them looks like grass from afar.
+fn between(seeds: &[Seed]) -> Vec<(Vec3, f32, u32)> {
+    let cell = |place: Vec3| (place.x.floor() as i32, place.z.floor() as i32);
+    let mut metres: std::collections::HashSet<_> =
+        seeds.iter().map(|seed| cell(seed.position)).collect();
+    let mut areas = HashMap::<_, u32>::new();
+    for seed in seeds {
+        let (x, z) = cell(seed.position);
+        *areas.entry((x >> 2, z >> 2)).or_default() += 1;
+    }
+    let mut counts: Vec<_> = areas.values().copied().collect();
+    counts.sort_unstable();
+    if counts.is_empty() || counts[counts.len() / 2] as f32 >= SPARSE * 16.0 {
+        return Vec::new();
+    }
+    let mut random = super::Random::new(1);
+    let mut places = Vec::new();
+    for seed in seeds {
+        let (x, z) = cell(seed.position);
+        for (dx, dz) in (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx, dz))) {
+            if dx * dx + dz * dz > 5 || !metres.insert((x + dx, z + dz)) {
+                continue;
+            }
+            let mut in_metre = |metre: i32| metre as f32 + random.between(0.1, 0.9);
+            let at = Vec3::new(in_metre(x + dx), seed.position.y, in_metre(z + dz));
+            // Up or down the slope.
+            let way = at - seed.position;
+            let up = -way.dot(seed.normal.with_y(0.0)) / seed.normal.y.max(0.5);
+            let height = seed.height * random.between(0.45, 0.75);
+            places.push((at + Vec3::Y * up, height, seed.source));
+        }
+    }
+    places
+}
+
 /// Adds grass to the model whose ground it stands on.
 pub(crate) fn add(model: &mut ModelData, cards: &[Card]) {
-    let ground = Ground::new(model);
-    let place = |card: &Card| {
-        let middle = card.middle();
-        let spot = ground.at(middle)?;
+    let ground = Ground::new(model, cards.iter().map(Card::place));
+    // Looks for ground at a place, which may have to be of one kind.
+    let place = |place: Vec3, height: f32, wanted: Option<u32>| {
+        let spot = ground.at(place)?;
+        if wanted.is_some_and(|wanted| wanted != spot.material) {
+            return None;
+        }
         // Not on the road beside the grass.
         let same = |spread: f32| {
             (0..6).all(|i| {
                 let (sin, cos) = (i as f32 * std::f32::consts::TAU / 6.0).sin_cos();
-                let around = middle + Vec3::new(cos, 0.0, sin) * spread;
+                let around = place + Vec3::new(cos, 0.0, sin) * spread;
                 let there = ground.at(around.with_y(spot.height));
                 there.is_some_and(|there| there.material == spot.material)
             })
@@ -150,8 +226,8 @@ pub(crate) fn add(model: &mut ModelData, cards: &[Card]) {
         let spread = [SPREAD, SPREAD / 2.0, SPREAD / 5.0];
         let spread = spread.into_iter().find(|spread| same(*spread))?;
         Some(Seed {
-            position: middle.with_y(spot.height),
-            height: card.height.clamp(0.03, 0.5),
+            position: place.with_y(spot.height),
+            height: height.clamp(0.03, HIGHEST),
             normal: spot.normal,
             turned: spread,
             uv: spot.uv,
@@ -159,17 +235,15 @@ pub(crate) fn add(model: &mut ModelData, cards: &[Card]) {
             unused: 0,
         })
     };
-    // Every tuft needs some look-ups, and there are half a million of them.
-    let threads = crate::threads();
-    let part = cards.len().div_ceil(threads).max(1);
-    let seeds: Vec<Seed> = std::thread::scope(|scope| {
-        let parts = cards
-            .chunks(part)
-            .map(|part| scope.spawn(move || part.iter().filter_map(place).collect::<Vec<_>>()));
-        let parts: Vec<_> = parts.collect();
-        let seeds = parts.into_iter().map(|part| part.join());
-        seeds.flat_map(|part| part.expect("no panic")).collect()
-    });
+    let mut seeds = in_parts(cards, |card| place(card.place(), card.height, None));
+    let between = between(&seeds);
+    if !between.is_empty() {
+        // One even lawn, not hills with lower grass around them.
+        seeds.iter_mut().for_each(|seed| seed.height *= 0.7);
+    }
+    seeds.extend(in_parts(&between, |(at, height, material)| {
+        place(*at, *height, Some(*material))
+    }));
 
     let mut cells: BTreeMap<(i32, i32), Vec<Seed>> = BTreeMap::new();
     for seed in seeds {

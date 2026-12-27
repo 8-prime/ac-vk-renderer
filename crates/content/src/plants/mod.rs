@@ -10,6 +10,7 @@ mod species;
 
 pub use assets::Pictures;
 pub(crate) use assets::with_smaller_levels;
+pub use cards::texture_hash;
 pub use mesh::tree;
 pub use species::Species;
 

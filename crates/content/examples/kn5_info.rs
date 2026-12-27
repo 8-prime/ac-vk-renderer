@@ -1,6 +1,7 @@
 //! Lists what is in KN5 files.
 
 use acvk_content::kn5::{Kind, Kn5};
+use acvk_content::plants::texture_hash;
 use std::collections::BTreeMap;
 
 fn main() -> acvk_content::Result<()> {
@@ -66,7 +67,11 @@ fn main() -> acvk_content::Result<()> {
                     );
                 }
                 for s in &m.samplers {
-                    println!("    {} [{}] {}", s.name, s.slot, s.texture);
+                    let texture = kn5.textures.iter();
+                    let mut texture = texture.filter(|t| t.name.eq_ignore_ascii_case(&s.texture));
+                    // As in tracks/pictures.ini.
+                    let hash = texture.next().map_or(0, |t| texture_hash(t.data));
+                    println!("    {} [{}] {} {hash:016x}", s.name, s.slot, s.texture);
                 }
             }
             print_node(&kn5.root, 1);

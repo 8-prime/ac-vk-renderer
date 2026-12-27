@@ -169,6 +169,43 @@ impl LightVolume {
     /// How open a place is, and the brightness of the light from things around, as `x + yzw * normal`.
     /// `None` outside of the bricks.
     fn at(&self, light: &[Light], place: Vec3) -> Option<[Vec4; 2]> {
+        let (brick, part) = self.brick(place)?;
+        let light = blend(part, Self::LIGHT_EDGE, |i| {
+            let light = &light[self.points[brick * Self::LIGHT_POINTS + i] as usize];
+            Vec4::from_array(light.map(brightness))
+        });
+        Some([self.open_in(brick, part), light])
+    }
+
+    /// The part of the sky's light that the ground would get at a place. `None` outside of the bricks.
+    pub fn open_above(&self, place: Vec3) -> Option<f32> {
+        let (brick, part) = self.brick(place)?;
+        let open = self.open_in(brick, part);
+        Some((open.x + open.z).clamp(0.0, 1.0))
+    }
+
+    /// The bits of `Patch::sun` for the ground below a place. `None` where that is not known.
+    pub fn sun_below(&self, place: Vec3) -> Option<[u32; 2]> {
+        let (brick, part) = self.brick(place)?;
+        let edge = Self::LIGHT_EDGE;
+        let at = (part * (edge - 1) as f32).round().as_uvec3();
+        let at = (at.z as usize * edge + at.y as usize) * edge + at.x as usize;
+        let rays = self.rays[self.points[brick * Self::LIGHT_POINTS + at] as usize];
+        // The last directions are those that point down.
+        let hits = rays.iter().rev().take(RAYS / 4);
+        let mut patches = hits.filter_map(|hit| self.patches.get(*hit as usize));
+        let ground = patches.find(|patch| patch.normal.y > 0.5)?;
+        Some(ground.sun)
+    }
+
+    fn open_in(&self, brick: usize, part: Vec3) -> Vec4 {
+        blend(part, Self::OPEN_EDGE, |i| {
+            decode(self.open[brick * Self::OPEN_POINTS + i])
+        })
+    }
+
+    /// Which brick a place is in, and where in it, from 0 to 1.
+    fn brick(&self, place: Vec3) -> Option<(usize, Vec3)> {
         let at = (place - self.corner) / Self::BRICK;
         if at.min_element() < 0.0 || at.cmpge(self.cells.as_vec3()).any() {
             return None;
@@ -179,15 +216,7 @@ impl LightVolume {
         if brick == Self::NONE {
             return None;
         }
-        let part = at.fract();
-        let open = blend(part, Self::OPEN_EDGE, |i| {
-            decode(self.open[brick as usize * Self::OPEN_POINTS + i])
-        });
-        let light = blend(part, Self::LIGHT_EDGE, |i| {
-            let light = &light[self.points[brick as usize * Self::LIGHT_POINTS + i] as usize];
-            Vec4::from_array(light.map(brightness))
-        });
-        Some([open, light])
+        Some((brick as usize, at.fract()))
     }
 }
 
@@ -254,7 +283,7 @@ pub fn sun_directions() -> [Vec3; RAYS] {
 }
 
 /// The known directions close to that of the sun, with weights that add up to 1.
-fn sun_weights(to_sun: Vec3) -> Vec<(usize, f32)> {
+pub fn sun_weights(to_sun: Vec3) -> Vec<(usize, f32)> {
     /// Cosine of the angle from which on directions do not count: about twice their distance.
     const FAR: f32 = 0.93;
     let near = sun_directions().map(|d| (d.dot(to_sun) - FAR).max(0.0));

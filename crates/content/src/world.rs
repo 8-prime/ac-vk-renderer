@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use acvk_renderer::ash::vk;
 use acvk_renderer::scene::{Camera, Lamp, Lamps, Lens, Lenses, Light, ModelData, Sky, Wind};
-use acvk_renderer::{Image, Instance, Model, Part, SceneRenderer, Show};
+use acvk_renderer::volume::{RAYS, sun_weights};
+use acvk_renderer::{Image, Instance, LightVolume, Model, Part, SceneRenderer, Show};
 use acvk_state::{BRAKE_LIGHTS, Car, HEADLIGHTS, Look, State};
 use glam::{Mat4, Vec3};
 
@@ -17,7 +18,8 @@ use crate::cars::{CarModel, Garage, USUAL_FOV, look};
 use crate::labels::{Fonts, Letter};
 use crate::lamps;
 use crate::models::{Files, TrackData};
-use crate::plants::{Pictures, Random, Species, tree};
+use crate::plants::cards::PlacedTree;
+use crate::plants::{Pictures, Random, Species, forest, tree};
 use crate::pose::Binding;
 
 /// A track in GPU memory, with its trees.
@@ -26,9 +28,163 @@ pub struct Track {
     transforms: Vec<Mat4>,
     /// Models of trees, and where each of them stands.
     trees: Vec<(Model, Vec<Mat4>)>,
+    /// On tracks with many trees, those that are not close.
+    forest: Option<Forest>,
     /// Masts with lamps, and where they stand. They are only there while the lamps are on.
     masts: Vec<(Model, Vec<Mat4>)>,
     lamps: Vec<Lamp>,
+    shade: Shade,
+}
+
+/// How much light there is along the line, as eyes get used to the dark below trees.
+#[derive(Default)]
+struct Shade {
+    places: Vec<Shaded>,
+}
+
+struct Shaded {
+    place: Vec3,
+    /// The part of the sky that is not hidden.
+    sky: f32,
+    /// For each of the `sun_directions`, the part of the road here that the sun reaches from there.
+    sun: [f32; RAYS],
+}
+
+impl Shade {
+    /// `line` has a place every `spacing` metres, and is closed.
+    fn new(volume: &LightVolume, line: &[Vec3], spacing: f32) -> Self {
+        /// So many metres before and after a place count, as eyes take a while.
+        const AROUND: f32 = 24.0;
+        let light = line.iter().map(|place| {
+            let place = *place + Vec3::Y;
+            let sun = volume.sun_below(place).unwrap_or([u32::MAX; 2]);
+            (volume.open_above(place).unwrap_or(1.0), sun)
+        });
+        let light: Vec<_> = light.collect();
+        let count = ((AROUND / spacing) as usize).min(line.len() / 2);
+        let part = 1.0 / (2 * count + 1) as f32;
+        let places = line.iter().enumerate().map(|(i, place)| {
+            let mut all = Shaded {
+                place: *place,
+                sky: 0.0,
+                sun: [0.0; RAYS],
+            };
+            for j in 0..=2 * count {
+                let (sky, sun) = light[(i + line.len() + j - count) % line.len()];
+                all.sky += sky * part;
+                for (k, all) in all.sun.iter_mut().enumerate() {
+                    *all += (sun[k / 32] >> (k % 32) & 1) as f32 * part;
+                }
+            }
+            all
+        });
+        Self {
+            places: places.collect(),
+        }
+    }
+
+    /// How much brighter the picture should be for a camera, in steps that double the light. The light of places that
+    /// are not on the road is not known.
+    fn at(&self, eye: Vec3, light: &Light) -> f32 {
+        const FAR: [f32; 2] = [12.0, 30.0];
+        let places = self.places.iter();
+        let near = places
+            .map(|shaded| (shaded.place.distance_squared(eye), shaded))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        near.map_or(0.0, |(distance, shaded)| {
+            let known = (FAR[1] - distance.sqrt()) / (FAR[1] - FAR[0]);
+            steps(shaded.light(light)) * known.clamp(0.0, 1.0)
+        })
+    }
+}
+
+impl Shaded {
+    /// The part of the light on an open field.
+    fn light(&self, light: &Light) -> f32 {
+        /// The part that comes from a clear sky.
+        const SKY: f32 = 0.2;
+        let sky = match light.sky {
+            Sky::Real { clouds, .. } => SKY + (1.0 - SKY) * clouds.clamp(0.0, 1.0),
+            Sky::Even(_) => 1.0,
+        };
+        let to_sun = light.sun_direction.normalize_or(Vec3::Y);
+        // At night, the moon may be anywhere.
+        if to_sun.y < 0.0 {
+            return self.sky;
+        }
+        let sun = sun_weights(to_sun).into_iter();
+        let sun: f32 = sun.map(|(i, weight)| self.sun[i] * weight).sum();
+        self.sky * sky + sun * (1.0 - sky)
+    }
+}
+
+/// How much brighter the picture is where there is only this part of the light of an open field.
+fn steps(light: f32) -> f32 {
+    /// Roads with a few shadows are no dark places.
+    const OPEN: f32 = 0.6;
+    /// How much of the difference eyes make up for. The shade must still look like shade.
+    const ADAPTS: f32 = 0.6;
+    const MOST: f32 = 1.8;
+    (ADAPTS * (OPEN / light.max(0.01)).log2()).clamp(0.0, MOST)
+}
+
+/// On tracks with more trees than this, the models of trees are only used close to the camera.
+const MANY_TREES: usize = 2500;
+
+/// All trees of a track without their models, which are too much for thousands of them.
+struct Forest {
+    model: Model,
+    /// Which groups are drawn like that.
+    parts: Vec<Part>,
+    groups: Vec<Group>,
+}
+
+/// Trees that stand close to each other.
+struct Group {
+    middle: Vec3,
+    /// In `Track::trees`: which model, and which of the places.
+    members: Vec<(usize, usize)>,
+}
+
+impl Forest {
+    /// Closer groups consist of models, in metres. The second number is for those that already do.
+    const NEAR: [f32; 2] = [260.0, 285.0];
+
+    fn new(renderer: &SceneRenderer, trees: &[PlacedTree], pictures: &Pictures) -> Result<Self> {
+        let mut data = ModelData::default();
+        let groups = forest::add(&mut data, trees, pictures, &forest::DISTANT);
+        // Where each tree is among the models of `grow_trees`.
+        let mut places = vec![(0, 0); trees.len()];
+        for (model, (_, members)) in by_model(trees).into_iter().enumerate() {
+            for (place, (tree, _)) in members.into_iter().enumerate() {
+                places[tree] = (model, place);
+            }
+        }
+        let groups = groups.into_iter().map(|members| {
+            let sum: Vec3 = members.iter().map(|tree| trees[*tree].place).sum();
+            Group {
+                middle: sum / members.len() as f32,
+                members: members.into_iter().map(|tree| places[tree]).collect(),
+            }
+        });
+        let groups: Vec<_> = groups.collect();
+        let part = Part {
+            shown: true,
+            ..Default::default()
+        };
+        Ok(Self {
+            model: Model::new(renderer, &data)?,
+            parts: vec![part; groups.len()],
+            groups,
+        })
+    }
+
+    fn look_from(&mut self, eye: Vec3) {
+        for (group, part) in self.groups.iter().zip(&mut self.parts) {
+            let near = Self::NEAR[usize::from(!part.shown)];
+            part.shown = group.middle.distance_squared(eye) > near * near;
+        }
+    }
 }
 
 /// How many different trees of a species there are.
@@ -39,18 +195,24 @@ fn variants(species: Species) -> u32 {
     }
 }
 
-/// Models of the trees of a track that are more than a part of its own model, and where each of them stands.
-pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'static>, Vec<Mat4>)> {
-    // Which tree stands where depends on the place alone.
-    let mut places = BTreeMap::<_, Vec<_>>::new();
-    for tree in &data.trees {
+/// For each kind of tree and variant of it, the trees that look like that, and how far each is turned. Which tree
+/// stands where depends on the place alone.
+fn by_model(trees: &[PlacedTree]) -> BTreeMap<(Species, u32), Vec<(usize, f32)>> {
+    let mut models = BTreeMap::<_, Vec<_>>::new();
+    for (i, tree) in trees.iter().enumerate() {
         let mut random =
             Random::new(tree.place.x.to_bits() ^ tree.place.z.to_bits().rotate_left(9));
         let variant = (random.next() * variants(tree.species) as f32) as u32;
         let turned = random.between(0.0, std::f32::consts::TAU);
-        let list = places.entry((tree.species, variant)).or_default();
-        list.push((tree.place, tree.height, turned));
+        let list = models.entry((tree.species, variant)).or_default();
+        list.push((i, turned));
     }
+    models
+}
+
+/// Models of the trees of a track that are more than a part of its own model, and where each of them stands.
+pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'static>, Vec<Mat4>)> {
+    let places = by_model(&data.trees);
     let grown: Vec<_> = std::thread::scope(|scope| {
         let threads = places
             .keys()
@@ -63,10 +225,11 @@ pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'stat
         .iter()
         .zip(places.values())
         .map(|((_, height), places)| {
-            let roots = places.iter().map(|(place, wanted, turned)| {
-                Mat4::from_translation(*place)
+            let roots = places.iter().map(|(tree, turned)| {
+                let tree = &data.trees[*tree];
+                Mat4::from_translation(tree.place)
                     * Mat4::from_rotation_y(*turned)
-                    * Mat4::from_scale(Vec3::splat(wanted / height))
+                    * Mat4::from_scale(Vec3::splat(tree.height / height))
             });
             roots.collect::<Vec<_>>()
         });
@@ -102,9 +265,12 @@ impl Track {
             Some(layout) => format!("track-{name}-{layout}"),
             None => format!("track-{name}"),
         };
-        let line = places_along(directory, layout, 2.0, usize::MAX);
+        const SPACING: f32 = 2.0;
+        let line = places_along(directory, layout, SPACING, usize::MAX);
         let (volume, lines) = bake::light_volume(&name, &models, &line);
         log.extend(lines.iter().map(|line| format!("track: {line}")));
+        let shade = volume.as_ref();
+        let shade = shade.map(|volume| Shade::new(volume, &line, SPACING));
         // Without one, that of an earlier track must go.
         renderer.set_light_volume(volume.unwrap_or_default())?;
 
@@ -112,6 +278,10 @@ impl Track {
         for (data, roots) in grown {
             trees.push((Model::new(renderer, &data)?, roots));
         }
+        let forest = match data.trees.len() > MANY_TREES {
+            true => Some(Forest::new(renderer, &data.trees, &pictures)?),
+            false => None,
+        };
         let mut lamps = lamps::garage_lamps(&data.pits, &data.model);
         let garages = lamps.len();
         let mut masts = Vec::new();
@@ -132,8 +302,10 @@ impl Track {
             transforms: model.transforms(),
             model,
             trees,
+            forest,
             masts,
             lamps,
+            shade: shade.unwrap_or_default(),
         };
         Ok((track, log))
     }
@@ -141,6 +313,19 @@ impl Track {
     /// The lamps of the track.
     pub fn lamps(&self) -> &[Lamp] {
         &self.lamps
+    }
+
+    /// Chooses which trees are drawn in detail. Must be called before the first `instances`, and whenever the camera
+    /// has moved.
+    pub fn look_from(&mut self, eye: Vec3) {
+        if let Some(forest) = &mut self.forest {
+            forest.look_from(eye);
+        }
+    }
+
+    /// What to add to `Light::exposure` for a camera at a place.
+    pub fn exposure(&self, eye: Vec3, light: &Light) -> f32 {
+        self.shade.at(eye, light)
     }
 
     /// With the masts if the lamps are on.
@@ -157,18 +342,34 @@ impl Track {
             lenses,
             show: Default::default(),
         };
+        let still = |model, root: &Mat4| Instance {
+            model,
+            root: *root,
+            transforms: &[Mat4::IDENTITY],
+            fixed: true,
+            lenses,
+            show: Show::Usual,
+        };
+        let mut instances = vec![track];
         let masts = self.masts.iter().filter(|_| lamps);
-        let trees = self.trees.iter().chain(masts).flat_map(|(model, roots)| {
-            roots.iter().map(|root| Instance {
-                model,
-                root: *root,
-                transforms: &[Mat4::IDENTITY],
-                fixed: true,
-                lenses,
-                show: Default::default(),
-            })
-        });
-        std::iter::once(track).chain(trees).collect()
+        let all_trees = self.trees.iter().filter(|_| self.forest.is_none());
+        for (model, roots) in all_trees.chain(masts) {
+            instances.extend(roots.iter().map(|root| still(model, root)));
+        }
+        if let Some(forest) = &self.forest {
+            instances.push(Instance {
+                show: Show::Each(&forest.parts),
+                ..still(&forest.model, &Mat4::IDENTITY)
+            });
+            let groups = forest.groups.iter().zip(&forest.parts);
+            for (group, _) in groups.filter(|(_, part)| !part.shown) {
+                instances.extend(group.members.iter().map(|(model, place)| {
+                    let (model, roots) = &self.trees[*model];
+                    still(model, &roots[*place])
+                }));
+            }
+        }
+        instances
     }
 }
 
@@ -438,6 +639,20 @@ impl World {
         if track_lights {
             lamps.extend_from_slice(self.track.lamps());
         }
+        let eye = state.camera.eye.into();
+        self.track.look_from(eye);
+        let mut light = Light {
+            sun_direction: match Vec3::from(state.sun) {
+                Vec3::ZERO => Light::default().sun_direction,
+                sun => sun,
+            },
+            sky: state.weather.map_or(Sky::SUMMER, |weather| Sky::Real {
+                haze: weather.haze,
+                clouds: weather.clouds,
+            }),
+            ..Default::default()
+        };
+        light.exposure = self.track.exposure(eye, &light);
         let mut instances = self.track.instances(track_lights);
         instances.extend(self.placed.iter().map(|car| Instance {
             model: car.model.model(car.level),
@@ -471,17 +686,7 @@ impl World {
                 fov: camera.fov,
                 near: 0.1,
             },
-            light: Light {
-                sun_direction: match Vec3::from(state.sun) {
-                    Vec3::ZERO => Light::default().sun_direction,
-                    sun => sun,
-                },
-                sky: state.weather.map_or(Sky::SUMMER, |weather| Sky::Real {
-                    haze: weather.haze,
-                    clouds: weather.clouds,
-                }),
-                ..Default::default()
-            },
+            light,
             lamps: Lamps {
                 lamps,
                 lenses: LENSES,
@@ -494,5 +699,54 @@ impl World {
                 time: state.time,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use acvk_renderer::volume::sun_directions;
+
+    use super::*;
+
+    #[test]
+    fn eyes_get_used_to_the_shade_of_a_wood() {
+        assert_eq!((steps(1.0), steps(0.6)), (0.0, 0.0));
+        assert!(steps(0.05) > 1.5 && steps(0.3) < steps(0.1) && steps(0.0) < 2.0);
+
+        // The sun only comes from one side.
+        let mut sun = [0.0; RAYS];
+        for (sun, direction) in sun.iter_mut().zip(sun_directions()) {
+            *sun = f32::from(direction.x > 0.0);
+        }
+        let shade = Shade {
+            places: vec![Shaded {
+                place: Vec3::ZERO,
+                sky: 0.4,
+                sun,
+            }],
+        };
+        let light = |sun_direction: Vec3, clouds: f32| Light {
+            sun_direction,
+            sky: Sky::Real { haze: 0.0, clouds },
+            ..Default::default()
+        };
+        let (left, right) = (Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+        let eye = Vec3::Y * 1.5;
+        assert_eq!(shade.at(eye, &light(right, 0.0)), 0.0);
+        let dark = shade.at(eye, &light(left, 0.0));
+        assert!(dark > 1.0);
+        // The light of clouds comes from everywhere.
+        let gray = shade.at(eye, &light(left, 1.0));
+        assert!(gray > 0.0 && gray < dark);
+        assert_eq!(shade.at(Vec3::Z * 40.0, &light(left, 0.0)), 0.0);
+        assert_eq!(Shade::default().at(eye, &light(left, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn a_volume_without_bricks_is_open() {
+        let line = [Vec3::ZERO, Vec3::X * 2.0, Vec3::X * 4.0];
+        let shade = Shade::new(&LightVolume::default(), &line, 2.0);
+        assert_eq!(shade.places.len(), 3);
+        assert_eq!(shade.at(Vec3::ZERO, &Light::default()), 0.0);
     }
 }

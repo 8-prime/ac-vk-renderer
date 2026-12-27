@@ -2,6 +2,7 @@
 //!
 //! `docs/materials.md` describes how AC's shaders are mapped to ours.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -10,10 +11,11 @@ use std::path::{Path, PathBuf};
 use acvk_renderer::scene::{self, Layers, ModelData, Projection, Surface, Texture};
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 
+use crate::bake::texels::Small;
 use crate::kn5::{self, Blend, Kind, Kn5, Material, Mesh, Node};
 use crate::lamps::{self, MastRule};
-use crate::plants::cards::{self, Card, PlacedTree, TreeRule};
-use crate::plants::{Pictures, forest, grass};
+use crate::plants::cards::{self, Card, PlacedTree, Shown, TreeRule};
+use crate::plants::{Pictures, Species, forest, grass, texture_hash};
 use crate::rails::{self, RailRule, Strip, Version};
 use crate::{Result, dds, ini, lod, materials};
 
@@ -97,6 +99,7 @@ impl Files {
             cards: Some(Cards {
                 rules: &self.trees,
                 trees: vec![Vec::new(); self.trees.len()],
+                low: Vec::new(),
                 grass: Vec::new(),
                 rail_rules: &self.rails,
                 rails: Vec::new(),
@@ -119,19 +122,28 @@ impl Files {
         grass::add(&mut model, &cards.grass);
         let mut trees = Vec::new();
         for (rule, cards) in self.trees.iter().zip(&cards.trees) {
-            let found = cards::trees(cards, rule);
+            if cards.is_empty() {
+                continue;
+            }
+            let found = cards::trees(cards, rule.far);
             remarks.push(format!(
                 "{} trees from {} pictures",
                 found.len(),
                 cards.len()
             ));
             if rule.far {
-                forest::add(&mut model, &found, pictures);
+                forest::add(&mut model, &found, pictures, &forest::HILLS);
             } else {
                 trees.extend(found);
             }
         }
-        remarks.push(format!("{} tufts of grass", cards.grass.len()));
+        let low = cards::undergrowth(&cards.low);
+        forest::add_low(&mut model, &low, pictures);
+        remarks.push(format!(
+            "{} bushes and {} tufts of grass",
+            low.len(),
+            cards.grass.len()
+        ));
         Ok(TrackData {
             model,
             trees,
@@ -328,7 +340,9 @@ struct Builder<'a> {
 struct Cards<'a> {
     rules: &'a [TreeRule],
     /// For each rule.
-    trees: Vec<Vec<Card>>,
+    trees: Vec<Vec<(Card, Species)>>,
+    /// Bushes and the like.
+    low: Vec<(Card, Species)>,
     grass: Vec<Card>,
     rail_rules: &'a [RailRule],
     rails: Vec<Strip>,
@@ -339,9 +353,79 @@ enum Replaced {
     None,
     Grass,
     /// By the number of the rule.
-    Tree(usize),
+    Plants(usize),
     /// If the distances fit too.
     Rail(usize),
+}
+
+impl Cards<'_> {
+    /// Takes the pieces that we have plants for, and returns the triangles of the others. Without a rule, they are grass.
+    fn take(
+        &mut self,
+        mesh: &Mesh,
+        rule: Option<usize>,
+        to_world: impl Fn(Vec3) -> Vec3,
+    ) -> Vec<u16> {
+        /// Some materials for grass have a few larger things too.
+        const HIGHEST: f32 = 1.5;
+        let pieces = cards::pieces(mesh);
+        let found = pieces
+            .iter()
+            .map(|piece| cards::card(mesh, piece, &to_world));
+        let found: Vec<Card> = found.collect();
+        let mut kept = vec![false; mesh.vertices.len()];
+        for (piece, card) in pieces.iter().zip(found) {
+            let shown = match rule {
+                Some(rule) => self.rules[rule].shown(card.uv),
+                None => (card.height <= HIGHEST).then_some(Shown::Grass),
+            };
+            match shown {
+                Some(Shown::Grass) => self.grass.push(card),
+                Some(Shown::Plant(species)) if species.is_low() => self.low.push((card, species)),
+                Some(Shown::Plant(species)) => {
+                    let rule = rule.expect("only rules know species");
+                    self.trees[rule].push((card, species));
+                }
+                None => piece.iter().for_each(|i| kept[*i] = true),
+            }
+        }
+        let triangles = mesh.indices.as_chunks::<3>().0.iter();
+        let kept = triangles.filter(|triangle| kept[usize::from(triangle[0])]);
+        kept.flatten().copied().collect()
+    }
+}
+
+/// Which materials have pictures of grass. All of them have the same shader, but some tracks also use it for bushes,
+/// hedges and forests. Those are higher.
+fn grass_materials(kn5: &Kn5) -> Vec<bool> {
+    const HIGHEST: f32 = 0.6;
+    let mut heights = vec![Vec::new(); kn5.materials.len()];
+    kn5.root.visit(&mut |node| {
+        let Kind::Mesh(mesh) = &node.kind else { return };
+        if &*kn5.materials[mesh.material].shader != "ksGrass" {
+            return;
+        }
+        // Each triangle of a card is as high as the card.
+        let triangles = mesh.indices.as_chunks::<3>().0.iter();
+        heights[mesh.material].extend(triangles.map(|triangle| {
+            let [a, b, c] = triangle.map(|i| mesh.vertices[usize::from(i)].position.y);
+            a.max(b).max(c) - a.min(b).min(c)
+        }));
+    });
+    let is_low = |mut heights: Vec<f32>| {
+        heights.sort_unstable_by(f32::total_cmp);
+        let middle = heights.get(heights.len() / 2);
+        middle.is_some_and(|height| *height <= HIGHEST)
+    };
+    heights.into_iter().map(is_low).collect()
+}
+
+/// The file of a material's main texture.
+fn picture<'a>(kn5: &Kn5<'a>, material: &Material) -> Option<&'a [u8]> {
+    let name = material.texture("txDiffuse")?;
+    let mut textures = kn5.textures.iter();
+    let texture = textures.find(|texture| texture.name.eq_ignore_ascii_case(name))?;
+    Some(texture.data)
 }
 
 impl<'a> Builder<'a> {
@@ -371,12 +455,23 @@ impl<'a> Builder<'a> {
 
         self.replaced.clear();
         let first_material = self.model.materials.len();
-        for material in &kn5.materials {
+        let grass = match self.cards {
+            Some(_) => grass_materials(kn5),
+            None => vec![false; kn5.materials.len()],
+        };
+        for (material, is_grass) in kn5.materials.iter().zip(grass) {
             let rules = self.cards.as_ref().map_or(&[][..], |cards| cards.rules);
-            let rule = rules.iter().position(|rule| rule.is_for(&material.name));
+            // Pictures of plants have holes, and no other textures need to be looked at.
+            let has_holes =
+                material.alpha_test || matches!(&*material.shader, "ksTree" | "ksGrass");
+            let picture = picture(kn5, material).filter(|_| has_holes && !rules.is_empty());
+            let hash = picture.map(texture_hash);
+            let rule = rules
+                .iter()
+                .position(|rule| rule.is_for(&material.name, hash));
             self.replaced.push(match rule {
-                Some(rule) => Replaced::Tree(rule),
-                None if material.shader == "ksGrass" => Replaced::Grass,
+                Some(rule) => Replaced::Plants(rule),
+                None if is_grass => Replaced::Grass,
                 None => {
                     let rules = self
                         .cards
@@ -464,16 +559,19 @@ impl<'a> Builder<'a> {
         let to_world = self.to_world(node);
         let material = self.material_of(name, first_material + mesh.material);
         let model = &mut self.model;
+        let mut indices = Cow::Borrowed(&mesh.indices);
         if let Some(cards) = &mut self.cards {
             let to_world = |place| to_world.transform_point3(place);
             match self.replaced[mesh.material] {
-                Replaced::Grass => {
-                    cards.grass.extend(cards::cards(mesh, to_world));
-                    return;
-                }
-                Replaced::Tree(rule) => {
-                    cards.trees[rule].extend(cards::cards(mesh, to_world));
-                    return;
+                kind @ (Replaced::Grass | Replaced::Plants(_)) => {
+                    let rule = match kind {
+                        Replaced::Plants(rule) => Some(rule),
+                        _ => None,
+                    };
+                    indices = Cow::Owned(cards.take(mesh, rule, to_world));
+                    if indices.is_empty() {
+                        return;
+                    }
                 }
                 Replaced::Rail(rule) => {
                     let distances = (mesh.lod_in, mesh.lod_out);
@@ -495,7 +593,7 @@ impl<'a> Builder<'a> {
             node,
             material,
             first_index: model.indices.len() as u32,
-            index_count: mesh.indices.len() as u32,
+            index_count: indices.len() as u32,
             first_vertex: model.vertices.len() as u32,
             cast_shadows: mesh.cast_shadows,
             distances: (
@@ -509,9 +607,7 @@ impl<'a> Builder<'a> {
             lods: Vec::new(),
         });
         model.vertices.extend_from_slice(&mesh.vertices);
-        model
-            .indices
-            .extend(mesh.indices.iter().copied().map(u32::from));
+        model.indices.extend(indices.iter().copied().map(u32::from));
     }
 
     fn material(&mut self, material: &Material, textures: &mut Textures<'a>) -> scene::Material {
@@ -591,8 +687,25 @@ impl<'a> Builder<'a> {
             layers,
             ..Default::default()
         };
-        materials::describe(material, gain, &mut result);
+        let ground = (result.layers.as_ref())
+            .filter(|layers| layers.projection == Projection::Top)
+            .and_then(|layers| self.mean_color(result.diffuse_map?, layers));
+        materials::describe(material, gain, ground, &mut result);
         result
+    }
+
+    /// What the shader makes of the textures, where they are not black.
+    fn mean_color(&self, diffuse: usize, layers: &Layers) -> Option<Vec3> {
+        let small = |map: usize| Small::new(&self.model.textures[map]);
+        let mean = |map| Some(small(map)?.plain_mean);
+        let mask = mean(layers.mask)?;
+        let mut sum = Vec3::ZERO;
+        for (i, map) in layers.maps.iter().enumerate() {
+            if let Some(map) = map {
+                sum += mean(*map)?.truncate() * mask[i];
+            }
+        }
+        Some(small(diffuse)?.bright_mean() * sum)
     }
 
     fn texture(

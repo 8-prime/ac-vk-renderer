@@ -30,6 +30,8 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   sky, ambient light and haze, by one model of air. It runs on the CPU when the sun has moved by 0.1
   degrees, in a thread, as that takes tens of milliseconds. After a jump of the sun, the frame waits for it.
 - **Exposure** follows from the place of the sun and the lamps around the camera, not from the picture. So it needs no earlier frame.
+  In a wood, the light volume says how much of sky and sun reaches the road around the camera, and the picture gets up to 1.8 stops
+  brighter (`Shade` in `crates/content/src/world.rs`). Without a volume, the light is that of an open field, and it stays as it is.
 - **Reflections** (`environment.rs`): cubes of 128 pixels at up to 63 places, about 40 m apart along AC's own
   line. A point blends the closest three. They show the track, not cars. One side is captured per
   frame, nearest first, so all of Magione takes 366 frames. Until then, surfaces reflect the sky.
@@ -94,6 +96,10 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Plants are cheaper to shade** than other things (`PLANT` in `surface.glsl`), as most of the scene pass's time went into
   their many small triangles: fewer looks into the shadow maps, and in place of the cubes, the light that arrives from that
   direction. They are too rough to tell. With cubes, leaves were greyish at night.
+- **Forests** (`Forest` in `crates/content/src/world.rs`): on tracks with more than 2500 trees, groups of them that are more than
+  270 m away are drawn from one seed for each tree, with fewer and larger leaves. The Nordschleife has 30,000 trees.
+- **Large tracks** have no light volume, as it would not fit into the texture. That is the Nordschleife alone so far. Its
+  ambient light and reflections do not know what is around them.
 - **Grass** is not lit like a flat field, as its blades shade each other: `light_on_grass` in `scene.frag` is a formula for
   fields of leaves, with its scale taken from path traced pictures.
 - **Temporal anti-aliasing** (`temporal.glsl`) is off by default. The camera is shifted within a pixel in each frame, and the

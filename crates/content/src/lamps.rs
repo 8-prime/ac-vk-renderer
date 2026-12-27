@@ -128,7 +128,8 @@ pub(crate) struct MastRule {
 }
 
 pub(crate) fn rules(track: &str) -> Vec<MastRule> {
-    let sections = track_file(track).map(ini::parse).unwrap_or_default();
+    let text = track_file(track).unwrap_or_default();
+    let sections = ini::parse(&text);
     let rule = |section: &ini::Section| {
         let number = |key| section.get(key)?.parse::<f32>().ok();
         let (from, to) = section.get("BESIDE")?.split_once(',')?;

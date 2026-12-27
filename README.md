@@ -121,6 +121,7 @@ Environment variables for the hook DLL:
 | `ACVK_LAYOUT`      | Name of the track's layout, for tracks that have a `models_<layout>.ini`. Empty or unset without one. |
 | `ACVK_LOAD`        | `wait`: the app stands still while we load, so that no frame is without our picture. For tests. By default it goes on with its own picture meanwhile. |
 | `ACVK_ASSETS`      | Directory of the textures of `scripts/setup-assets.sh`, as a Windows path. Default: `assets` beside the program. |
+| `ACVK_TRACKS`      | Directory with more rules for tracks and pictures of plants, see [docs/assets.md](docs/assets.md). Default: `tracks` beside `ACVK_ASSETS`. |
 | `ACVK_REFLECTIONS` | `sky`: surfaces, also mirrors, reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |

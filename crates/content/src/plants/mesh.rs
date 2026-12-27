@@ -18,7 +18,7 @@ const LEAVES_PER_MESH: usize = 1 << 16;
 pub fn tree(species: Species, seed: u32, pictures: &Pictures) -> (ModelData<'static>, f32) {
     let shape = species.shape();
     let Tree { branches, leaves } = grow(&shape, seed);
-    let spruce = species == Species::Spruce;
+    let spruce = species.is_conifer();
     let mut model = ModelData::default();
     model.nodes.push(Node {
         name: species.name().into(),
@@ -60,7 +60,7 @@ pub fn tree(species: Species, seed: u32, pictures: &Pictures) -> (ModelData<'sta
 }
 
 pub(super) fn leaf_material(species: Species, texture: usize) -> Material {
-    let spruce = species == Species::Spruce;
+    let spruce = species.is_conifer();
     Material {
         diffuse_map: Some(texture),
         color: 1.0,
@@ -82,11 +82,7 @@ pub(super) fn leaf_foliage(species: Species) -> Foliage {
         corners: (Vec3::ZERO, Vec3::ZERO),
         size: shape.leaf_length,
         width: shape.leaf_width,
-        pictures: if species == Species::Spruce {
-            (1, 1)
-        } else {
-            LEAVES
-        },
+        pictures: if species.is_conifer() { (1, 1) } else { LEAVES },
         tint: shape.tint.into(),
         cast_shadows: true,
     }

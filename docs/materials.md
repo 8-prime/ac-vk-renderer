@@ -34,6 +34,12 @@ relative to each other:
 
     colour = 0.7 * texture * (magicMult * (ksAmbient + ksDiffuse) / 0.8) ^ 2.2
 
+Each track was made to look right in AC's light, by eye. So the asphalt of the Nordschleife would reflect 0.8 % of the light,
+and that of Magione 5.5 %. Real asphalt has 5 to 15 %. Materials on the ground, whose layers are projected from above, are
+therefore brightened if their textures would reflect less than 5 % on average (`lift` in `materials.rs`). Those that were
+darker than others stay a bit darker. Bright texels count more in that average, as large pictures of terrain have black
+parts that no mesh uses.
+
 0.4 for both constants is what most materials have. 0.7 is there because textures are brighter than real
 things: with it, Magione's asphalt reflects about 12 % of the light, as real asphalt does.
 
@@ -52,7 +58,7 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 | Chrome, mirror | `cromat`, `chrome`, `specchi`, `mirror`           | smooth metal                            |
 | Rubber  | `ksTyres`, `gomma`, `tyre`                               | rough, dark reflections                 |
 | Asphalt | `ksMultilayer_fresnel_nm`, `asphalt`                     | rough, shines at flat angles            |
-| Ground  | other `ksMultilayer*`                                    | matt                                    |
+| Ground  | other `ksMultilayer*`, and `_fresnel_nm` if it has the colour of grass or soil | matt              |
 | Foliage | what is left of `ksTree`, `ksGrass`, cut-outs with `tree` or `grass`     | lit as leaves that point everywhere     |
 | Cloth   | `ksFlags`, `tessuto`, `cintura`, `tappeto`               | matt, and flags let light through       |
 | Other   | everything else                                          | plastic; metallic if `fresnelC` >= 0.15 |

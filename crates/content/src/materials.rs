@@ -2,6 +2,7 @@
 //! nothing about roughness or metal. `docs/materials.md` describes the mapping.
 
 use acvk_renderer::scene::{Material, Surface};
+use glam::Vec3;
 
 use crate::kn5;
 
@@ -63,7 +64,7 @@ const NAMES: [(&str, Kind); 29] = [
     ("grass", Kind::Foliage),
 ];
 
-fn kind(material: &kn5::Material, surface: Surface) -> Kind {
+fn kind(material: &kn5::Material, surface: Surface, ground: Option<Vec3>) -> Kind {
     let shader = &*material.shader;
     let name = material.name.to_lowercase();
     let by_name = || {
@@ -77,7 +78,12 @@ fn kind(material: &kn5::Material, surface: Surface) -> Kind {
         "ksTree" | "ksGrass" => Kind::Foliage,
         "ksFlags" => Kind::Cloth,
         "ksBrakeDisc" => Kind::Metal,
-        "ksMultilayer_fresnel_nm" => Kind::Asphalt,
+        // Made for asphalt, but some tracks use it for all of the ground. Grass and soil have little blue. Painted
+        // asphalt may have, too, but is red then.
+        "ksMultilayer_fresnel_nm" => match ground {
+            Some(c) if c.z < 0.7 * c.y && c.y > 0.7 * c.x => Kind::Ground,
+            _ => Kind::Asphalt,
+        },
         _ if shader.starts_with("ksMultilayer") => Kind::Ground,
         // Dust and scratches on the inside. The glass itself is another mesh.
         "ksWindscreen" => Kind::Other,
@@ -97,10 +103,26 @@ fn roughness(exponent: f32) -> f32 {
     (2.0 / (exponent.max(1.0) + 2.0)).powf(0.25)
 }
 
-/// Sets how `result` reflects light. `gain` is a factor that the shader applies to the colour.
-pub(crate) fn describe(material: &kn5::Material, gain: f32, result: &mut Material) {
+/// A factor for the colour of ground that reflects less than any real one. The makers of AC's tracks chose the brightness
+/// of each by eye, in AC's light: the asphalt of one reflects seven times as much as that of another. In ours, the
+/// dark ones would be black in the shade. What was darker than the rest stays a bit darker.
+fn lift(reflected: Vec3) -> f32 {
+    /// Asphalt reflects from 5 %, when it is new, to 15 % of the light, and grass about 8 %.
+    const LEAST: f32 = 0.05;
+    let reflected = reflected.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    (LEAST / reflected.max(1e-3)).max(1.0).powf(0.75)
+}
+
+/// Sets how `result` reflects light. `gain` is a factor that the shader applies to the colour. `ground` is the mean
+/// colour of the textures, for materials that lie on the ground.
+pub(crate) fn describe(
+    material: &kn5::Material,
+    gain: f32,
+    ground: Option<Vec3>,
+    result: &mut Material,
+) {
     let value = |name| material.property(name).map_or(0.0, |p| p.scalar);
-    let kind = kind(material, result.surface);
+    let kind = kind(material, result.surface, ground);
 
     // The constants were tuned by eye, for colours that are not linear. 0.4 for both is what most
     // materials have, and stands for the colour as it is in the texture.
@@ -108,6 +130,7 @@ pub(crate) fn describe(material: &kn5::Material, gain: f32, result: &mut Materia
     // Textures are brighter than things really are.
     const REAL: f32 = 0.7;
     result.color = REAL * brightness.powf(2.2);
+    result.color *= ground.map_or(1.0, |mean| lift(mean * result.color));
 
     let exponent = value("ksSpecularEXP");
     let shiny = value("ksSpecular") >= 0.15 || value("fresnelMaxLevel") >= 0.05;
@@ -244,7 +267,7 @@ mod tests {
             ..Default::default()
         };
         let constants = [("ksAmbient", 0.4), ("ksDiffuse", 0.4)];
-        describe(&material(name, shader, &constants), 1.0, &mut result);
+        describe(&material(name, shader, &constants), 1.0, None, &mut result);
         result
     }
 
@@ -268,6 +291,26 @@ mod tests {
         assert!(ground.leaves == 0.0 && ground.roughness > 0.8);
         let marks = described("tyre_marks", "ksPerPixelAlpha", Surface::Blend);
         assert!(marks.roughness > 0.8);
+    }
+
+    #[test]
+    fn ground_is_told_by_its_colour_and_never_too_dark() {
+        let described = |mean: Vec3| {
+            let constants = [("ksAmbient", 0.4), ("ksDiffuse", 0.4)];
+            let material = material("08 - Default", "ksMultilayer_fresnel_nm", &constants);
+            let mut result = Material::default();
+            describe(&material, 1.0, Some(mean), &mut result);
+            result
+        };
+        let grass = described(Vec3::new(0.10, 0.115, 0.035));
+        let asphalt = described(Vec3::new(0.10, 0.10, 0.10));
+        assert!(grass.reflectance < asphalt.reflectance);
+        // These are bright enough.
+        assert_eq!(grass.color, asphalt.color);
+        let dark = described(Vec3::splat(0.01));
+        assert!(dark.color * 0.01 > 0.02 && dark.color * 0.01 < 0.05);
+        let darker = described(Vec3::splat(0.005));
+        assert!(darker.color * 0.005 < dark.color * 0.01);
     }
 
     #[test]

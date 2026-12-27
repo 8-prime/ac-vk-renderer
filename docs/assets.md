@@ -28,20 +28,47 @@ script puts them. Without them, leaves and bark have plain colours, and all else
 
 ## Made by our own code
 
-- **Trees** (`crates/content/src/plants/`): five kinds, named after their shape: `round`, `layered` and `slim`
-  broadleaf trees, `poplar` and `spruce`. Trunk, branches, twigs and every leaf are geometry.
-- **Grass**: tufts of blades. Their colour comes from the ground below them.
+- **Trees** (`crates/content/src/plants/`): ten kinds, named after their shape. Broadleaf trees are `round`, `layered`,
+  `slim`, `tall` and `poplar`. Conifers are `spruce`, the narrower `fir`, `bare`, which has lost its lower branches,
+  `pine` and `umbrella`. Trunk, branches, twigs and every leaf are geometry.
+- **Undergrowth**: `bush`, `shrub` and `fern`, which are leaves without branches.
+- **Grass**: tufts of blades. Their colour comes from the ground below them. Where a track has few tufts, more grow between them.
 - **Masts with lamps** (`crates/content/src/lamps.rs`): beside the track, if its rules ask for them.
 - **Guardrails** (`crates/content/src/rails.rs`): beams that overlap, bolts, spacers and posts.
 
 `cargo run --release -p acvk-content --example plants` draws the trees alone.
 
+## Which picture shows which plant
+
+AC's plants are cards with pictures. `crates/content/tracks/pictures.ini` knows the pictures by a hash of the texture, and
+says what is where in them. So it works for all tracks that use one of them, and for mods, whatever they call their
+materials:
+
+    [PICTURE_3]
+    NAME=pines2.dds: Red Bull Ring         ; only for people
+    HASH=2f0c415a5db97243                  ; of the texture, or of several that show the same
+    AREA_0=0.0, 0.0, 0.5, 1.0, fir         ; left, top, right, bottom, and the kind, or `grass`
+    AREA_1=0.5, 0.0, 0.75, 1.0, bare
+
+Pieces whose middle is in none of the areas stay as they are. Known are the pictures of trees and bushes of the
+Nordschleife, Nürburgring, Spa, Red Bull Ring, Highlands, Monza, Monza 1966, Mugello, Vallelunga, Barcelona, Brands Hatch,
+Imola, both Silverstones, Laguna Seca, Zandvoort, Trento, Magione and the drag strip. Rows of trees far away, which have one
+picture for many trees, are mostly not replaced.
+
+To add one, `cargo run --release -p acvk-content --example kn5_info -- <file.kn5> --details` prints the hashes of textures.
+Entries can be tried without a new build: files in `$ACVK_TRACKS`, or in `tracks` beside the directory of the assets
+(`acvk/tracks` in the game), come before those that are built in. That is `pictures.ini`, or one for a track as below.
+
+Materials with the shader `ksGrass` need no entry if they are grass. That is what the height of most of their cards
+says, as some tracks also use it for bushes, hedges and forests.
+
+Cards that cross or end on one vertical axis are one tree. Its trunk is where they stand on the ground, as some lean.
+
 ## Rules for a track
 
-A file in `crates/content/tracks/`, named after the track's directory, says what the track's pictures of trees
-show and which meshes are guardrails. It is built into the program: add new ones to `TRACKS` in
-`plants/cards.rs`. On a track without such a file, trees and rails stay as AC has them. Grass needs no
-rules, as its shader, `ksGrass`, is only used for that.
+A file in `crates/content/tracks/`, named after the track's directory, says which meshes are guardrails, where lamps stand,
+and, by the names of materials, what pictures of trees show. That comes before `pictures.ini`. It is built into the
+program: add new ones to `TRACKS` in `plants/cards.rs`. Only Magione has one so far. Without it, rails stay as AC has them.
 
     [TREES_0]                              ; TREES_1 and so on for more materials
     MATERIAL=Trees                         ; name of the material in the KN5 file
@@ -60,4 +87,4 @@ rules, as its shader, `ksGrass`, is only used for that.
 
 Garages need no rules: there is a lamp below each roof close to a place in the pits (`AC_PIT_...`).
 
-Only cards that cross on one axis are taken for a tree. Anything else of these materials stays.
+`cargo test -p acvk-content` has no test for new rules. Look at pictures of the track, and compare them with the game.
