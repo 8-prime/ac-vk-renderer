@@ -397,3 +397,20 @@ Context: The user wants other tools to fetch and test what was built. The hook D
 Decision: `scripts/release.sh --publish` makes prereleases `v0.1.0-pre.N` with the benchmark, hook DLL, injector, test app and CC0
 textures for Windows. It runs here, not in GitHub Actions.
 Consequences: Speed is still measured with `acvk-bench`. The zip has none of AC's files.
+
+## D-045: The performance target is met
+Date: 2026-12-27
+Status: accepted
+Context: The user ran the benchmark of M11 twice on the RTX 4070 Super. Mean GPU ms per frame:
+
+| Run | M10 | M11 | M11 repeat | Target |
+| --- | --- | --- | --- | --- |
+| dry, chase | 12.8 | 6.7 | 6.5 | 8.3 |
+| dry, cockpit | 10.4 | 5.5 | 5.4 | 8.3 |
+| wet, chase | 18.3 | 8.0 | 7.6 | 11.1 |
+| wet, cockpit | 11.2 | 5.7 | 6.0 | 11.1 |
+| wet night, chase | 23.7 | 8.2 | 8.4 | 11.1 |
+| wet night, cockpit | 12.4 | 6.3 | 6.5 | 11.1 |
+
+Decision: The target of D-040 is met in all runs. No more tuning in M11; `leaf_size` stays at 5.
+Consequences: The user sent means only, so peaks (95 % and worst) after M11 are not known here.

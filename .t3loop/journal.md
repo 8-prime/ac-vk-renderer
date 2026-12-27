@@ -76,7 +76,7 @@ exists. Nothing of M11 is started. T-093 first makes later runs of the user shor
 ## Iteration 6 of the loop "Renderer improvements" (2026-12-27)
 Worked on: T-087 to T-096
 Outcome: continue
-Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user has to run the benchmark and accept the pictures, see T-095.
+Notes: M11 is built on branch `m11-performance` (D-042, D-043). The user's benchmark meets the target (D-045). Acceptance of the pictures and the merge are open, see T-095.
 - `acvk-bench --work yes --runs normal,wet,night --frames 12 --reflections 4` counts the runs of shaders; before and after are in
   `out/m11/work/`. It takes 15 to 25 minutes on lavapipe. Lavapipe counts a resolve and the sky as whole screens of fragments.
 - Of the 7 million fragments of the scene pass, opaque things have 2.8, blended ones 1.9, plants 1.3 in the chase view and 0.6 in the
