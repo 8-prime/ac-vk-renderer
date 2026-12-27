@@ -57,10 +57,10 @@ printf '%s\n%s\n' "$name" "$commit" >"$package/VERSION"
 
 # Muretto installs this one. Paths and package.json are an agreement with it: raise "interface" when they,
 # or the environment variables that it sets, change in a way that it must know. See docs/real-ac.md.
-# Muretto knows the DLL by the text "acvk-hook" in it.
+# Muretto knows the DLL by the text "acvk-hook" in it, and may start the game without CSP if "needs_csp" is false.
 cp "target/$windows/release/acvk_hook.dll" "$game/acvk/"
 grep -q acvk-hook "$game/acvk/acvk_hook.dll" || { echo "acvk_hook.dll lacks its name" >&2; exit 1; }
-printf '{"interface": 1, "version": "%s", "commit": "%s"}\n' "$name" "$commit" >"$game/acvk/package.json"
+printf '{"interface": 1, "version": "%s", "commit": "%s", "needs_csp": false}\n' "$name" "$commit" >"$game/acvk/package.json"
 for file in manifest.ini AcvkState.lua; do
     cp "crates/hook/lua/AcvkState/$file" "$game/apps/lua/AcvkState/"
 done
@@ -71,7 +71,7 @@ ${notes:+$notes
 }Built from $commit. For Windows x64. It has none of Assetto Corsa's files: an install of AC is needed.
 
 **In the game:** \`acvk-assettocorsa.zip\` is for [Muretto](https://github.com/8-prime/Muretto), which unpacks it
-into the game's directory and starts the game with it. It needs the Custom Shaders Patch.
+into the game's directory and starts the game with it. It works with and without the Custom Shaders Patch.
 
 **Speed:** \`acvk-bench.exe --runs normal,wet,night\` in \`acvk-windows-x64.zip\` measures GPU times without AC
 running, and writes \`acvk-bench.txt\`. Add \`--ac DIRECTORY\` if AC is not in Steam's usual place. \`--help\` lists

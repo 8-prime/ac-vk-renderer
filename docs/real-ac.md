@@ -68,7 +68,10 @@ the cars in them, if the models are there. In the traces, transforms and materia
 
 ### Shown
 
-- Pit, cockpit, chase and trackside cameras and the pause menu, with our picture under the game's UI.
+- The menu, pit, cockpit, chase and trackside cameras, pause and a lap by the autopilot, with our picture under the
+  game's UI. About 77 frames per second behind the car.
+- In the same place in the pits, the state from the draws and that from CSP's Lua app agree: camera, body and wheels
+  to 5 mm. Only the sun differs, as CSP computes that of the date, and AC has its own.
 - All seven cars of a race, on the grid and while driving, with models, skins and brake lights: compared by eye with
   the game's own picture. Our picture has only the player's car so far, as the scene draws one.
 
@@ -79,6 +82,8 @@ the cars in them, if the models are there. In the traces, transforms and materia
   launcher that has asked the server could.
 - Cars that are not drawn at all, not even in a shadow map, are not on the track for us. Nobody sees them, but
   their lights and reflections are missing.
+- Headlights are read like the brake lights, but no car with headlights on was recorded: the key did nothing in the
+  tried sessions.
 
 ### Starting without CSP
 

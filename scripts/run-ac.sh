@@ -51,7 +51,8 @@ elif [ -z "$layout" ] && [ ${#layouts[@]} -gt 0 ] && [ ! -f "$game/content/track
     echo "add a layout, as in $track/${layouts[0]}. There are: ${layouts[*]}" >&2
     exit 1
 fi
-if pgrep -x acs.exe >/dev/null; then
+# By its path, as CSP gives the process another name.
+if pgrep -f '[\\/]acs\.exe$' >/dev/null; then
     echo "the game is already running" >&2
     exit 1
 fi
