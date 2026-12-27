@@ -68,10 +68,11 @@ impl Files {
         })
     }
 
-    /// A track directory: the models in `models.ini`, or the one named after the track.
-    pub fn track(directory: &Path) -> Result<Self> {
+    /// A track directory: the models in `models_<layout>.ini`. Without a layout, those in `models.ini`,
+    /// or the one named after the track.
+    pub fn track(directory: &Path, layout: Option<&str>) -> Result<Self> {
         let mut kn5 = Vec::new();
-        for (path, transform) in track_models(directory)? {
+        for (path, transform) in track_models(directory, layout)? {
             kn5.push((read(&path)?, transform));
         }
         let name = directory.file_name().unwrap_or_default().to_string_lossy();
@@ -158,33 +159,48 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
-fn track_models(directory: &Path) -> Result<Vec<(PathBuf, Mat4)>> {
-    let list = directory.join("models.ini");
-    if !list.exists() {
+/// Whether a name from outside stays in the directory that it is looked up in.
+fn is_file_name(name: &str) -> bool {
+    !name.contains(['/', '\\', ':'])
+}
+
+fn track_models(directory: &Path, layout: Option<&str>) -> Result<Vec<(PathBuf, Mat4)>> {
+    let list = match layout {
+        Some(layout) if !is_file_name(layout) => {
+            return Err(format!("{layout:?} is not the name of a layout").into());
+        }
+        // The game needs this file as well, and does not start without it.
+        Some(layout) => format!("models_{layout}.ini"),
+        None => "models.ini".into(),
+    };
+    let path = directory.join(&list);
+    if layout.is_none() && !path.exists() {
         let name = directory.file_name().ok_or("not a track directory")?;
-        let model = directory.join(name).with_extension("kn5");
+        let model = directory.join(format!("{}.kn5", name.to_string_lossy()));
         return Ok(vec![(model, Mat4::IDENTITY)]);
     }
-    let text = String::from_utf8_lossy(&read(&list)?).into_owned();
+    let text = String::from_utf8_lossy(&read(&path)?).into_owned();
     let mut models = Vec::new();
     for section in ini::parse(&text) {
         if !section.name.starts_with("MODEL_") {
             continue;
         }
-        let file = section.get("FILE").ok_or("models.ini: no FILE")?;
+        let file = section.get("FILE").ok_or(format!("{list}: no FILE"))?;
         // The name comes from a mod's author: do not leave the track's directory.
-        if file.contains(['/', '\\', ':']) {
-            return Err(format!("models.ini: {file:?} is not a file name").into());
+        if !is_file_name(file) {
+            return Err(format!("{list}: {file:?} is not a file name").into());
         }
         let vector = |key| section.vector(key).unwrap_or(Vec3::ZERO);
-        let [x, y, z] = vector("ROTATION").to_array().map(f32::to_radians);
-        // The order of the angles is a guess. All tracks here have zeros.
-        let transform =
-            Mat4::from_translation(vector("POSITION")) * Mat4::from_euler(EulerRot::YXZ, y, x, z);
+        // The first angle turns to the right: this way, the start lights of Barcelona, the Highlands and
+        // the Nordschleife face the grid. The others are zero on all of the game's tracks, so what they do is
+        // a guess.
+        let [heading, x, z] = vector("ROTATION").to_array().map(f32::to_radians);
+        let transform = Mat4::from_translation(vector("POSITION"))
+            * Mat4::from_euler(EulerRot::YXZ, -heading, x, z);
         models.push((directory.join(file), transform));
     }
     if models.is_empty() {
-        return Err("models.ini lists no models".into());
+        return Err(format!("{list} lists no models").into());
     }
     Ok(models)
 }
@@ -522,7 +538,7 @@ mod tests {
             eprintln!("skipped: assets/ac is empty");
             return None;
         }
-        Some(Files::track(&root.join("tracks/magione")).unwrap())
+        Some(Files::track(&root.join("tracks/magione"), None).unwrap())
     }
 
     /// The triangles of the meshes that `wanted` picks by the material's name and the distances. Nodes do not
@@ -551,6 +567,40 @@ mod tests {
             (along.is_finite() && along >= 0.0 && inside).then_some(along)
         });
         hits.min_by(f32::total_cmp)
+    }
+
+    #[test]
+    fn models_are_listed_for_each_layout() {
+        let root = std::env::temp_dir().join(format!("acvk-layouts-{}", std::process::id()));
+        let track = root.join("some.track");
+        std::fs::create_dir_all(&track).unwrap();
+        // Neither file.
+        let files = |layout| -> Vec<_> {
+            let models = track_models(&track, layout).unwrap().into_iter();
+            let name = |path: PathBuf| path.file_name().unwrap().to_str().unwrap().to_string();
+            models.map(|(path, place)| (name(path), place)).collect()
+        };
+        assert_eq!(files(None), [("some.track.kn5".into(), Mat4::IDENTITY)]);
+
+        let write = |name: &str, text: &str| std::fs::write(track.join(name), text).unwrap();
+        write("models.ini", "[MODEL_0]\nFILE=all.kn5");
+        write(
+            "models_gp.ini",
+            "[MODEL_0]\r\nFILE=1.kn5\r\n[MODEL_1]\r\nFILE=2.kn5\r\nPOSITION=1,2,3\r\n\
+             ROTATION=90,0,0\r\n[DYNAMIC_OBJECT_0]\r\nFILE=3.kn5",
+        );
+        write("models_none.ini", "");
+        write("models_out.ini", "[MODEL_0]\nFILE=..\\2.kn5");
+        assert_eq!(files(None), [("all.kn5".into(), Mat4::IDENTITY)]);
+        let layout = files(Some("gp"));
+        let names: Vec<_> = layout.iter().map(|(name, _)| &**name).collect();
+        assert_eq!(names, ["1.kn5", "2.kn5"]);
+        let turned = layout[1].1.transform_point3(Vec3::Z);
+        assert!(turned.distance(Vec3::new(0., 2., 3.)) < 1e-6, "{turned}");
+        for bad in ["no-such", "none", "out", "", "../some.track/gp"] {
+            assert!(track_models(&track, Some(bad)).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! A car on a track, placed as the game says.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use acvk_renderer::scene::{Camera, Lamp, Lamps, Light, ModelData, Wind};
 use acvk_renderer::{Instance, Model, SceneRenderer};
@@ -75,8 +75,12 @@ pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'stat
 
 impl Track {
     /// Also returns lines for a log.
-    pub fn load(renderer: &mut SceneRenderer, directory: &Path) -> Result<(Self, Vec<String>)> {
-        let files = Files::track(directory)?;
+    pub fn load(
+        renderer: &mut SceneRenderer,
+        directory: &Path,
+        layout: Option<&str>,
+    ) -> Result<(Self, Vec<String>)> {
+        let files = Files::track(directory, layout)?;
         let pictures = Pictures::load();
         let data = files.track_with_plants(&pictures)?;
         let mut log = vec![describe("track", &data.model)];
@@ -91,8 +95,13 @@ impl Track {
         let mut models = vec![(&data.model, &[Mat4::IDENTITY][..])];
         models.extend(grown.iter().map(|(tree, roots)| (tree, &**roots)));
         let name = directory.file_name().unwrap_or_default().to_string_lossy();
-        let line = places_along(directory, 2.0, usize::MAX);
-        let (volume, lines) = bake::light_volume(&format!("track-{name}"), &models, &line);
+        // Each layout has its own light, as it has its own models.
+        let name = match layout {
+            Some(layout) => format!("track-{name}-{layout}"),
+            None => format!("track-{name}"),
+        };
+        let line = places_along(directory, layout, 2.0, usize::MAX);
+        let (volume, lines) = bake::light_volume(&name, &models, &line);
         log.extend(lines.iter().map(|line| format!("track: {line}")));
         // Without one, that of an earlier track must go.
         renderer.set_light_volume(volume.unwrap_or_default())?;
@@ -104,7 +113,7 @@ impl Track {
         let mut lamps = lamps::garage_lamps(&data.pits, &data.model);
         let garages = lamps.len();
         let mut masts = Vec::new();
-        if let Some(line) = read_line(directory) {
+        if let Some(line) = read_line(directory, layout) {
             let trees: Vec<_> = data.trees.iter().map(|tree| tree.place).collect();
             for rule in &data.masts {
                 let places = lamps::place_masts(rule, &line, &data.model, &trees);
@@ -201,25 +210,31 @@ pub struct View<'a> {
 
 /// Places along the line that the game's own drivers take, where a renderer should capture what
 /// surfaces reflect. None if the track has no such line.
-pub fn reflection_places(track: &Path) -> Vec<Vec3> {
+pub fn reflection_places(track: &Path, layout: Option<&str>) -> Vec<Vec3> {
     /// In metres, for tracks that are not too long for it.
     const SPACING: f32 = 40.0;
     /// About where a car's body is.
     const HEIGHT: f32 = 1.0;
-    let mut places = places_along(track, SPACING, SceneRenderer::MAX_PROBES);
+    let mut places = places_along(track, layout, SPACING, SceneRenderer::MAX_PROBES);
     places.iter_mut().for_each(|place| place.y += HEIGHT);
     places
 }
 
-fn read_line(track: &Path) -> Option<AiLine> {
-    let line = std::fs::read(track.join("ai/fast_lane.ai"));
+/// The line of the game's own drivers. A layout has its own, in a directory with its name.
+pub fn line_file(track: &Path, layout: Option<&str>) -> PathBuf {
+    let directory = layout.map_or(track.into(), |layout| track.join(layout));
+    directory.join("ai/fast_lane.ai")
+}
+
+fn read_line(track: &Path, layout: Option<&str>) -> Option<AiLine> {
+    let line = std::fs::read(line_file(track, layout));
     AiLine::parse(&line.ok()?).ok()
 }
 
 /// Places on the line of the game's own drivers, about as far from each other as asked for, but not more
 /// than `most`. None if the track has no such line.
-fn places_along(track: &Path, spacing: f32, most: usize) -> Vec<Vec3> {
-    let Some(line) = read_line(track) else {
+fn places_along(track: &Path, layout: Option<&str>, spacing: f32, most: usize) -> Vec<Vec3> {
+    let Some(line) = read_line(track, layout) else {
         return Vec::new();
     };
     let count = (line.length() / spacing) as usize;
@@ -239,10 +254,11 @@ impl World {
     pub fn load(
         renderer: &mut SceneRenderer,
         track_directory: &Path,
+        layout: Option<&str>,
         car: &Path,
         skin: Option<&str>,
     ) -> Result<(Self, Vec<String>)> {
-        let (track, mut log) = Track::load(renderer, track_directory)?;
+        let (track, mut log) = Track::load(renderer, track_directory, layout)?;
         let files = Files::car(car, skin)?;
         let (mut data, remarks) = files.model()?;
         log.push(describe("car", &data));
@@ -260,7 +276,7 @@ impl World {
                 hub: nodes(&["SUSP"]),
             }
         });
-        let places = reflection_places(track_directory);
+        let places = reflection_places(track_directory, layout);
         log.push(format!("track: {} places for reflections", places.len()));
         renderer.set_probes(&places)?;
         let world = Self {
