@@ -29,6 +29,34 @@ the game's autopilot.
 - **Performance.** 55 to 73 frames per second with CPU waits. The game's own picture (`--watch`) has
   about 375 on the same drive.
 
+## Loading, cars and focus
+
+- **Loading** goes on in a thread (`crates/content/src/loader.rs`) from the first frame of the game's swapchain, so also
+  during its loading screen. The game keeps its own picture. When the track and all cars of the session are there, and some
+  pictures were drawn that nobody sees, ours takes over between two frames. The frames of both go through one Vulkan
+  queue, which is why uploads come in parts of 16 MB.
+- **If it fails**, the reason is in the log and the game's picture stays. A car that joins later is not drawn until its model
+  is there. If that model cannot be read, the game's own picture comes back too, as it shows everybody.
+- **A new swapchain, format or device** during the load starts it again. Another size only makes new pictures.
+- **Closing** the game does not wait for the thread.
+- **Cars** are those of the states. Their files are looked up in `content/cars` beside the track. Each model is read
+  once. A second skin brings only its own textures. A car without its skin's directory is drawn with the textures of its model.
+- **The focused car** gives the mirrors and the cube of reflections. Both start again when it changes. If it is not on the track,
+  the closest car takes its part.
+- `ACVK_LOAD=wait` stops the app until all is there. The tests need it to compare frames.
+- `ACVK_HOOK_TIMES=1` logs the frame rate and the longest frame.
+
+What a full grid costs, measured by the benchmark on Magione at 2560x1440, camera behind the car, RTX 4070 SUPER:
+
+| Cars                             | GPU, mean | 95 %    |
+| -------------------------------- | --------: | ------: |
+| 1 Porsche 911 GT3 R              |    6.4 ms |  7.3 ms |
+| 24 Porsche 911 GT3 R             |   10.8 ms | 13.9 ms |
+| 24 Abarth 500                    |    6.9 ms |  8.4 ms |
+| 24 of 12 models, 2 skins of each |    7.3 ms |  8.2 ms |
+
+Loading 12 models with 2 skins each took 38 s the first time, when their light is baked.
+
 ## The package for Muretto
 
 `scripts/release.sh` also makes `acvk-assettocorsa.zip`, which is laid out like the game's directory:
@@ -40,7 +68,8 @@ the game's autopilot.
 
 Muretto unpacks it there. If the user chooses this renderer, it copies the DLL to `dinput8.dll` beside `acs.exe`,
 with `dinput8=n,b` in `WINEDLLOVERRIDES` under Proton, and sets `ACVK_HOOK_SHOW=scene`, `ACVK_TRACK`,
-`ACVK_LAYOUT`, `ACVK_CAR`, `ACVK_SKIN`, `ACVK_ASSETS`, `ACVK_CACHE` and `ACVK_HOOK_LOG`. It tells our DLL from
+`ACVK_LAYOUT`, `ACVK_ASSETS`, `ACVK_CACHE` and `ACVK_HOOK_LOG`. It also sets `ACVK_CAR` and `ACVK_SKIN`, which
+are no longer read, as the states name the cars. It tells our DLL from
 those of other mods by the text `acvk-hook` in it. `interface` is the number of this agreement: raise it if an
 older Muretto could not start a newer package.
 
@@ -59,7 +88,10 @@ are drawn without it, as on an open field.
 ## Open, in the order in which they matter
 
 1. **Moving parts.** The steering wheel, the needles and the digital displays of the dashboard stand
-   still, and there is no driver. `state.md` has no fields for them.
+   still, and there is no driver. `state.md` has no fields for them. What AC's files have: `COCKPIT_HR` and `COCKPIT_LR` are
+   two versions of the inside, `STEER_HR` and `STEER_LR` the steering wheels in them, `RIM_BLUR_*` the rims of fast
+   wheels, and `CINTURE_ON` and `CINTURE_OFF` the belts with and without a driver. We draw all that the file marks as visible.
+   CSP has `isDriverVisible`, and `ac.getSim().isReplayActive` for replays.
 2. **Telling scene from UI.** Replays, pause, the showroom and AC without CSP were not tried. AC's
    own offscreen work (mirrors, bloom) still runs and costs time.
 3. **Latency.** Not checked: if `script.update` runs before the camera of the same frame is final. If
@@ -67,14 +99,10 @@ are drawn without it, as on an open field.
 4. **Night.** `lightDirection` is that of the moon at night, and lamps of the track are never on.
 5. **Sync.** Now the app's thread waits for our whole frame. `CpuSync` in `slots.rs` is the one
    place to replace with a shared fence or keyed mutex (T-040).
-6. **Loading time.** `Scene::new` reads the models inside the app's frame: about 4 seconds in AC,
-   and 17 the first time, when the light is baked. The game does not respond meanwhile.
-   Move this to a thread, and keep AC's scene until it is done.
-7. **Which car and track.** They come from `ACVK_CAR`, `ACVK_SKIN` and `ACVK_TRACK`. AC knows them.
-   There is one car: other cars, driver and crew animations and LODs B to D are not handled.
-8. **Backbuffer.** Only 8-bit formats with one sample. HDR or a CSP post-processing chain would
+6. **The track** comes from `ACVK_TRACK` and `ACVK_LAYOUT`. AC knows it.
+7. **Backbuffer.** Only 8-bit formats with one sample. HDR or a CSP post-processing chain would
    need colour handling, see D-015.
-9. **Performance** in AC is about a sixth of the game's own. Where the time goes was not measured.
+8. **Performance** in AC is about a sixth of the game's own. Where the time goes was not measured.
    There is no batching or multithreading, and the shadow map draws all casters of its box.
 
 `materials.md` lists what the pictures lack against AC.

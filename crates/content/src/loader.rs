@@ -188,7 +188,8 @@ impl Work {
             world.add(*look, model?);
         };
         garage.rest();
-        self.warm_up(&device, &mut renderer, &mut world, &state)?;
+        let probes = plan.settings.probe_sides > 0;
+        self.warm_up(&device, &mut renderer, &mut world, &state, probes)?;
         if self.stopped() {
             return Ok(());
         }
@@ -200,13 +201,14 @@ impl Work {
     }
 
     /// Draws some pictures that nobody sees. The first ones take long, as they compute the sky and make pipelines, and
-    /// reflections need many.
+    /// reflections need many. `probes`: whether there are such reflections.
     fn warm_up(
         &mut self,
         device: &Arc<Device>,
         renderer: &mut SceneRenderer,
         world: &mut World,
         state: &State,
+        probes: bool,
     ) -> Result<()> {
         /// The rest of the reflections comes later, with the frames that are shown.
         const LONGEST: Duration = Duration::from_secs(2);
@@ -222,10 +224,12 @@ impl Work {
         let mut frames = 0;
         // All sides of what the car reflects and all mirrors have their turn within some frames.
         while !self.stopped()
-            && (frames < 8 || renderer.missing_probes() > 0 && start.elapsed() < LONGEST)
+            && (frames < 8 || probes && renderer.missing_probes() > 0 && start.elapsed() < LONGEST)
         {
             let state = (self.state)().unwrap_or_else(|| state.clone());
-            renderer.catch_up(1);
+            if probes {
+                renderer.catch_up(1);
+            }
             commands.submit(|commands| world.record(renderer, commands, &image, &state, false))?;
             commands.wait()?;
             frames += 1;

@@ -132,6 +132,8 @@ fn car_and_camera_follow_the_app() {
             native.renderer.set_lamps(view.lamps.clone());
             let picture = native.render(&view.camera, &view.light, &view.instances);
             let rgb = picture.pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]);
+            // To look at if they differ.
+            picture.save(&app.dir().join(format!("native-{frame:04}.png")));
             let expected = Image {
                 width,
                 height,
