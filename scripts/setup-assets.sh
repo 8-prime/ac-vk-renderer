@@ -31,7 +31,9 @@ fetch() {
     local file="$downloads/$1"
     if ! echo "$2  $file" | sha256sum --check --status 2>/dev/null; then
         echo "downloading $1"
-        curl -fsSL --retry 3 -A ac-vk-renderer -o "$file.part" "$3"
+        # A server that does not answer is tried again soon, as it once kept a release from being built.
+        curl -fsSL --connect-timeout 15 --speed-limit 1000 --speed-time 30 --retry 10 --retry-connrefused \
+            -A ac-vk-renderer -o "$file.part" "$3"
         echo "$2  $file.part" | sha256sum --check --quiet
         mv "$file.part" "$file"
     fi
