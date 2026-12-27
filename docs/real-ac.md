@@ -25,7 +25,8 @@ the game's autopilot.
   rules by itself if CSP is loaded, and those of the next section if not.
 - **Transforms.** The Lua app `AcvkState` writes them in `script.update`. `bodyTransform` and the
   wheels' `transform` are as `state.md` wants them, the field of view is in degrees, and
-  `lightDirection` points away from the sun.
+  `lightDirection` points away from the sun. It stops just above the horizon, or is that of the moon, so at night the app takes the
+  sun's height from `ac.getSunAngle()`, which is its distance from the zenith with CSP. The lamps of the track are on then.
 - **Real drivers.** The shared textures work on NVIDIA.
 - **Performance.** 55 to 73 frames per second with CPU waits. The game's own picture (`--watch`) has
   about 375 on the same drive.

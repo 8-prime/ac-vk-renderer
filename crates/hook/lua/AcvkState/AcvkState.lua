@@ -4,6 +4,9 @@ local VERSION = 3
 local MAX_CARS = 128
 local PRESENT, HEADLIGHTS, BRAKE_LIGHTS = 1, 2, 4
 local NO_CAR = 0xffffffff
+local TRACK_LAMPS = 1
+-- The lamps of the track are on while the sun is lower than this, as in `daylight.rs`.
+local DUSK = 0.06
 -- Skins can change during a session. Looking for that in each frame would be a waste.
 local FRAMES_BETWEEN_NAMES = 30
 
@@ -70,6 +73,18 @@ local function logOnce(sim)
   ac.log('light', sim.lightDirection, 'sun angle', ac.getSunAngle())
 end
 
+-- Towards the sun. The light of CSP stops just above the horizon, or is that of the moon.
+local function towardsSun(sim)
+  local light = -sim.lightDirection
+  local height = math.cos(math.rad(ac.getSunAngle()))
+  if height > light.y - 0.01 then return light end
+  -- Our moon is where the sun is not.
+  if height < 0 and light.y > 0.1 then return -light end
+  local flat = math.sqrt(light.x * light.x + light.z * light.z)
+  local width = math.sqrt(1 - height * height) / math.max(flat, 1e-3)
+  return vec3(light.x * width, height, light.z * width)
+end
+
 local function writeCar(target, index, car, dt)
   local own = known[index]
   if not own then
@@ -117,10 +132,10 @@ function script.update(dt)
   setVector(memory.up, sim.cameraUp)
   memory.fov = math.rad(sim.cameraFOV)
   memory.focused = sim.focusedCar >= 0 and sim.focusedCar or NO_CAR
-  -- CSP has the direction in which the light goes. Ours is towards the sun.
-  setVector(memory.sun, -sim.lightDirection)
+  local sun = towardsSun(sim)
+  setVector(memory.sun, sun)
   memory.wetness = math.saturateN(sim.rainWetness)
-  memory.lights = 0
+  memory.lights = sun.y < DUSK and TRACK_LAMPS or 0
   local count = math.min(sim.carsCount, MAX_CARS)
   memory.count = count
   for i = 0, count - 1 do
