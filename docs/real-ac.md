@@ -10,30 +10,45 @@ at the player car's position, in AC on a PC with a GPU.
 - All KN5 files here load, and the Abarth 500 on Magione looks right by eye.
 - Transforms from shared memory (`state.md`) arrive in the same frame.
 
+## Shown in AC itself
+
+December 2026: AC 1.16.4, CSP 0.2.11, Proton Experimental (11.0), RTX 4070 SUPER with driver
+620.85.02, 2560x1440. `scripts/run-ac.sh` with the Abarth 500 on Magione, in the menu and driven by
+the game's autopilot.
+
+- **Loading.** The DLL lies beside `acs.exe` as `dinput8.dll`, from which the game imports one function.
+  It installs its hooks with the first call of that function. CSP hooks `D3D11CreateDeviceAndSwapChain`
+  and crashes if we call it without asking for all results, so our own device and swapchain are
+  created one after the other.
+- **Scene and UI.** The default rules and `layers=ui`: CSP blends UI layers of the size of the screen
+  over the backbuffer. The recorded frame is `crates/hook/traces/ac-csp.txt`.
+- **Transforms.** The Lua app `AcvkState` writes them in `script.update`. `bodyTransform` and the
+  wheels' `transform` are as `state.md` wants them, the field of view is in degrees, and
+  `lightDirection` points away from the sun.
+- **Real drivers.** The shared textures work on NVIDIA.
+- **Performance.** 55 to 73 frames per second with CPU waits. The game's own picture (`--watch`) has
+  about 375 on the same drive.
+
 ## Open, in the order in which they matter
 
-1. **Loading.** `acvk-inject` starts a program itself. AC is started by a launcher, so `acs.exe`
-   needs another way in, for example a proxy DLL that is not `dwrite.dll`, `d3d11.dll` or
-   `dxgi.dll` (D-011). Order and conflicts with CSP's own hooks are unknown.
-2. **Telling scene from UI.** The rules (`filter.rs`) were only run on the test app. Record a frame
-   first with `ACVK_HOOK_TRACE`, without `ACVK_HOOK_SHOW`, with and without CSP. Then set
-   `ACVK_HOOK_FILTER`, and add the trace to `crates/hook/traces/`. MSAA resolves, deferred
-   contexts, mirrors and in-car screens may need new rules.
-3. **Transforms.** A CSP Lua script has to fill the memory of `state.md` with
-   `ac.writeMemoryMappedFile`. Check in the installed SDK that this script type has I/O access,
-   which fields hold wheel transforms, if angles are in degrees, and if the script runs before
-   the frame's first draw. If not, the image is one frame late against the UI.
-4. **Real drivers.** Image parameters of shared textures must match exactly (D-012). lavapipe
-   ignores mistakes there. Pixel comparisons as in `crates/e2e` find them.
+1. **Moving parts.** The steering wheel, the needles and the digital displays of the dashboard stand
+   still, and there is no driver. `state.md` has no fields for them.
+2. **Telling scene from UI.** Replays, pause, the showroom and AC without CSP were not tried. AC's
+   own offscreen work (mirrors, bloom) still runs and costs time.
+3. **Latency.** Not checked: if `script.update` runs before the camera of the same frame is final. If
+   not, our image is one frame late against the UI.
+4. **Night.** `lightDirection` is that of the moon at night, and lamps of the track are never on.
 5. **Sync.** Now the app's thread waits for our whole frame. `CpuSync` in `slots.rs` is the one
    place to replace with a shared fence or keyed mutex (T-040).
-6. **Loading time.** `Scene::new` reads the models inside the app's frame: about 2 seconds here.
+6. **Loading time.** `Scene::new` reads the models inside the app's frame: about 4 seconds in AC,
+   and 17 the first time, when the light is baked. The game does not respond meanwhile.
    Move this to a thread, and keep AC's scene until it is done.
 7. **Which car and track.** They come from `ACVK_CAR`, `ACVK_SKIN` and `ACVK_TRACK`. AC knows them.
+   Tracks with layouts do not load: `models_<layout>.ini` is not read, only `models.ini`.
    There is one car: other cars, driver and crew animations and LODs B to D are not handled.
 8. **Backbuffer.** Only 8-bit formats with one sample. HDR or a CSP post-processing chain would
    need colour handling, see D-015.
-9. **Performance** was never measured on a GPU. There is no batching or multithreading, and the
-   shadow map draws all casters of its box.
+9. **Performance** in AC is about a sixth of the game's own. Where the time goes was not measured.
+   There is no batching or multithreading, and the shadow map draws all casters of its box.
 
 `materials.md` lists what the pictures lack against AC.

@@ -77,26 +77,41 @@ pub fn install() -> Result<()> {
             SwapEffect: DXGI_SWAP_EFFECT_DISCARD,
             Flags: 0,
         };
-        let (mut swapchain, mut device_context) = (None, None);
-        let result = D3D11CreateDeviceAndSwapChain(
+        let result = create(&desc).and_then(|(swapchain, device_context)| {
+            context::patch(&device_context)?;
+            patch(&swapchain)
+        });
+        let _ = DestroyWindow(window);
+        result
+    }
+}
+
+/// Not with `D3D11CreateDeviceAndSwapChain`: CSP hooks that function, takes what it creates for the
+/// game's own, and crashes if a result is not asked for.
+unsafe fn create(desc: &DXGI_SWAP_CHAIN_DESC) -> Result<(IDXGISwapChain, ID3D11DeviceContext)> {
+    unsafe {
+        let (mut device, mut level, mut context) = (None, Default::default(), None);
+        D3D11CreateDevice(
             None,
             D3D_DRIVER_TYPE_HARDWARE,
             HMODULE::default(),
             D3D11_CREATE_DEVICE_FLAG(0),
             None,
             D3D11_SDK_VERSION,
-            Some(&desc),
-            Some(&mut swapchain),
-            None,
-            None,
-            Some(&mut device_context),
-        )
-        .and_then(|()| {
-            context::patch(&device_context.take().ok_or_else(Error::empty)?)?;
-            patch(&swapchain.take().ok_or_else(Error::empty)?)
-        });
-        let _ = DestroyWindow(window);
-        result
+            Some(&mut device),
+            Some(&mut level),
+            Some(&mut context),
+        )?;
+        let device: ID3D11Device = device.ok_or_else(Error::empty)?;
+        let factory: IDXGIFactory = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
+        let mut swapchain = None;
+        factory
+            .CreateSwapChain(&device, desc, &mut swapchain)
+            .ok()?;
+        Ok((
+            swapchain.ok_or_else(Error::empty)?,
+            context.ok_or_else(Error::empty)?,
+        ))
     }
 }
 

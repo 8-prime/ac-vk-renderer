@@ -16,10 +16,17 @@ use crate::{log, overlay, swapchain};
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+struct Trace {
+    frames: RangeInclusive<u32>,
+    /// Count from the app's first transforms, as nobody knows how many frames a loading screen has.
+    from_state: bool,
+    first: Option<u32>,
+}
+
 struct State {
     rules: Rules,
     /// Frames to log, counted from zero.
-    trace: Option<RangeInclusive<u32>>,
+    trace: Option<Trace>,
     /// The last frame with a heading in the log.
     heading: Option<u32>,
     app: Option<App>,
@@ -37,7 +44,7 @@ struct App {
 }
 
 /// Reads `$ACVK_HOOK_FILTER`, see `Rules`, and `$ACVK_HOOK_TRACE`: the frames to trace, as `N`
-/// or `FIRST-LAST`.
+/// or `FIRST-LAST`. With a `+` in front, they count from the app's first transforms.
 pub fn configure() {
     let variable = |name| std::env::var(name).unwrap_or_default();
     let rules = variable("ACVK_HOOK_FILTER")
@@ -60,9 +67,17 @@ pub fn configure() {
     });
 }
 
-fn parse_frames(text: &str) -> Option<RangeInclusive<u32>> {
+fn parse_frames(text: &str) -> Option<Trace> {
+    let (from_state, text) = match text.strip_prefix('+') {
+        Some(text) => (true, text),
+        None => (false, text),
+    };
     let (first, last) = text.split_once('-').unwrap_or((text, text));
-    Some(first.parse().ok()?..=last.parse().ok()?)
+    Some(Trace {
+        frames: first.parse().ok()?..=last.parse().ok()?,
+        from_state,
+        first: None,
+    })
 }
 
 fn with_state<R>(action: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -96,6 +111,19 @@ pub fn forget_backbuffer() {
 /// Called right before the backbuffer is presented.
 pub fn end_frame(backbuffer: &ID3D11Texture2D, frame: u32) -> Result<()> {
     set_backbuffer(backbuffer);
+    with_state(|state| {
+        if let Some(trace) = &mut state.trace
+            && trace.from_state
+            && trace.first.is_none()
+            && acvk_state::Reader::open().is_ok_and(|reader| reader.read().is_some())
+        {
+            trace.first = Some(frame + 1);
+            log!(
+                "trace: the app's transforms start before frame {}",
+                frame + 1
+            );
+        }
+    });
     // Without a UI draw, nothing has put our image in yet.
     let inserted = with_state(|state| std::mem::replace(&mut state.inserted, false));
     if overlay::enabled() && inserted != Some(true) {
@@ -112,7 +140,14 @@ impl State {
     }
 
     fn traces(&self, frame: u32) -> bool {
-        self.trace.as_ref().is_some_and(|t| t.contains(&frame))
+        self.trace.as_ref().is_some_and(|trace| {
+            let first = if trace.from_state {
+                trace.first
+            } else {
+                Some(0)
+            };
+            first.is_some_and(|first| frame >= first && trace.frames.contains(&(frame - first)))
+        })
     }
 
     fn log(&mut self, frame: u32, line: &str) {

@@ -13,6 +13,8 @@ mod log;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
+mod proxy;
+#[cfg(windows)]
 mod scene;
 #[cfg(windows)]
 pub mod share;

@@ -10,7 +10,7 @@ multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through
 ## Design
 
 The hooks, the shared texture, the draw filter and the renderer below have been run with the test
-app, not with AC. The rest is a plan. "Source-checked" means read in upstream source in December 2026, not run.
+app, and in AC 1.16.4 with CSP 0.2.11 (see `docs/real-ac.md`). The rest is a plan. "Source-checked" means read in upstream source in December 2026, not run.
 
 - An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
 - AC's scene draws are dropped. Its UI draws and `Present` are kept.
@@ -26,7 +26,7 @@ app, not with AC. The rest is a plan. "Source-checked" means read in upstream so
   has I/O access.
 - CSP loads as `dwrite.dll`, so our DLL must use another name. Avoid `d3d11.dll` and
   `dxgi.dll` too: DXVK provides those.
-  The layout is in `docs/state.md`; so far only the test app writes it.
+  The layout is in `docs/state.md`; `crates/hook/lua/AcvkState` is the script.
 - The renderer core stays independent of the AC and D3D11 integration code.
 
 ### Known limits and open questions
@@ -73,6 +73,10 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # Rain, night and lamps
     scripts/demo.sh --wet 1 --sun 0.3,-0.4,0.5 --lights car,track
 
+    # The installed Assetto Corsa with our picture under its UI. Needs CSP, Steam and Muretto.
+    # With --watch before the car, the game keeps its own picture
+    scripts/run-ac.sh abarth500 0_white_scorpion magione
+
     # Render cars and tracks without Wine
     cargo run --release -p acvk-content --example render -- out/car.png \
         --car assets/ac/content/cars/abarth500 --skin 0_white_scorpion --eye -4,1.6,4.6
@@ -103,7 +107,7 @@ Environment variables for the hook DLL:
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |
-| `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
+| `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 
 | Crate      | Purpose                                                              |

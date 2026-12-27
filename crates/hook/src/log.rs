@@ -18,10 +18,21 @@ pub fn open(module: HMODULE) {
     *FILE.lock().unwrap_or_else(PoisonError::into_inner) = File::create(path).ok();
 }
 
-fn default_path(module: HMODULE) -> PathBuf {
+/// The path of a module.
+fn path(module: HMODULE) -> PathBuf {
     let mut buffer = [0; MAX_PATH as usize];
     let length = unsafe { GetModuleFileNameW(Some(module), &mut buffer) } as usize;
-    PathBuf::from(String::from_utf16_lossy(&buffer[..length])).with_file_name("acvk-hook.log")
+    PathBuf::from(String::from_utf16_lossy(&buffer[..length]))
+}
+
+fn default_path(module: HMODULE) -> PathBuf {
+    path(module).with_file_name("acvk-hook.log")
+}
+
+pub fn file_name(module: HMODULE) -> String {
+    let path = path(module);
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 pub fn write(line: &str) {

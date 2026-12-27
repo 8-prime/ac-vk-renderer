@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Runs the installed Assetto Corsa with the hook DLL, through Muretto. Steam must be running.
+# usage: scripts/run-ac.sh [--watch] <car> <skin> <track> [options for `muretto drive hotlap`]
+# With --watch the game's own picture stays. The hook's log is out/ac/hook.log.
+# ACVK_HOOK_* and other variables of the README are passed on.
+# The DLL and the Lua app are put into the game's directory, and removed when the game ends.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export ACVK_HOOK_SHOW="${ACVK_HOOK_SHOW-scene}"
+if [ "${1:-}" = --watch ]; then
+    ACVK_HOOK_SHOW=
+    shift
+fi
+[ $# -ge 3 ] || { sed -n 3,4p "$0" >&2; exit 2; }
+car=$1 skin=$2 track=$3
+shift 3
+
+# The first of Steam's libraries that has the game.
+game="${ACVK_GAME:-}"
+if [ -z "$game" ]; then
+    libraries="$HOME/.local/share/Steam/steamapps/libraryfolders.vdf"
+    while read -r library; do
+        [ ! -f "$library/steamapps/common/assettocorsa/acs.exe" ] ||
+            { game="$library/steamapps/common/assettocorsa"; break; }
+    done < <(sed -nE 's/^\s*"path"\s+"(.*)"$/\1/p' "$libraries")
+fi
+[ -f "$game/acs.exe" ] || { echo "no game found, set ACVK_GAME" >&2; exit 1; }
+game=$(realpath "$game")
+for path in "content/cars/$car" "content/cars/$car/skins/$skin" "content/tracks/$track"; do
+    [ -d "$game/$path" ] || { echo "no directory $game/$path" >&2; exit 1; }
+done
+if pgrep -x acs.exe >/dev/null; then
+    echo "the game is already running" >&2
+    exit 1
+fi
+
+cargo build --quiet --release --target x86_64-pc-windows-gnu -p acvk-hook
+mkdir -p out/ac
+dll="$game/dinput8.dll"
+app="$game/apps/lua/AcvkState"
+# Never over files that are not ours.
+for path in "$dll" "$app"; do
+    if [ -e "$path" ] && [ ! -L "$path" ]; then
+        echo "$path is in the way" >&2
+        exit 1
+    fi
+done
+clean() {
+    for path in "$dll" "$app"; do
+        if [ -L "$path" ]; then rm "$path"; fi
+    done
+}
+trap clean EXIT
+trap 'exit 130' INT TERM HUP
+mkdir -p "$game/apps/lua"
+ln -sfn "$PWD/target/x86_64-pc-windows-gnu/release/acvk_hook.dll" "$dll"
+ln -sfn "$PWD/crates/hook/lua/AcvkState" "$app"
+
+windows() { printf 'Z:%s' "${1//\//\\}"; }
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}dinput8=n,b"
+export ACVK_HOOK_FILTER="${ACVK_HOOK_FILTER-layers=ui}"
+export ACVK_HOOK_LOG="${ACVK_HOOK_LOG:-$(windows "$PWD/out/ac/hook.log")}"
+export ACVK_ASSETS="${ACVK_ASSETS:-$(windows "$HOME/.local/share/ac-vk/assets")}"
+ACVK_TRACK=$(windows "$game/content/tracks/$track")
+ACVK_CAR=$(windows "$game/content/cars/$car")
+export ACVK_TRACK ACVK_CAR ACVK_SKIN="$skin"
+# Baked light, apart from the prefix that belongs to the game.
+export ACVK_CACHE="${ACVK_CACHE:-$(windows "$HOME/.cache/ac-vk")}"
+muretto drive hotlap --car "$car" --skin "$skin" --track "$track" "$@"

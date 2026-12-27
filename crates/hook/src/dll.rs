@@ -13,7 +13,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, Result};
 
-use crate::{context, log, overlay, swapchain};
+use crate::{context, log, overlay, proxy, swapchain};
 
 /// Runs under the loader lock, so it only starts a thread. That thread cannot run before the
 /// lock is released.
@@ -51,13 +51,25 @@ unsafe extern "system" fn start(module: *mut c_void) -> u32 {
     log!("acvk-hook {} loaded", env!("CARGO_PKG_VERSION"));
     overlay::configure();
     context::configure();
-    match pin().and_then(|()| swapchain::install()) {
-        Ok(()) => log!("hooks: installed"),
-        Err(error) => log!("hooks: failed: {error}"),
+    if let Err(error) = pin() {
+        log!("hooks: failed: {error}");
+    } else if log::file_name(module).eq_ignore_ascii_case(proxy::NAME) {
+        // The game and CSP are only starting, and CSP is about to hook D3D11 as well.
+        log!("hooks: waiting for the game's first call");
+        proxy::expect_call();
+    } else {
+        install();
     }
     // Also after a failure: the app should run, with or without hooks.
     signal_ready();
     0
+}
+
+pub fn install() {
+    match swapchain::install() {
+        Ok(()) => log!("hooks: installed"),
+        Err(error) => log!("hooks: failed: {error}"),
+    }
 }
 
 /// Unloading the DLL would leave hooks that point nowhere.
