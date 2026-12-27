@@ -10,7 +10,7 @@ multiplayer and UI. AC is a 64-bit D3D11 Windows game, run here on Linux through
 ## Design
 
 The hooks, the shared texture, the draw filter and the renderer below have been run with the test
-app, and in AC 1.16.4 with CSP 0.2.11 (see `docs/real-ac.md`). The rest is a plan. "Source-checked" means read in upstream source in December 2026, not run.
+app, and in AC 1.16.4 with CSP 0.2.11 and without CSP (see `docs/real-ac.md`). The rest is a plan. "Source-checked" means read in upstream source in December 2026, not run.
 
 - An injected Windows x64 DLL hooks D3D11/DXGI inside `acs.exe`.
 - AC's scene draws are dropped. Its UI draws and `Present` are kept.
@@ -21,9 +21,9 @@ app, and in AC 1.16.4 with CSP 0.2.11 (see `docs/real-ac.md`). The rest is a pla
   shared fence or keyed mutex.
 - Fallback: DXVK's own device through `IDXGIVkInteropDevice`. This limits us to the Vulkan
   extensions and features that DXVK enabled. DXVK does not enable ray tracing.
-- Car, wheel and camera transforms come from the Custom Shaders Patch (CSP) Lua API at first.
-  A Lua script can pass them to the DLL with `ac.writeMemoryMappedFile`, if its script type
-  has I/O access.
+- Car, wheel and camera transforms come from the constant buffers of the game's own draws. If the
+  Custom Shaders Patch (CSP) is loaded, a Lua app passes them to the DLL instead, with
+  `ac.writeMemoryMappedFile`. CSP is not needed.
 - CSP loads as `dwrite.dll`, so our DLL must use another name. Avoid `d3d11.dll` and
   `dxgi.dll` too: DXVK provides those.
   The layout is in `docs/state.md`; `crates/hook/lua/AcvkState` is the script.
@@ -35,8 +35,7 @@ app, and in AC 1.16.4 with CSP 0.2.11 (see `docs/real-ac.md`). The rest is a pla
   and keyed mutexes to. GPU sync between the two devices needs a real GPU to test. On
   lavapipe, use CPU waits.
 - CSP changes AC's rendering itself, so scene and UI draws must be told apart with CSP active.
-- The draw filter was only run with the test app. Its rules are configurable, as AC's frame is
-  not known yet. Draws in command lists of deferred contexts are not filtered.
+- The rules of the draw filter are configurable, as AC's frame differs with and without CSP. Draws in command lists of deferred contexts are not filtered.
 - The `ac.StateCar` and `ac.StateSim` fields are not listed in the public SDK repo. Check them
   in `extension/internal/lua-sdk` of the installed CSP version.
 
@@ -73,9 +72,12 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # Rain, night and lamps
     scripts/demo.sh --wet 1 --sun 0.3,-0.4,0.5 --lights car,track
 
-    # The installed Assetto Corsa with our picture under its UI. Needs CSP, Steam and Muretto.
-    # With --watch before the car, the game keeps its own picture
+    # The installed Assetto Corsa with our picture under its UI. Needs Steam and Muretto.
+    # With --watch before the car, the game keeps its own picture. With --no-csp, CSP is not loaded
     scripts/run-ac.sh abarth500 0_white_scorpion magione
+    scripts/run-ac.sh --no-csp abarth500 0_white_scorpion magione
+    # A race. The options are those of `muretto drive race`
+    ACVK_MODE=race scripts/run-ac.sh --no-csp abarth500 0_white_scorpion magione --opponents 6
     # A track with layouts
     scripts/run-ac.sh abarth500 0_white_scorpion ks_brands_hatch/indy
 
@@ -120,8 +122,9 @@ Environment variables for the hook DLL:
 | `ACVK_REFLECTIONS` | `sky`: surfaces, also mirrors, reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
-| `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. Default: none of them, but `layers=ui` if the game loaded the DLL as `dinput8.dll`. |
-| `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
+| `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. Default: none of them. If AC loaded the DLL as `dinput8.dll`: `layers=ui` with CSP, and `ui-blend=required,depth=bound` without. |
+| `ACVK_SOURCE`      | `memory`: the state comes from shared memory. `draws`: from the game's own draws. Default: `draws` in AC without CSP, else `memory`. |
+| `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw, with its mesh and constants. `@FILE` traces the next frame each time that this file appears, and deletes it. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 
 | Crate      | Purpose                                                              |
@@ -129,7 +132,7 @@ Environment variables for the hook DLL:
 | `renderer` | Platform-independent Vulkan renderer core: GPU-driven culling, shadows and shading. |
 | `content`  | Reads KN5, DDS and INI files, and turns cars and tracks into models for the renderer. |
 | `bench`    | Measures GPU times with a car on a track.                             |
-| `state`    | The shared memory with the transforms of car, wheels and camera.     |
+| `state`    | The state of the game, and the shared memory for it, with the transforms of car, wheels and camera.     |
 | `hook`     | The injected DLL. Hooks the swapchain and the immediate context, drops the app's scene draws and puts its own Vulkan image under the UI. |
 | `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
 | `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |

@@ -6,7 +6,8 @@ Each frame, before its first draw, the renderer needs one record of the game's s
 - another part of the game writes it to shared memory, as described here. The CSP Lua app
   `crates/hook/lua/AcvkState` does, and the test app (`--drive`).
 - a source inside the DLL makes an `acvk_state::State` directly. It implements `Source` in
-  `crates/hook/src/source.rs`, the one place that knows where states come from.
+  `crates/hook/src/source.rs`, the one place that knows where states come from. Without CSP, it is made from the game's
+  own draws (`crates/hook/src/watcher.rs`, see [real-ac.md](real-ac.md)).
 
 Nothing in the record is particular to CSP. What a source may not know is marked as optional.
 

@@ -20,8 +20,9 @@ the game's autopilot.
   It installs its hooks with the first call of that function. CSP hooks `D3D11CreateDeviceAndSwapChain`
   and crashes if we call it without asking for all results, so our own device and swapchain are
   created one after the other.
-- **Scene and UI.** The default rules and `layers=ui`, which a DLL named `dinput8.dll` uses by itself: CSP blends UI layers of the size of the screen
-  over the backbuffer. The recorded frame is `crates/hook/traces/ac-csp.txt`.
+- **Scene and UI.** With CSP, the default rules and `layers=ui`: CSP blends UI layers of the size of the screen
+  over the backbuffer. The recorded frame is `crates/hook/traces/ac-csp.txt`. A DLL named `dinput8.dll` uses these
+  rules by itself if CSP is loaded, and those of the next section if not.
 - **Transforms.** The Lua app `AcvkState` writes them in `script.update`. `bodyTransform` and the
   wheels' `transform` are as `state.md` wants them, the field of view is in degrees, and
   `lightDirection` points away from the sun.
@@ -29,20 +30,82 @@ the game's autopilot.
 - **Performance.** 55 to 73 frames per second with CPU waits. The game's own picture (`--watch`) has
   about 375 on the same drive.
 
+## Without CSP
+
+The renderer does not need the Custom Shaders Patch. The DLL looks whether the game has loaded the `dwrite.dll` beside
+it, which is CSP. If not, the DLL makes the state itself. Tried in December 2026 with the versions above, in
+hotlaps and in a race against six cars.
+
+### Where the state comes from
+
+| Source | What it has | Verdict |
+| ------ | ----------- | ------- |
+| The game's draws | Camera, light and time of the very frame, and each car's body, wheels and lamps. The constant buffers have the layout that the files in `system/shaders/win` describe, and it is the same in all of them. | Chosen. No addresses in the game's code, and no waiting: the state is that of the frame under our picture. |
+| Shared memory `acpmf_physics`, `acpmf_graphics` | Position and brake of the player's car. No camera and no other car. | Only a help: which car is the player's, and its brake while nobody sees the lamp. |
+| `cfg/race.ini` in the user's documents | Car and skin of everyone in an offline session. Online, only the player's. | Chosen for the names, which no draw has. |
+| `acs.pdb` | It fits the program, and has the types and the names of its functions. | Not used. Each address and offset would hold for this one build. |
+| The game's Python apps | The other cars' positions, but not their wheels, nor the camera. | Not used. The user would have to install and turn on an app. |
+
+`crates/hook/src/watcher.rs` turns draws into a state, and `docs/state.md` describes that:
+
+- **Camera.** The one with a perspective that most draws of the size of the screen use. The mirror and the shadow maps
+  have their own, and the shadow maps are drawn with the camera of the frame before.
+- **Cars.** `acvk_content::parts` reads the size and the place of each mesh in a car's KN5 files. A draw of a mesh of that size
+  says where the car would be, and the car is where most of its meshes agree, to 2 mm. The shadow maps
+  count too, so cars outside the view are found while they cast shadows.
+- **Wheels.** The meshes on `SUSP_*` have steering and camber, those on `WHEEL_*` also roll.
+- **Lamps.** `ksEmissive` of the meshes that the game lights up.
+- **Which car is which.** Each car has its own vertex buffers, also if there are two of a kind, and the game loads the
+  cars in their order. So the DLL counts the buffers of each size as they are made. It must be there before that:
+  without CSP it installs its hooks as soon as it is loaded.
+
+### Scene and UI
+
+The game draws the end of its post-processing to the backbuffer without blending. Its texture is not in the
+first slot, so the default rules take it for UI. All of the UI is blended and has no depth buffer. So the rules are `ui-blend=required,depth=bound`. The
+recorded frames are `ac-menu.txt`, `ac-cockpit.txt` and `ac-chase.txt` in `crates/hook/traces`. The tests also find
+the cars in them, if the models are there. In the traces, transforms and materials are only kept for meshes that may be a car's.
+
+### Shown
+
+- Pit, cockpit, chase and trackside cameras and the pause menu, with our picture under the game's UI.
+- All seven cars of a race, on the grid and while driving, with models, skins and brake lights: compared by eye with
+  the game's own picture. Our picture has only the player's car so far, as the scene draws one.
+
+### What CSP gives and AC does not
+
+- Rain and wet tracks, night, the moon, and lamps on tracks. AC itself only has the sun, from morning to evening.
+- The names of the cars of an online session. Until something else tells them, only the player's car is known there. A
+  launcher that has asked the server could.
+- Cars that are not drawn at all, not even in a shadow map, are not on the track for us. Nobody sees them, but
+  their lights and reflections are missing.
+
+### Starting without CSP
+
+`scripts/run-ac.sh --no-csp` leaves CSP's files alone. Under Proton, a launcher must not put
+`dwrite=n,b` into `WINEDLLOVERRIDES`, or must add `*dwrite=b`, which goes first. Windows itself loads the
+`dwrite.dll` beside the game whenever it is there, so CSP's has to be moved away.
+
+### The Lua app
+
+It stays for those who start the game with CSP, and costs nothing without it. Do not add to it: what is new belongs into the
+DLL. `ACVK_SOURCE=draws` tries the DLL's own source beside CSP, which was not tested. If that works, the app can go.
+
 ## The package for Muretto
 
 `scripts/release.sh` also makes `acvk-assettocorsa.zip`, which is laid out like the game's directory:
 
     acvk/acvk_hook.dll
-    acvk/package.json    {"interface": 1, "version": "v0.1.0-pre.2", "commit": "..."}
+    acvk/package.json    {"interface": 1, "version": "v0.1.0-pre.2", "commit": "...", "needs_csp": false}
     acvk/assets/         the textures of scripts/setup-assets.sh
-    apps/lua/AcvkState/  writes the shared memory
+    apps/lua/AcvkState/  writes the shared memory, with CSP only
 
 Muretto unpacks it there. If the user chooses this renderer, it copies the DLL to `dinput8.dll` beside `acs.exe`,
 with `dinput8=n,b` in `WINEDLLOVERRIDES` under Proton, and sets `ACVK_HOOK_SHOW=scene`, `ACVK_TRACK`,
 `ACVK_LAYOUT`, `ACVK_CAR`, `ACVK_SKIN`, `ACVK_ASSETS`, `ACVK_CACHE` and `ACVK_HOOK_LOG`. It tells our DLL from
 those of other mods by the text `acvk-hook` in it. `interface` is the number of this agreement: raise it if an
-older Muretto could not start a newer package.
+older Muretto could not start a newer package. `needs_csp` says whether the game must be started with CSP. A package
+without it needs CSP.
 
 If something fails, also a panic while the scene is loaded or drawn, the DLL writes the reason to its log and
 leaves the game its own picture.
@@ -59,10 +122,11 @@ are drawn without it, as on an open field.
 ## Open, in the order in which they matter
 
 1. **Moving parts.** The steering wheel, the needles and the digital displays of the dashboard stand
-   still, and there is no driver. `state.md` has no fields for them.
-2. **Telling scene from UI.** Replays, pause, the showroom and AC without CSP were not tried. AC's
-   own offscreen work (mirrors, bloom) still runs and costs time.
-3. **Latency.** Not checked: if `script.update` runs before the camera of the same frame is final. If
+   still, and there is no driver. `state.md` has no fields for them. Without CSP, the game's draws have the places of
+   all of them (`STEER_HR`, `ARROW_*`), and `parts.rs` could name them like the wheels.
+2. **Telling scene from UI.** Replays, the showroom and AC with its post-processing off were not tried, and pause
+   only without CSP. AC's own offscreen work (mirrors, bloom) still runs and costs time.
+3. **Latency.** With CSP, not checked: if `script.update` runs before the camera of the same frame is final. If
    not, our image is one frame late against the UI.
 4. **Night.** `lightDirection` is that of the moon at night, and lamps of the track are never on.
 5. **Sync.** Now the app's thread waits for our whole frame. `CpuSync` in `slots.rs` is the one

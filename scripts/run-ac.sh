@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 # Runs the installed Assetto Corsa with the hook DLL, through Muretto. Steam must be running.
-# usage: scripts/run-ac.sh [--watch] <car> <skin> <track>[/<layout>] [options for `muretto drive hotlap`]
-# With --watch the game's own picture stays. The hook's log is out/ac/hook.log.
+# usage: scripts/run-ac.sh [--watch] [--no-csp] <car> <skin> <track>[/<layout>] [options for `muretto drive`]
+# With --watch the game's own picture stays. With --no-csp, Custom Shaders Patch is not loaded.
+# The session is a hotlap, or another mode of `muretto drive` in $ACVK_MODE. The hook's log is out/ac/hook.log.
 # ACVK_HOOK_* and other variables of the README are passed on.
 # The DLL and the Lua app are put into the game's directory, and removed when the game ends.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export ACVK_HOOK_SHOW="${ACVK_HOOK_SHOW-scene}"
-if [ "${1:-}" = --watch ]; then
-    ACVK_HOOK_SHOW=
+csp=1
+while :; do
+    case "${1:-}" in
+        --watch) ACVK_HOOK_SHOW= ;;
+        --no-csp) csp= ;;
+        *) break ;;
+    esac
     shift
-fi
-[ $# -ge 3 ] || { sed -n 3,4p "$0" >&2; exit 2; }
+done
+[ $# -ge 3 ] || { sed -n 3,5p "$0" >&2; exit 2; }
 car=$1 skin=$2 track=$3
 shift 3
 layout=
@@ -68,12 +74,17 @@ clean() {
 }
 trap clean EXIT
 trap 'exit 130' INT TERM HUP
-mkdir -p "$game/apps/lua"
 ln -sfn "$PWD/target/x86_64-pc-windows-gnu/release/acvk_hook.dll" "$dll"
-ln -sfn "$PWD/crates/hook/lua/AcvkState" "$app"
+if [ -n "$csp" ]; then
+    mkdir -p "$game/apps/lua"
+    ln -sfn "$PWD/crates/hook/lua/AcvkState" "$app"
+fi
 
 windows() { printf 'Z:%s' "${1//\//\\}"; }
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}dinput8=n,b"
+# CSP is the game's dwrite.dll, for which Muretto adds "dwrite=n,b". For a DLL beside the program,
+# Wine looks for the name with a star first, so its own dwrite.dll is taken.
+[ -n "$csp" ] || WINEDLLOVERRIDES="$WINEDLLOVERRIDES;*dwrite=b"
 export ACVK_HOOK_LOG="${ACVK_HOOK_LOG:-$(windows "$PWD/out/ac/hook.log")}"
 export ACVK_ASSETS="${ACVK_ASSETS:-$(windows "$HOME/.local/share/ac-vk/assets")}"
 ACVK_TRACK=$(windows "$game/content/tracks/$track")
@@ -81,4 +92,4 @@ ACVK_CAR=$(windows "$game/content/cars/$car")
 export ACVK_TRACK ACVK_LAYOUT="$layout" ACVK_CAR ACVK_SKIN="$skin"
 # Baked light, apart from the prefix that belongs to the game.
 export ACVK_CACHE="${ACVK_CACHE:-$(windows "$HOME/.cache/ac-vk")}"
-muretto drive hotlap --car "$car" --skin "$skin" --track "$track" ${layout:+--layout "$layout"} "$@"
+muretto drive "${ACVK_MODE:-hotlap}" --car "$car" --skin "$skin" --track "$track" ${layout:+--layout "$layout"} "$@"
