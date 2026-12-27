@@ -145,6 +145,6 @@ chase view would still take 10.3 ms.
 - [x] T-094 Find the cause of white flecks on the car's paint and glass in the dark
   - Seen by the user in real AC with the sun below the horizon, brake lights on and track lamps off.
     Their picture: `out/m11/flecks-real-ac.png`. They were stars, drawn as large spots into the car's coarse cube.
-- [~] T-095 Ask the user for a new benchmark run
-  - Measured, the target is met (D-045). Acceptance of the pictures and the merge are open.
+- [x] T-095 Ask the user for a new benchmark run
+  - Measured, the target is met (D-045). The user merged PR #11, after being asked to do so if the pictures are fine.
   - Asked in iteration 6, with the PR. If the target is missed, the runs `leaves`, `samples` and `views` show what helps.
