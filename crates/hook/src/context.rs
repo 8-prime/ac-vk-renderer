@@ -5,6 +5,7 @@
 
 use std::ffi::c_void;
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::Graphics::Direct3D11::*;
@@ -12,15 +13,20 @@ use windows::core::{BOOL, Interface, Result};
 
 use crate::filter::{Depth, Draw, Pass, Rules, Surface};
 use crate::vtable::{Original, outermost};
-use crate::{log, overlay, source, swapchain};
+use crate::watcher::{Block, Constants};
+use crate::{constants, game, log, overlay, source, swapchain};
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-struct Trace {
-    frames: RangeInclusive<u32>,
-    /// Count from the app's first transforms, as nobody knows how many frames a loading screen has.
-    from_state: bool,
-    first: Option<u32>,
+enum Trace {
+    Frames {
+        frames: RangeInclusive<u32>,
+        /// Count from the app's first transforms, as nobody knows how many frames a loading screen has.
+        from_state: bool,
+        first: Option<u32>,
+    },
+    /// The next frame whenever there is a file with this name. It is deleted.
+    OnRequest { file: PathBuf, now: bool },
 }
 
 struct State {
@@ -32,6 +38,8 @@ struct State {
     app: Option<App>,
     /// Our image is on the backbuffer.
     inserted: bool,
+    /// The constants that the trace has shown last, as only changes are of interest.
+    constants: Constants,
 }
 
 /// What we know of the app's swapchain. Holding references would make its `ResizeBuffers` fail,
@@ -43,15 +51,11 @@ struct App {
     size: (u32, u32),
 }
 
-/// Reads `$ACVK_HOOK_FILTER`, see `Rules`, whose default is another one `in_ac`, and `$ACVK_HOOK_TRACE`: the frames to trace, as `N`
-/// or `FIRST-LAST`. With a `+` in front, they count from the app's first transforms.
-pub fn configure(in_ac: bool) {
+/// Reads `$ACVK_HOOK_FILTER`, see `Rules`, and `$ACVK_HOOK_TRACE`: the frames to trace, as `N`
+/// or `FIRST-LAST`. With a `+` in front, they count from the app's first transforms. `@FILE` traces the
+/// next frame each time that this file appears.
+pub fn configure(default: Rules) {
     let variable = |name| std::env::var(name).unwrap_or_default();
-    let default = if in_ac {
-        Rules::for_ac()
-    } else {
-        Rules::default()
-    };
     let rules = match std::env::var("ACVK_HOOK_FILTER") {
         Err(_) => default,
         Ok(text) => text.parse().unwrap_or_else(|error| {
@@ -71,16 +75,23 @@ pub fn configure(in_ac: bool) {
         heading: None,
         app: None,
         inserted: false,
+        constants: Constants::default(),
     });
 }
 
 fn parse_frames(text: &str) -> Option<Trace> {
+    if let Some(file) = text.strip_prefix('@') {
+        return Some(Trace::OnRequest {
+            file: file.into(),
+            now: false,
+        });
+    }
     let (from_state, text) = match text.strip_prefix('+') {
         Some(text) => (true, text),
         None => (false, text),
     };
     let (first, last) = text.split_once('-').unwrap_or((text, text));
-    Some(Trace {
+    Some(Trace::Frames {
         frames: first.parse().ok()?..=last.parse().ok()?,
         from_state,
         first: None,
@@ -118,18 +129,26 @@ pub fn forget_backbuffer() {
 /// Called right before the backbuffer is presented.
 pub fn end_frame(backbuffer: &ID3D11Texture2D, frame: u32) -> Result<()> {
     set_backbuffer(backbuffer);
+    if game::is_active() {
+        game::finish(frame);
+    }
     with_state(|state| {
-        if let Some(trace) = &mut state.trace
-            && trace.from_state
-            && trace.first.is_none()
-            && source::current().is_some()
-        {
-            trace.first = Some(frame + 1);
-            log!(
-                "trace: the app's transforms start before frame {}",
-                frame + 1
-            );
+        if state.traces(frame) {
+            state.log_state(frame);
         }
+        match &mut state.trace {
+            Some(Trace::Frames {
+                from_state: true,
+                first: first @ None,
+                ..
+            }) if source::current().is_some() => {
+                let next = *first.insert(frame + 1);
+                log!("trace: the app's transforms start before frame {next}");
+            }
+            Some(Trace::OnRequest { file, now }) => *now = std::fs::remove_file(file).is_ok(),
+            _ => {}
+        }
+        state.constants = Constants::default();
     });
     // Without a UI draw, nothing has put our image in yet.
     let inserted = with_state(|state| std::mem::replace(&mut state.inserted, false));
@@ -147,14 +166,18 @@ impl State {
     }
 
     fn traces(&self, frame: u32) -> bool {
-        self.trace.as_ref().is_some_and(|trace| {
-            let first = if trace.from_state {
-                trace.first
-            } else {
-                Some(0)
-            };
-            first.is_some_and(|first| frame >= first && trace.frames.contains(&(frame - first)))
-        })
+        match &self.trace {
+            Some(Trace::Frames {
+                frames,
+                from_state,
+                first,
+            }) => {
+                let first = if *from_state { *first } else { Some(0) };
+                first.is_some_and(|first| frame >= first && frames.contains(&(frame - first)))
+            }
+            Some(Trace::OnRequest { now, .. }) => *now,
+            None => false,
+        }
     }
 
     fn log(&mut self, frame: u32, line: &str) {
@@ -165,6 +188,49 @@ impl State {
         }
         log!("trace: {line}");
     }
+
+    /// Shows what has changed since the last draw.
+    fn log_constants(&mut self, frame: u32, new: &Constants) {
+        let old = std::mem::replace(&mut self.constants, *new);
+        for (name, old, new) in [
+            ("camera", old.camera, new.camera),
+            ("object", old.object, new.object),
+            ("lighting", old.lighting, new.lighting),
+            ("material", old.material, new.material),
+        ] {
+            if old != new {
+                let block = new.unwrap_or(Block::ZERO);
+                self.log(frame, &format!("{name}: {block}"));
+            }
+        }
+    }
+
+    fn log_state(&mut self, frame: u32) {
+        let Some(state) = source::current() else {
+            return;
+        };
+        let camera = &state.camera;
+        let fov = camera.fov.to_degrees();
+        let line = format!(
+            "state {}: time {}, eye {:?}, forward {:?}, up {:?}, field of view {fov}, sun {:?}, \
+             focused {:?}",
+            state.frame,
+            state.time,
+            camera.eye,
+            camera.forward,
+            camera.up,
+            state.sun,
+            state.focused
+        );
+        self.log(frame, &line);
+        for (i, car) in state.cars.iter().enumerate() {
+            let line = format!(
+                "state: car {i} {:?} {:?} flags {} body {:?} wheels {:?} rolled {:?}",
+                car.look.id, car.look.skin, car.flags, car.body, car.wheels, car.rolled
+            );
+            self.log(frame, &line);
+        }
+    }
 }
 
 fn current_frame() -> u32 {
@@ -172,12 +238,14 @@ fn current_frame() -> u32 {
 }
 
 /// Handles a draw, and says whether it should reach D3D11.
-fn on_draw(this: *mut c_void, call: impl FnOnce() -> String) -> bool {
+/// `indices` is 0 for draws of other kinds.
+fn on_draw(this: *mut c_void, indices: u32, call: impl FnOnce() -> String) -> bool {
     let frame = current_frame();
     let keep = with_state(|state| {
         let filters = state.rules.enabled && overlay::enabled();
         let traces = state.traces(frame);
-        if !filters && !traces {
+        let watches = game::is_active();
+        if !filters && !traces && !watches {
             return true;
         }
         let (Some(app), Some(context)) = (state.app(this), unsafe {
@@ -188,7 +256,19 @@ fn on_draw(this: *mut c_void, call: impl FnOnce() -> String) -> bool {
         let (draw, target) = unsafe { read_state(context, &app, state.rules.post_slots) };
         let pass = state.rules.classify(&draw, app.size);
         if traces {
-            state.log(frame, &format!("{} {draw} -> {pass:?}", call()));
+            state.log_constants(frame, &unsafe { constants::bound(context) });
+            let mesh = unsafe { describe_mesh(context, indices) };
+            state.log(frame, &format!("{} {draw}{mesh} -> {pass:?}", call()));
+        }
+        if watches {
+            if pass == Pass::Ui {
+                game::finish(frame);
+            } else if indices > 0 && draw.depth != Depth::None {
+                let on_screen = draw
+                    .target
+                    .is_some_and(|target| state.rules.is_scene_sized(target, app.size));
+                unsafe { game::on_draw(context, indices, on_screen) };
+            }
         }
         if !filters {
             return true;
@@ -256,6 +336,18 @@ unsafe fn read_state(
         };
         (draw, texture)
     }
+}
+
+/// The size of the mesh, and which of the buffers of its size it has.
+unsafe fn describe_mesh(context: &ID3D11DeviceContext, indices: u32) -> String {
+    let Some((buffer, bytes)) = (unsafe { game::vertices(context) }) else {
+        return String::new();
+    };
+    let place = constants::with_vertex_buffers(|buffers| buffers.place(buffer));
+    let place = place.map_or(String::new(), |(place, count)| {
+        format!(" made={place}/{count}")
+    });
+    format!(" mesh={indices}/{bytes} buffer={buffer:x}{place}")
 }
 
 unsafe fn uses_depth(context: &ID3D11DeviceContext) -> bool {
@@ -331,22 +423,22 @@ macro_rules! hooks {
             unsafe {
                 $($original.patch(&vtable.$name, $hook)?;)*
             }
-            Ok(())
+            unsafe { constants::patch(context) }
         }
     };
 }
 
 hooks! {
     DRAW, draw, Draw(count: u32, first: u32),
-        |this, count, first| on_draw(this, || format!("Draw({count}, {first})"));
+        |this, count, first| on_draw(this, 0, || format!("Draw({count}, {first})"));
     DRAW_INDEXED, draw_indexed, DrawIndexed(count: u32, first: u32, base: i32),
         |this, count, first, base| {
-            on_draw(this, || format!("DrawIndexed({count}, {first}, {base})"))
+            on_draw(this, count, || format!("DrawIndexed({count}, {first}, {base})"))
         };
     DRAW_INSTANCED, draw_instanced,
         DrawInstanced(count: u32, instances: u32, first: u32, first_instance: u32),
         |this, count, instances, first, first_instance| {
-            on_draw(this, || {
+            on_draw(this, 0, || {
                 format!("DrawInstanced({count}, {instances}, {first}, {first_instance})")
             })
         };
@@ -355,19 +447,19 @@ hooks! {
             count: u32, instances: u32, first: u32, base: i32, first_instance: u32
         ),
         |this, count, instances, first, base, first_instance| {
-            on_draw(this, || {
+            on_draw(this, 0, || {
                 format!(
                     "DrawIndexedInstanced({count}, {instances}, {first}, {base}, {first_instance})"
                 )
             })
         };
-    DRAW_AUTO, draw_auto, DrawAuto(), |this| on_draw(this, || "DrawAuto()".into());
+    DRAW_AUTO, draw_auto, DrawAuto(), |this| on_draw(this, 0, || "DrawAuto()".into());
     DRAW_INSTANCED_INDIRECT, draw_instanced_indirect,
         DrawInstancedIndirect(arguments: *mut c_void, offset: u32),
-        |this, _, offset| on_draw(this, || format!("DrawInstancedIndirect({offset})"));
+        |this, _, offset| on_draw(this, 0, || format!("DrawInstancedIndirect({offset})"));
     DRAW_INDEXED_INSTANCED_INDIRECT, draw_indexed_instanced_indirect,
         DrawIndexedInstancedIndirect(arguments: *mut c_void, offset: u32),
-        |this, _, offset| on_draw(this, || format!("DrawIndexedInstancedIndirect({offset})"));
+        |this, _, offset| on_draw(this, 0, || format!("DrawIndexedInstancedIndirect({offset})"));
     CLEAR_TARGET, clear_target,
         ClearRenderTargetView(view: *mut c_void, color: *const f32),
         |this, view, _| on_clear_target(this, view);

@@ -4,6 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use acvk_state::{Reader, State};
 
+use crate::game;
+
 /// Gives the state of the game's current frame.
 pub trait Source: Send {
     /// The latest one, which may be that of an earlier frame. `None` if there is none yet, or for a moment.
@@ -34,7 +36,11 @@ static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
 pub fn current() -> Option<State> {
     let mut current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
     let current = current.get_or_insert_with(|| Current {
-        source: Box::new(SharedMemory::default()),
+        source: if game::is_active() {
+            Box::new(game::Draws)
+        } else {
+            Box::new(SharedMemory::default())
+        },
         last: None,
     });
     if let Some(state) = current.source.read() {

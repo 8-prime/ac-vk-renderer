@@ -19,7 +19,7 @@ pub fn open(module: HMODULE) {
 }
 
 /// The path of a module.
-fn path(module: HMODULE) -> PathBuf {
+pub fn path(module: HMODULE) -> PathBuf {
     let mut buffer = [0; MAX_PATH as usize];
     let length = unsafe { GetModuleFileNameW(Some(module), &mut buffer) } as usize;
     PathBuf::from(String::from_utf16_lossy(&buffer[..length]))

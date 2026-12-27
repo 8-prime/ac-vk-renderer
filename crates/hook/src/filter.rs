@@ -81,15 +81,26 @@ impl Default for Rules {
 
 impl Rules {
     /// For AC with CSP, whose frame is in `traces/ac-csp.txt`.
-    pub fn for_ac() -> Self {
+    pub fn for_ac_with_csp() -> Self {
         Self {
             layers_are_ui: true,
             ..Self::default()
         }
     }
 
-    pub fn classify(&self, draw: &Draw, backbuffer: (u32, u32)) -> Pass {
-        let scene_sized = |surface| match surface {
+    /// For AC alone. The end of its post-processing is an opaque draw to the backbuffer, whose inputs do
+    /// not tell it from UI. All of the UI is blended and has no depth buffer, unlike the clouds.
+    pub fn for_ac() -> Self {
+        Self {
+            scene_depth: Depth::Bound,
+            ui_needs_blend: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a target of this size is part of the scene or its post-processing.
+    pub fn is_scene_sized(&self, surface: Surface, backbuffer: (u32, u32)) -> bool {
+        match surface {
             Surface::Backbuffer => true,
             Surface::Texture(width, height) => {
                 let reaches = |size: u32, full: u32| {
@@ -97,7 +108,11 @@ impl Rules {
                 };
                 reaches(width, backbuffer.0) && reaches(height, backbuffer.1)
             }
-        };
+        }
+    }
+
+    pub fn classify(&self, draw: &Draw, backbuffer: (u32, u32)) -> Pass {
+        let scene_sized = |surface| self.is_scene_sized(surface, backbuffer);
         if draw.depth >= self.scene_depth {
             return Pass::Scene;
         }
@@ -264,7 +279,7 @@ mod tests {
     #[test]
     fn recorded_frame_of_ac() {
         let trace = include_str!("../traces/ac-csp.txt");
-        assert_eq!("layers=ui".parse(), Ok(Rules::for_ac()));
+        assert_eq!("layers=ui".parse(), Ok(Rules::for_ac_with_csp()));
         let to_screen = trace.lines().filter(|l| l.contains("target=backbuffer"));
         let passes: Vec<_> = to_screen
             .map(|l| classify_at("layers=ui", l, (2560, 1440)))
@@ -276,6 +291,32 @@ mod tests {
         let others = trace.lines().filter(|l| !l.contains("target=backbuffer"));
         for line in others {
             assert_ne!(classify_at("layers=ui", line, (2560, 1440)), Ui, "{line}");
+        }
+    }
+
+    /// A race in AC 1.16.4 without CSP. The menu before it, on the grid, and from behind the car.
+    #[test]
+    fn recorded_frames_of_ac_alone() {
+        const SCREEN: (u32, u32) = (2560, 1440);
+        for (trace, ui) in [
+            (include_str!("../traces/ac-menu.txt"), 111),
+            (include_str!("../traces/ac-cockpit.txt"), 297),
+            (include_str!("../traces/ac-chase.txt"), 437),
+        ] {
+            let draws = trace.lines().filter(|line| line.contains("Draw"));
+            let pass = |line: &str| Rules::for_ac().classify(&line.parse().unwrap(), SCREEN);
+            let passes: Vec<_> = draws.map(pass).collect();
+            // All of the UI comes last, and what ends the post-processing is not a part of it.
+            let first = passes.iter().position(|pass| *pass == Ui).unwrap();
+            assert!(passes[first..].iter().all(|pass| *pass == Ui));
+            assert_eq!(passes.len() - first, ui);
+            let to_screen = trace.lines().filter(|l| l.contains("target=backbuffer"));
+            assert_eq!(to_screen.count(), 1 + ui);
+            assert!(Rules::for_ac().drops(passes[first - 1]));
+            // The rules for other apps would take it for UI.
+            let draws = trace.lines().filter(|line| line.contains("Draw"));
+            let line = draws.clone().nth(first - 1).unwrap();
+            assert_eq!(classify_at("", line, SCREEN), Ui);
         }
     }
 
