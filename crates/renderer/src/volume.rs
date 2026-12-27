@@ -61,6 +61,8 @@ type Light = [Vec3; 4];
 impl LightVolume {
     /// In metres.
     pub const BRICK: Vec3 = Vec3::new(8.0, 4.0, 8.0);
+    /// What fits into a texture, as all Vulkan devices can have 256 texels along each side.
+    pub const MAX_BRICKS: usize = OPEN_ROW.pow(3);
     /// Points along each edge of a brick, with those at both ends.
     pub const OPEN_EDGE: usize = 5;
     pub const OPEN_POINTS: usize = Self::OPEN_EDGE.pow(3);
@@ -357,7 +359,7 @@ impl GpuVolume {
         volume.check()?;
         let count = volume.brick_count();
         let atlas = Atlas::new(LightVolume::OPEN_EDGE, OPEN_ROW, count);
-        if atlas.size.max_element() > 256 {
+        if count > LightVolume::MAX_BRICKS {
             return Err(format!("a light volume with {count} bricks is too large").into());
         }
         let mut texels = vec![[0_u8; 4]; atlas.texels()];
