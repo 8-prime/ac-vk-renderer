@@ -28,6 +28,14 @@ the game's autopilot.
 - **Real drivers.** The shared textures work on NVIDIA.
 - **Performance.** 55 to 73 frames per second with CPU waits. The game's own picture (`--watch`) has
   about 375 on the same drive.
+- **Loading in the background.** A race on Magione with 7 others, all of them other GT3 cars: ours takes over after 12 s
+  if the light of track and cars is baked already. With the cars still to bake it takes 23 s, and 33 s with track and
+  5 models. The game goes on meanwhile, at 170 to 280 frames per second once it has started. Its longest frame was 222 ms, in its
+  first seconds, and 77 ms after that.
+- **All cars.** Each had its own model and skin in the cockpit, from behind and from the track's cameras. This race ran at 50 to 82
+  frames per second, and no frame took longer than 42 ms.
+- **Focus.** Changed to another car and back while driving, in the cockpit and outside, with the right mirrors.
+- **Closing** the game while light is baked: it ends normally.
 
 ## Loading, cars and focus
 
@@ -56,6 +64,7 @@ What a full grid costs, measured by the benchmark on Magione at 2560x1440, camer
 | 24 of 12 models, 2 skins of each |    7.3 ms |  8.2 ms |
 
 Loading 12 models with 2 skins each took 38 s the first time, when their light is baked.
+Our device takes about 2.5 GB of video memory with one car, and 3.0 GB with this last grid.
 
 ## The package for Muretto
 

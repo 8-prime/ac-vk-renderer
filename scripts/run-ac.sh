@@ -63,10 +63,13 @@ for path in "$dll" "$app"; do
         exit 1
     fi
 done
+[ -d "$game/apps/lua" ] || made=1
 clean() {
     for path in "$dll" "$app"; do
         if [ -L "$path" ]; then rm "$path"; fi
     done
+    # Only if it is empty.
+    [ -z "${made:-}" ] || rmdir "$game/apps/lua" 2>/dev/null || true
 }
 trap clean EXIT
 trap 'exit 130' INT TERM HUP

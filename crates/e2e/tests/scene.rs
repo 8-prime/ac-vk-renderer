@@ -190,6 +190,7 @@ fn loading_does_not_stop_the_app() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let log = app.hook_log();
+    app.stop();
     let line = log
         .lines()
         .find(|line| line.contains("our picture is there"));
