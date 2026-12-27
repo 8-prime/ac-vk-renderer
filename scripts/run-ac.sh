@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs the installed Assetto Corsa with the hook DLL, through Muretto. Steam must be running.
-# usage: scripts/run-ac.sh [--watch] <car> <skin> <track> [options for `muretto drive hotlap`]
+# usage: scripts/run-ac.sh [--watch] <car> <skin> <track> [options for `muretto drive`]
 # With --watch the game's own picture stays. The hook's log is out/ac/hook.log.
+# ACVK_MODE is the kind of session, by default hotlap. A race with 5 others:
+#   ACVK_MODE=race scripts/run-ac.sh abarth500 0_white_scorpion magione --opponents 5
 # ACVK_HOOK_* and other variables of the README are passed on.
 # The DLL and the Lua app are put into the game's directory, and removed when the game ends.
 set -euo pipefail
@@ -11,7 +13,7 @@ if [ "${1:-}" = --watch ]; then
     ACVK_HOOK_SHOW=
     shift
 fi
-[ $# -ge 3 ] || { sed -n 3,4p "$0" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n 3,6p "$0" >&2; exit 2; }
 car=$1 skin=$2 track=$3
 shift 3
 
@@ -62,8 +64,7 @@ export ACVK_HOOK_FILTER="${ACVK_HOOK_FILTER-layers=ui}"
 export ACVK_HOOK_LOG="${ACVK_HOOK_LOG:-$(windows "$PWD/out/ac/hook.log")}"
 export ACVK_ASSETS="${ACVK_ASSETS:-$(windows "$HOME/.local/share/ac-vk/assets")}"
 ACVK_TRACK=$(windows "$game/content/tracks/$track")
-ACVK_CAR=$(windows "$game/content/cars/$car")
-export ACVK_TRACK ACVK_CAR ACVK_SKIN="$skin"
+export ACVK_TRACK
 # Baked light, apart from the prefix that belongs to the game.
 export ACVK_CACHE="${ACVK_CACHE:-$(windows "$HOME/.cache/ac-vk")}"
-muretto drive hotlap --car "$car" --skin "$skin" --track "$track" "$@"
+muretto drive "${ACVK_MODE:-hotlap}" --car "$car" --skin "$skin" --track "$track" "$@"

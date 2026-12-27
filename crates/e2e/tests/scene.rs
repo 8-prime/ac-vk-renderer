@@ -4,6 +4,7 @@
 mod offscreen;
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use acvk_content::plants::Pictures;
 use acvk_content::world::World;
@@ -37,12 +38,11 @@ impl Assets {
         })
     }
 
-    /// Variables for the DLL.
+    /// Variables for the DLL. The app waits for it, so that the first frame has our picture already.
     fn settings(&self) -> Vec<(&'static str, String)> {
         let mut settings = vec![
             ("ACVK_TRACK", windows_path(&self.track)),
-            ("ACVK_CAR", windows_path(&self.car)),
-            ("ACVK_SKIN", SKIN.into()),
+            ("ACVK_LOAD", "wait".into()),
         ];
         // The DLL would look for them beside the app, as Wine has no home directory of ours.
         if let Some(directory) = Pictures::load().directory() {
@@ -70,7 +70,7 @@ fn the_ui_is_on_top_of_the_car_and_track() {
     let args = "--drive --frames 61";
     let app = ui::check("scene-ui", args, &[0, 60], "scene", &borrowed(&settings));
     let log = app.hook_log();
-    assert!(log.contains("transforms start at its frame 0"), "{log}");
+    assert!(log.contains("states start at its frame 0"), "{log}");
 }
 
 /// The share of pixels that differ visibly.
@@ -154,17 +154,45 @@ fn car_and_camera_follow_the_app() {
     }
 }
 
+/// The app goes on with its own scene while ours is loaded. Then ours is there at once, also with a car that joins.
+#[test]
+#[ignore = "run through scripts/test-wine.sh"]
+fn loading_does_not_stop_the_app() {
+    let Some(assets) = Assets::find() else {
+        return;
+    };
+    let settings = assets.settings();
+    let mut settings = borrowed(&settings);
+    settings.retain(|(name, _)| *name != "ACVK_LOAD");
+    settings.extend([("ACVK_HOOK_SHOW", "scene"), ("ACVK_REFLECTIONS", "sky")]);
+    // More frames than there will be, as nobody knows how long loading takes.
+    let args = "--drive --size 320x180 --frames 1000000 --capture-frames 0 \
+                --car abarth500/0_white_scorpion --car abarth500/pearl@20-";
+    let mut app = App::start_hooked_with("scene-loading", args, &settings);
+    let start = Instant::now();
+    while !app.hook_log().contains("our picture is there") {
+        let log = app.hook_log();
+        assert!(app.is_running(), "{log}");
+        assert!(!log.contains("overlay: off"), "{log}");
+        assert!(start.elapsed() < Duration::from_secs(300), "{log}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let log = app.hook_log();
+    let line = log
+        .lines()
+        .find(|line| line.contains("our picture is there"));
+    let frame = line.and_then(|line| line.split_whitespace().last()?.parse().ok());
+    let frame: u32 = frame.expect("a frame number");
+    assert!(frame > 10, "the app stood still:\n{log}");
+}
+
 /// Until there are transforms, and after a wrong setting, the app looks as it does without us.
 #[test]
 #[ignore = "run through scripts/test-wine.sh"]
 fn the_app_keeps_its_scene_without_transforms_or_files() {
     let args = "--frames 5 --capture-frames 0,4";
     let plain = App::run("scene-off-plain", args);
-    let missing = [
-        ("ACVK_HOOK_SHOW", "scene"),
-        ("ACVK_TRACK", "Z:\\nowhere"),
-        ("ACVK_CAR", "Z:\\nowhere"),
-    ];
+    let missing = [("ACVK_HOOK_SHOW", "scene"), ("ACVK_TRACK", "Z:\\nowhere")];
     let mut runs = vec![(
         App::run_hooked_with("scene-off-files", &format!("{args} --drive"), &missing),
         "scene: ACVK_TRACK: no directory",
@@ -174,7 +202,7 @@ fn the_app_keeps_its_scene_without_transforms_or_files() {
         let mut settings = borrowed(&settings);
         settings.push(("ACVK_HOOK_SHOW", "scene"));
         let waiting = App::run_hooked_with("scene-off-waiting", args, &settings);
-        runs.push((waiting, "scene: waiting for the app's transforms"));
+        runs.push((waiting, "scene: waiting for the app"));
     }
     for (app, line) in runs {
         let log = app.hook_log();

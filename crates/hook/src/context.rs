@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::core::{BOOL, Interface, Result};
 
 use crate::filter::{Depth, Draw, Pass, Rules, Surface};
+use crate::share::Format;
 use crate::vtable::{Original, outermost};
 use crate::{log, overlay, source, swapchain};
 
@@ -36,11 +37,13 @@ struct State {
 
 /// What we know of the app's swapchain. Holding references would make its `ResizeBuffers` fail,
 /// so the addresses are only for comparison.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 struct App {
     context: usize,
     backbuffer: usize,
     size: (u32, u32),
+    /// `None` if we cannot draw there.
+    format: Option<Format>,
 }
 
 /// Reads `$ACVK_HOOK_FILTER`, see `Rules`, and `$ACVK_HOOK_TRACE`: the frames to trace, as `N`
@@ -94,6 +97,7 @@ pub fn set_backbuffer(backbuffer: &ID3D11Texture2D) {
                 context: context.as_raw() as usize,
                 backbuffer: backbuffer.as_raw() as usize,
                 size: size(backbuffer),
+                format: overlay::format(backbuffer).ok(),
             })
     };
     match app {
@@ -126,10 +130,16 @@ pub fn end_frame(backbuffer: &ID3D11Texture2D, frame: u32) -> Result<()> {
     });
     // Without a UI draw, nothing has put our image in yet.
     let inserted = with_state(|state| std::mem::replace(&mut state.inserted, false));
+    let context = unsafe { backbuffer.GetDevice()?.GetImmediateContext()? };
     if overlay::enabled() && inserted != Some(true) {
-        let context = unsafe { backbuffer.GetDevice()?.GetImmediateContext()? };
         overlay::draw(&context, backbuffer, frame);
     }
+    overlay::advance(
+        &context,
+        size(backbuffer),
+        overlay::format(backbuffer),
+        frame,
+    );
     Ok(())
 }
 
@@ -168,6 +178,13 @@ fn current_frame() -> u32 {
 fn on_draw(this: *mut c_void, call: impl FnOnce() -> String) -> bool {
     let frame = current_frame();
     let keep = with_state(|state| {
+        if overlay::is_awaited()
+            && let Some(app) = state.app(this)
+            && let Some(format) = app.format
+            && let Some(context) = unsafe { ID3D11DeviceContext::from_raw_borrowed(&this) }
+        {
+            overlay::advance(context, app.size, Ok(format), frame);
+        }
         let filters = state.rules.enabled && overlay::enabled();
         let traces = state.traces(frame);
         if !filters && !traces {

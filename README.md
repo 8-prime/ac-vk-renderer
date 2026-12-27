@@ -70,12 +70,16 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # Look at out/demo/frame-*.png
     scripts/demo.sh
 
+    # Three cars, of which the last joins later
+    scripts/demo.sh --car abarth500/0_white_scorpion --car abarth500/pearl --car abarth500/white@50-
+
     # Rain, night and lamps
     scripts/demo.sh --wet 1 --sun 0.3,-0.4,0.5 --lights car,track
 
     # The installed Assetto Corsa with our picture under its UI. Needs CSP, Steam and Muretto.
     # With --watch before the car, the game keeps its own picture
     scripts/run-ac.sh abarth500 0_white_scorpion magione
+    ACVK_MODE=race scripts/run-ac.sh abarth500 0_white_scorpion magione --opponents 5
 
     # Render cars and tracks without Wine
     cargo run --release -p acvk-content --example render -- out/car.png \
@@ -99,9 +103,9 @@ Environment variables for the hook DLL:
 
 | Variable           | Meaning                                                         |
 | ------------------ | --------------------------------------------------------------- |
-| `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with a car on a track. `triangle`: with a test picture. Without it, the DLL only watches. |
-| `ACVK_TRACK`, `ACVK_CAR` | Directories of the track and car for `scene`.             |
-| `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
+| `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with its cars on a track, once they are loaded. `triangle`: with a test picture. Without it, the DLL only watches. |
+| `ACVK_TRACK`       | Directory of the track for `scene`, in the `content/tracks` of AC. The cars are looked up in the `content/cars` beside it: which ones, the app says itself. |
+| `ACVK_LOAD`        | `wait`: the app stands still while we load, so that no frame is without our picture. For tests. By default it goes on with its own picture meanwhile. |
 | `ACVK_ASSETS`      | Directory of the textures of `scripts/setup-assets.sh`, as a Windows path. Default: `assets` beside the program. |
 | `ACVK_REFLECTIONS` | `sky`: surfaces, also mirrors, reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
@@ -115,7 +119,7 @@ Environment variables for the hook DLL:
 | `renderer` | Platform-independent Vulkan renderer core: GPU-driven culling, shadows and shading. |
 | `content`  | Reads KN5, DDS and INI files, and turns cars and tracks into models for the renderer. |
 | `bench`    | Measures GPU times with a car on a track.                             |
-| `state`    | The shared memory with the transforms of car, wheels and camera.     |
+| `state`    | The shared memory with all cars, their wheels and the camera.        |
 | `hook`     | The injected DLL. Hooks the swapchain and the immediate context, drops the app's scene draws and puts its own Vulkan image under the UI. |
 | `inject`   | Starts a program with the hook DLL loaded before its code runs.      |
 | `test-app` | D3D11 app that stands in for the game: fake scene, fullscreen pass, fake UI. |
