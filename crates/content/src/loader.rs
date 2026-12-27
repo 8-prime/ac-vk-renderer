@@ -17,8 +17,11 @@ use crate::world::{Track, World, reflection_places};
 
 /// What to load.
 pub struct Plan {
-    /// The directories of the track, and of all cars.
+    /// Its directory.
     pub track: PathBuf,
+    /// Of the track, if it has several.
+    pub layout: Option<String>,
+    /// The directory of all cars.
     pub cars: PathBuf,
     pub settings: Settings,
     /// Of the pictures, for now. The renderer can be resized later.
@@ -151,9 +154,10 @@ impl Work {
         }
         let mut renderer =
             SceneRenderer::with_settings(&device, plan.format, plan.extent, plan.settings)?;
-        let (track, lines) = Track::load(&mut renderer, &plan.track)?;
+        let layout = plan.layout.as_deref();
+        let (track, lines) = Track::load(&mut renderer, &plan.track, layout)?;
         log.extend(lines);
-        let places = reflection_places(&plan.track);
+        let places = reflection_places(&plan.track, layout);
         log.push(format!("track: {} places for reflections", places.len()));
         renderer.set_probes(&places)?;
         log.push(format!(

@@ -157,6 +157,7 @@ impl Game {
 
     fn start(&self) -> Loader {
         let plan = Plan {
+            layout: None,
             track: self.root.join("tracks/field"),
             cars: self.root.join("cars"),
             settings: Settings {

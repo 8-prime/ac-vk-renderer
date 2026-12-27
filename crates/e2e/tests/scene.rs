@@ -113,7 +113,13 @@ fn car_and_camera_follow_the_app() {
 
     for ((width, height), frames) in [((640, 360), &[0, 1, 20, 39][..]), ((801, 603), &[40, 47])] {
         let mut native = Offscreen::with_settings(width, height, sky_only);
-        let loaded = World::load(&mut native.renderer, &assets.track, &assets.car, Some(SKIN));
+        let loaded = World::load(
+            &mut native.renderer,
+            &assets.track,
+            None,
+            &assets.car,
+            Some(SKIN),
+        );
         let (mut world, _) = loaded.unwrap();
         let mut last: Option<Image> = None;
         for &frame in frames {

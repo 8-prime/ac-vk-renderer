@@ -28,7 +28,7 @@ fn directory() -> Option<PathBuf> {
 
 fn path(name: &str) -> Option<PathBuf> {
     // The names of tracks and cars are those of directories, so they can be names of files.
-    Some(directory()?.join(name).with_extension("light"))
+    Some(directory()?.join(format!("{name}.light")))
 }
 
 /// The content of a file, if it was made from the same things.

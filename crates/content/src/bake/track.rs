@@ -54,7 +54,9 @@ pub fn light_volume(
     builder.digest(&mut digest);
     builder.digest_colors(&mut digest);
     line.iter().for_each(|place| digest.add_vector(*place));
-    if let Some(volume) = cache::load(name, &digest).and_then(|data| cache::from_bytes(&data)) {
+    let cached = cache::load(name, &digest).and_then(|data| cache::from_bytes(&data));
+    // Earlier versions also kept volumes that are too large.
+    if let Some(volume) = cached.filter(|v| v.brick_count() <= LightVolume::MAX_BRICKS) {
         let log = format!(
             "light volume with {} bricks from the cache in {} ms",
             volume.brick_count(),
@@ -62,7 +64,10 @@ pub fn light_volume(
         );
         return (Some(volume), vec![log]);
     }
-    let volume = bake(builder, line);
+    let volume = match bake(builder, line) {
+        Ok(volume) => volume,
+        Err(error) => return (None, vec![error]),
+    };
     let mut log = vec![format!(
         "light volume with {} bricks, {} points and {} patches made in {} ms",
         volume.brick_count(),
@@ -115,13 +120,20 @@ impl<'a> Line<'a> {
     }
 }
 
-pub(super) fn bake(builder: Builder, line: &[Vec3]) -> LightVolume {
+/// Fails for the longest tracks, before the part that takes long. They only look flatter without a volume.
+pub(super) fn bake(builder: Builder, line: &[Vec3]) -> Result<LightVolume, String> {
     let near = Line::new(line);
     let bricks = bricks(builder.triangles(), &near);
+    if bricks.len() > LightVolume::MAX_BRICKS {
+        let count = bricks.len();
+        return Err(format!(
+            "no light volume, as one with {count} bricks is too large"
+        ));
+    }
     let solid = builder.build();
     let lattice = Lattice::new(&bricks);
     let seen = look_around(&solid, &lattice);
-    fill(&lattice, seen, &bricks, &near, &solid)
+    Ok(fill(&lattice, seen, &bricks, &near, &solid))
 }
 
 /// The cells that need bricks, in the order of the volume's cells.
@@ -565,7 +577,7 @@ pub(super) mod tests {
         let mut builder = Builder::default();
         builder.add(&track, &[Mat4::IDENTITY]);
         let line: Vec<_> = (-50..50).map(|i| Vec3::X * i as f32 * 2.).collect();
-        let volume = bake(builder, &line);
+        let volume = bake(builder, &line).unwrap();
         volume.check().unwrap();
 
         let below = open_above(&volume, Vec3::new(0., 1., 0.));

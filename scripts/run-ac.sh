@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the installed Assetto Corsa with the hook DLL, through Muretto. Steam must be running.
-# usage: scripts/run-ac.sh [--watch] <car> <skin> <track> [options for `muretto drive`]
+# usage: scripts/run-ac.sh [--watch] <car> <skin> <track>[/<layout>] [options for `muretto drive`]
 # With --watch the game's own picture stays. The hook's log is out/ac/hook.log.
 # ACVK_MODE is the kind of session, by default hotlap. A race with 5 others:
 #   ACVK_MODE=race scripts/run-ac.sh abarth500 0_white_scorpion magione --opponents 5
@@ -16,6 +16,10 @@ fi
 [ $# -ge 3 ] || { sed -n 3,6p "$0" >&2; exit 2; }
 car=$1 skin=$2 track=$3
 shift 3
+layout=
+case "$track" in
+    */*) layout=${track#*/} track=${track%%/*} ;;
+esac
 
 # The first of Steam's libraries that has the game.
 game="${ACVK_GAME:-}"
@@ -31,6 +35,18 @@ game=$(realpath "$game")
 for path in "content/cars/$car" "content/cars/$car/skins/$skin" "content/tracks/$track"; do
     [ -d "$game/$path" ] || { echo "no directory $game/$path" >&2; exit 1; }
 done
+# Muretto and the renderer must not each choose their own.
+shopt -s nullglob
+layouts=("$game/content/tracks/$track"/models_*.ini)
+layouts=("${layouts[@]##*/models_}")
+layouts=("${layouts[@]%.ini}")
+if [ -n "$layout" ] && [ ! -f "$game/content/tracks/$track/models_$layout.ini" ]; then
+    echo "$track has no layout $layout, but: ${layouts[*]:-none}" >&2
+    exit 1
+elif [ -z "$layout" ] && [ ${#layouts[@]} -gt 0 ] && [ ! -f "$game/content/tracks/$track/models.ini" ]; then
+    echo "add a layout, as in $track/${layouts[0]}. There are: ${layouts[*]}" >&2
+    exit 1
+fi
 if pgrep -x acs.exe >/dev/null; then
     echo "the game is already running" >&2
     exit 1
@@ -60,11 +76,11 @@ ln -sfn "$PWD/crates/hook/lua/AcvkState" "$app"
 
 windows() { printf 'Z:%s' "${1//\//\\}"; }
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}dinput8=n,b"
-export ACVK_HOOK_FILTER="${ACVK_HOOK_FILTER-layers=ui}"
 export ACVK_HOOK_LOG="${ACVK_HOOK_LOG:-$(windows "$PWD/out/ac/hook.log")}"
 export ACVK_ASSETS="${ACVK_ASSETS:-$(windows "$HOME/.local/share/ac-vk/assets")}"
 ACVK_TRACK=$(windows "$game/content/tracks/$track")
-export ACVK_TRACK
+export ACVK_TRACK ACVK_LAYOUT="$layout"
 # Baked light, apart from the prefix that belongs to the game.
 export ACVK_CACHE="${ACVK_CACHE:-$(windows "$HOME/.cache/ac-vk")}"
-muretto drive "${ACVK_MODE:-hotlap}" --car "$car" --skin "$skin" --track "$track" "$@"
+muretto drive "${ACVK_MODE:-hotlap}" --car "$car" --skin "$skin" --track "$track" \
+    ${layout:+--layout "$layout"} "$@"

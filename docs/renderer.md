@@ -154,7 +154,8 @@ Two faults of the software driver shape the code. Both are commented where they 
 
 `scripts/build-bench.sh` makes `out/bench/acvk-bench.exe` and a Linux program. They need AC's files and the
 `assets` directory beside them, but
-not AC running. `acvk-bench.exe --help` lists the options. It drives the Abarth 500 along AC's own line on
+not AC running. `acvk-bench.exe --help` lists the options, also for
+other tracks and their layouts. It drives the Abarth 500 along AC's own line on
 Magione, with a camera behind the car and one inside, and writes `acvk-bench.txt` and two pictures. Reflections are
 captured before, and their time is reported apart. `--runs normal,wet,night` measures what the target is about; without it,
 some other settings are measured too. `--pictures 240 --night yes --wet 1` saves such frames.

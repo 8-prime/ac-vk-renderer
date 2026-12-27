@@ -176,7 +176,7 @@ fn car_on_track() {
         return;
     }
     let mut offscreen = Offscreen::new(960, 540);
-    let (ground, _) = Track::load(&mut offscreen.renderer, &track(&assets)).unwrap();
+    let (ground, _) = Track::load(&mut offscreen.renderer, &track(&assets), None).unwrap();
     let model = load(&offscreen, &Files::car(&car(&assets), Some(SKIN)).unwrap());
     let transforms = model.transforms();
 
@@ -269,9 +269,9 @@ fn the_state_places_car_and_camera() {
     let mut offscreen = Offscreen::new(480, 270);
     let renderer = &mut offscreen.renderer;
     let (track, car) = (track(&assets), car(&assets));
-    let (mut world, log) = World::load(renderer, &track, &car, Some(SKIN)).unwrap();
+    let (mut world, log) = World::load(renderer, &track, None, &car, Some(SKIN)).unwrap();
     assert!(log.iter().any(|line| line.starts_with("car: ")), "{log:?}");
-    let (ground, _) = Track::load(&mut offscreen.renderer, &track).unwrap();
+    let (ground, _) = Track::load(&mut offscreen.renderer, &track, None).unwrap();
     let model = load(&offscreen, &Files::car(&car, Some(SKIN)).unwrap());
     let mut transforms = model.transforms();
 

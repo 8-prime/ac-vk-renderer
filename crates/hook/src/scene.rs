@@ -14,6 +14,7 @@ use crate::{log, share, source};
 
 struct Config {
     track: PathBuf,
+    layout: Option<String>,
     /// Of all cars.
     cars: PathBuf,
     settings: Settings,
@@ -25,9 +26,9 @@ struct Config {
 /// Set if the scene is what we show.
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
-/// Reads `$ACVK_TRACK`, a directory in the `content/tracks` of the AC install, `$ACVK_LOAD`, `$ACVK_REFLECTIONS` and
-/// `$ACVK_TEMPORAL`, which is 1 to blend each picture with the earlier ones. The game's states say which cars there
-/// are. Their directories are in `content/cars`.
+/// Reads `$ACVK_TRACK`, a directory in the `content/tracks` of the AC install, `$ACVK_LAYOUT`, `$ACVK_LOAD`,
+/// `$ACVK_REFLECTIONS` and `$ACVK_TEMPORAL`, which is 1 to blend each picture with the earlier ones. The game's states
+/// say which cars there are. Their directories are in `content/cars`.
 pub fn configure() -> Result<()> {
     let directory = |name: &str, path: PathBuf| {
         if path.is_dir() {
@@ -60,6 +61,7 @@ pub fn configure() -> Result<()> {
         cars,
         settings,
         wait,
+        layout: env::var("ACVK_LAYOUT").ok().filter(|name| !name.is_empty()),
     };
     CONFIG
         .set(config)
@@ -85,6 +87,7 @@ impl Coming {
         let config = CONFIG.get().ok_or("not configured")?;
         let plan = Plan {
             track: config.track.clone(),
+            layout: config.layout.clone(),
             cars: config.cars.clone(),
             settings: config.settings,
             format,

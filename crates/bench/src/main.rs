@@ -9,7 +9,7 @@ use acvk_bench::report::{Run, compare};
 use acvk_content::Result;
 use acvk_content::ai_line::AiLine;
 use acvk_content::cars::look;
-use acvk_content::world::{View as Scene, World};
+use acvk_content::world::{View as Scene, World, line_file};
 use acvk_renderer::ash::vk;
 use acvk_renderer::{
     Commands, Device, DeviceOptions, Image, ImageDesc, Occlusion, SceneRenderer, Settings,
@@ -25,6 +25,7 @@ time, when it bakes the light of the track. The runs that the target is about ta
 
 --ac DIRECTORY       where AC is installed. Default: Steam's usual place, or assets/ac
 --track NAME         default: magione
+--layout NAME        of the track, if it has several
 --car NAMES          default: abarth500. With commas between several: the others take turns
 --cars NUMBER        how many there are, each with another skin. The others are ahead of the first one and
                      behind it, in two rows. Default: 1
@@ -72,6 +73,7 @@ impl Conditions {
 struct Options {
     ac: PathBuf,
     track: String,
+    layout: Option<String>,
     /// Never empty.
     car: Vec<String>,
     cars: usize,
@@ -140,6 +142,7 @@ fn options() -> Result<Option<Options>> {
     let mut options = Options {
         ac: PathBuf::new(),
         track: "magione".into(),
+        layout: None,
         car: vec!["abarth500".into()],
         cars: 1,
         size: (2560, 1440),
@@ -167,6 +170,7 @@ fn options() -> Result<Option<Options>> {
         match &*name {
             "--ac" => options.ac = value.into(),
             "--track" => options.track = value,
+            "--layout" => options.layout = Some(value),
             "--car" => options.car = value.split(',').map(Into::into).collect(),
             "--cars" => options.cars = value.parse::<usize>()?.clamp(1, acvk_state::MAX_CARS),
             "--size" => {
@@ -464,7 +468,8 @@ fn main() -> Result<()> {
     let content = options.ac.join("content");
     let track = content.join("tracks").join(&options.track);
     let cars = content.join("cars");
-    let path = track.join("ai/fast_lane.ai");
+    let layout = options.layout.as_deref();
+    let path = line_file(&track, layout);
     let line = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let line = AiLine::parse(&line).map_err(|e| format!("{}: {e}", path.display()))?;
     let device = Device::new(&DeviceOptions {
@@ -489,10 +494,11 @@ fn main() -> Result<()> {
     }
     writeln!(
         report,
-        "{} {} on {}, {width}x{height}, {} frames per run",
+        "{} {} on {} {}, {width}x{height}, {} frames per run",
         options.cars,
         options.car.join(" "),
         options.track,
+        layout.unwrap_or_default(),
         options.frames
     )?;
     print!("{report}");
@@ -509,7 +515,7 @@ fn main() -> Result<()> {
         };
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
-        let (mut world, _) = World::load_all(&mut renderer, &track, &cars, &bench.looks)?;
+        let (mut world, _) = World::load_all(&mut renderer, &track, layout, &cars, &bench.looks)?;
         bench.capture(&mut renderer, &mut world, options.reflections)?;
         for frame in 0..options.pictures {
             let path = options.output.with_extension(format!("{frame:04}.png"));
@@ -528,7 +534,7 @@ fn main() -> Result<()> {
         let start = Instant::now();
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
-        let (mut world, log) = World::load_all(&mut renderer, &track, &cars, &bench.looks)?;
+        let (mut world, log) = World::load_all(&mut renderer, &track, layout, &cars, &bench.looks)?;
         if totals.is_empty() {
             for line in log {
                 writeln!(report, "{line}")?;

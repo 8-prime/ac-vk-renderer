@@ -46,16 +46,23 @@ struct App {
     format: Option<Format>,
 }
 
-/// Reads `$ACVK_HOOK_FILTER`, see `Rules`, and `$ACVK_HOOK_TRACE`: the frames to trace, as `N`
+/// Reads `$ACVK_HOOK_FILTER`, see `Rules`, whose default is another one `in_ac`, and `$ACVK_HOOK_TRACE`: the frames to trace, as `N`
 /// or `FIRST-LAST`. With a `+` in front, they count from the app's first transforms.
-pub fn configure() {
+pub fn configure(in_ac: bool) {
     let variable = |name| std::env::var(name).unwrap_or_default();
-    let rules = variable("ACVK_HOOK_FILTER")
-        .parse()
-        .unwrap_or_else(|error| {
+    let default = if in_ac {
+        Rules::for_ac()
+    } else {
+        Rules::default()
+    };
+    let rules = match std::env::var("ACVK_HOOK_FILTER") {
+        Err(_) => default,
+        Ok(text) => text.parse().unwrap_or_else(|error| {
             log!("ACVK_HOOK_FILTER: {error}; using the defaults");
-            Rules::default()
-        });
+            default
+        }),
+    };
+    log!("filter: {rules:?}");
     let trace = variable("ACVK_HOOK_TRACE");
     let frames = parse_frames(&trace);
     if frames.is_none() && !trace.is_empty() {
