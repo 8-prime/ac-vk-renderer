@@ -372,3 +372,20 @@ Status: accepted
 Context: Asked since M9 (D-033). In the run of D-040 it adds 1.2 ms in the chase view and 1.5 ms in the cockpit.
 Decision: The user keeps it off by default.
 Consequences: Look at it again once the target of D-040 is met.
+
+## D-042: Count the work of shaders where time cannot be measured
+Date: 2026-12-27
+Status: accepted
+Context: Only the user can measure times (D-022), and lavapipe's say nothing. But where the work is does not depend on the device.
+Decision: `acvk-bench --work yes` counts how often vertex, fragment and compute shaders run in each pass, with Vulkan's pipeline statistics.
+Consequences: It explained the peaks of D-040: mirrors at night had 25 million vertices per frame in the chase view, now 1.2 million.
+It is a guide, not a proof. The target still needs a run of the user.
+
+## D-043: Cheaper frames, with small losses that hardly show
+Date: 2026-12-27
+Status: accepted
+Context: The target of D-040 was missed by up to 12 ms.
+Decision: Fast occlusion is the default. Plants mirror the light that arrives, not the cubes. Rough wet roads follow a quarter of the rays.
+Mirrors that are small on the screen get small pictures. Small views have two shadow maps up to 200 m, and none of lamps.
+Of the two farthest shadow maps, one is drawn per frame. Leaves stay at 5 pixels; the benchmark has a run with 6.5 (`leaves`).
+Consequences: Trees under lamps are darker and no longer greyish, which was a known fault. The user must accept the pictures in `out/m11/`.

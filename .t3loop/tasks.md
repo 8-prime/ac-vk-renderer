@@ -132,15 +132,16 @@
 Times are means on the RTX 4070 Super (D-040). Do not estimate GPU speed from lavapipe. If it is unclear which
 change helps, give the user variants to run. Turning off mirrors and live reflections is not enough: the
 chase view would still take 10.3 ms.
-- [ ] T-087 Make the scene pass cheaper (6.1 ms chase, 4.0 cockpit; the largest cost)
-- [ ] T-088 Make ambient occlusion cheaper (1.9 ms; the fast setting takes 0.8)
+- [x] T-087 Make the scene pass cheaper (6.1 ms chase, 4.0 cockpit; the largest cost)
+- [x] T-088 Make ambient occlusion cheaper (1.9 ms; the fast setting takes 0.8)
   - Show the user both before changing the default.
-- [ ] T-089 Make the car's live reflections and the mirrors cheaper (1.5 + 0.8 ms)
-- [ ] T-090 Make the water pass cheaper in the chase view (5.0 ms, against 0.6 in the cockpit)
-- [ ] T-091 Remove the mirror peaks at night in the chase view (mean 3.1 ms, 95 % 10.1, worst 19.6)
-- [ ] T-092 Make shadows at night cheaper (mean 1.1 ms, 95 % 3.2)
-- [ ] T-093 Let the benchmark run only chosen settings, and correct its help: a full run takes about 5 minutes, not one
-- [ ] T-094 Find the cause of white flecks on the car's paint and glass in the dark
+- [x] T-089 Make the car's live reflections and the mirrors cheaper (1.5 + 0.8 ms)
+- [x] T-090 Make the water pass cheaper in the chase view (5.0 ms, against 0.6 in the cockpit)
+- [x] T-091 Remove the mirror peaks at night in the chase view (mean 3.1 ms, 95 % 10.1, worst 19.6)
+- [x] T-092 Make shadows at night cheaper (mean 1.1 ms, 95 % 3.2)
+- [x] T-093 Let the benchmark run only chosen settings, and correct its help: a full run takes about 5 minutes, not one
+- [x] T-094 Find the cause of white flecks on the car's paint and glass in the dark
   - Seen by the user in real AC with the sun below the horizon, brake lights on and track lamps off.
-    Their picture: `out/m11/flecks-real-ac.png`. Reproduce it offscreen; real AC stays a non-goal.
-- [ ] T-095 Ask the user for a new benchmark run
+    Their picture: `out/m11/flecks-real-ac.png`. They were stars, drawn as large spots into the car's coarse cube.
+- [~] T-095 Ask the user for a new benchmark run
+  - Asked in iteration 6, with the PR. If the target is missed, the runs `leaves`, `samples` and `views` show what helps.
