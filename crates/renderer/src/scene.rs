@@ -496,15 +496,19 @@ pub struct Light {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sky {
-    /// No clouds. The haze is the part of the light that gets lost in each metre of air at the ground.
-    Clear { haze: f32 },
+    /// The haze is the part of the light that gets lost in each metre of air at the ground, and the clouds that of the
+    /// sky which they cover.
+    Real { haze: f32, clouds: f32 },
     /// The same light from everywhere, and no haze. For tests.
     Even(Vec3),
 }
 
 impl Sky {
     /// A summer's day on which one can see for 25 km.
-    pub const SUMMER: Self = Self::Clear { haze: 1.5e-4 };
+    pub const SUMMER: Self = Self::Real {
+        haze: 1.5e-4,
+        clouds: 0.0,
+    };
 }
 
 impl Default for Light {

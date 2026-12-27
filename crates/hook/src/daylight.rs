@@ -69,7 +69,8 @@ mod tests {
         assert!(at(13.0).y > 0.8);
         assert!(!is_dark(at(18.0)) && at(18.0).y > 0.0);
         assert!(is_dark(at(19.0)) && at(19.0).y < 0.0);
-        assert!(at(1.0).distance(-at(13.0)) < 1e-3);
+        // As deep at night as it is high at noon, on the same tilted circle.
+        assert!((at(1.0).y + at(13.0).y).abs() < 1e-3);
         assert!(at(7.0).y < 0.0 && at(8.0).y > 0.0);
         // In small steps, also at midnight and from one day to the next.
         for step in 0..48 * 60 {

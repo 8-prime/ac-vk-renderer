@@ -89,6 +89,9 @@ the identifier that both files have. With any other `acs.exe` it goes on as "Wit
   the track go on, and the headlights of all cars that no other person drives. A driver can still switch them.
 - **On a server** the time is what it tells. If that is one of the ends of the game's day, and the launcher has written a time
   at night, that one counts, and goes on at normal speed.
+- **Weather** (`weather.rs`). The number, size and colour of the game's clouds, the strength of its sun and the distance of its fog
+  become one number for clouds and one for haze. The game's own seven weathers differ as they should, and a server
+  may change the weather at any time. Weathers made for CSP were not tried.
 
 What it costs, on Magione at 2560x1440 with the PC from above: 153 to 166 frames per second in the cockpit, also at night
 and on a server with three cars. A frame takes the game's thread 6 ms, with 1.1 to 1.4 ms of our work, and the GPU 5.0 to 6.0 ms.
@@ -209,7 +212,7 @@ are drawn without it, as on an open field.
    only without CSP. AC's own offscreen work (mirrors, bloom) still runs and costs time.
 3. **Latency.** With CSP, not checked: if `script.update` runs before the camera of the same frame is final. If
    not, our image is one frame late against the UI.
-4. **Weather.** The game's clouds, fog and wind are not read: the sky is always that of a clear summer's day.
+4. **Wind.** The game's wind is not read: there is always a light breeze.
 5. **Seasons.** Day and night are the same all year, and the moon is always full.
 6. **Cars that appear late.** Those that are seen for the first time after the load are loaded then, and missing until
    that is done.

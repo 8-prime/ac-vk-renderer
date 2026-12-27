@@ -1,13 +1,13 @@
 //! D3D11 integration DLL. It is loaded into the app's process and hooks its swapchain and context.
 //!
 //! Nothing here may take the app down: on any failure the DLL logs it and leaves the app alone.
-//! Only `filter`, `quick`, `session` and `watcher` are not specific to Windows.
+//! Only `daylight`, `filter`, `quick`, `session`, `watcher` and `weather` are not specific to Windows.
 
 #[cfg(windows)]
 mod constants;
 #[cfg(windows)]
 mod context;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod daylight;
 #[cfg(windows)]
 mod dll;
@@ -43,3 +43,5 @@ mod times;
 #[cfg(windows)]
 mod vtable;
 pub mod watcher;
+#[cfg(any(windows, test))]
+mod weather;

@@ -57,6 +57,11 @@ pub mod game {
 }
 
 pub mod graphics {
+    /// The colour of the high sun, times its strength.
+    pub const SUN: usize = 0xc8;
+    pub const FOG: usize = 0x104;
+    /// One number, for grey.
+    pub const CLOUD_COLOR: usize = 0x114;
     /// In degrees, as in `sun`.
     pub const SUN_ANGLE: usize = 0xd4;
     pub const SUN_HEADING: usize = 0xd8;
@@ -73,6 +78,14 @@ pub mod sim {
     pub const CARS: usize = 0x208;
     pub const FOCUSED: usize = 0x220;
     pub const CAMERA: usize = 0x238;
+    pub const SKY: usize = 0x240;
+}
+
+/// A `SkyBox`.
+pub mod sky {
+    /// Width and height.
+    pub const CLOUD_SIZE: usize = 0x3c;
+    pub const CLOUDS: usize = 0x4c;
 }
 
 pub mod camera {

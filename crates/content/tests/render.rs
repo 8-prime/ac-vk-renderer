@@ -308,6 +308,7 @@ fn the_state_places_car_and_camera() {
         wetness: 0.,
         lights: 0,
         poses: Vec::new(),
+        weather: None,
     };
     let view = world.view(&state);
     let (camera, light) = (view.camera, view.light);

@@ -122,6 +122,7 @@ pub(crate) struct FrameData {
     pub land: [Vec4; 2],
     pub ground: Vec4,
     pub haze: Vec4,
+    pub clouds: Vec4,
     pub wind: Vec4,
     pub wind_before: Vec4,
     pub transforms_before: [u32; 4],
@@ -195,7 +196,7 @@ const _: () = assert!(
     size_of::<FrameData>()
         == size_of::<[View; 1 + MAX_CASCADES]>()
             + 3 * 64
-            + 28 * 16
+            + 29 * 16
             + size_of::<[GpuMirror; MAX_MIRRORS]>()
             + size_of::<[Blocker; MAX_BLOCKERS]>()
             + 14 * 8

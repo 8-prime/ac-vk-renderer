@@ -100,6 +100,7 @@ pub fn state_with(frame: u32, cars: &[CarOption], lights: u32) -> State {
         wetness: 0.0,
         lights: 0,
         poses: Vec::new(),
+        weather: None,
     }
 }
 

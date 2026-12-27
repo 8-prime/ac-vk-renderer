@@ -50,12 +50,22 @@ pub struct State {
     pub sun: [f32; 3],
     /// From 0, a dry track, to 1, with puddles.
     pub wetness: f32,
+    /// If the source knows it. Not in the shared memory.
+    pub weather: Option<Weather>,
     /// Which lamps of the track are on: `TRACK_LIGHTS`.
     pub lights: u32,
     /// A car keeps its place as long as it is there. Places without `PRESENT` are empty.
     pub cars: Vec<Car>,
     /// Of cars near the camera, if the source knows it. Not in the shared memory.
     pub poses: Vec<Pose>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weather {
+    /// How much of the sky they cover, from 0 to 1.
+    pub clouds: f32,
+    /// The part of the light that gets lost in each metre of air at the ground.
+    pub haze: f32,
 }
 
 /// How a car's nodes stand: its steering wheel, needles, doors and wings.
@@ -343,6 +353,7 @@ pub fn load(words: &[AtomicU32]) -> Option<State> {
                 focused: (focused < cars.len()).then_some(focused),
                 sun: header.sun,
                 wetness: header.wetness,
+                weather: None,
                 lights: header.lights,
                 cars,
                 poses: Vec::new(),
@@ -382,6 +393,7 @@ mod tests {
             focused: Some(1),
             sun: [value; 3],
             wetness: value,
+            weather: None,
             lights: value as u32,
             // Not always the same number of them.
             cars: vec![car; 2 + value as usize % 3],

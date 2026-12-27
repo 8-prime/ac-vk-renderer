@@ -188,7 +188,7 @@ impl Drop for Environment {
 
 fn compute_sky(light: &Light, volume: &LightVolume) -> (SkyLight, Relit) {
     let sky = match light.sky {
-        Sky::Clear { haze } => SkyLight::clear(light.sun_direction, haze),
+        Sky::Real { haze, clouds } => SkyLight::new(light.sun_direction, haze, clouds),
         Sky::Even(even) => SkyLight::even(light.sun_direction, even),
     };
     let relit = Relit::new(volume, &sky, sky.sun * light.sun);

@@ -125,6 +125,7 @@ fn state(cars: &[Car], height: f32) -> State {
         wetness: 0.,
         lights: 0,
         poses: Vec::new(),
+        weather: None,
         cars: cars.to_vec(),
     }
 }

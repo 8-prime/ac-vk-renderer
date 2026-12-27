@@ -47,6 +47,7 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
                 wetness: options.wetness,
                 lights: options.track_lights,
                 poses: Vec::new(),
+                weather: None,
                 ..drive::state_with(frame, &options.cars, options.car_lights)
             });
         }

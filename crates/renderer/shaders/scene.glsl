@@ -262,6 +262,8 @@ layout(buffer_reference, std430) readonly buffer Frame {
     vec4 ground;
     // The loss of light in haze per metre, and 1 / the height over which haze thins out.
     vec4 haze;
+    // The light of a cloud, and the part of the sky that they cover.
+    vec4 clouds;
     // Its velocity, and the time in w.
     vec4 wind;
     vec4 wind_before;

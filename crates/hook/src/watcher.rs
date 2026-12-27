@@ -296,6 +296,7 @@ impl Watcher {
             lights: 0,
             cars: self.slots.iter().map(|slot| slot.car).collect(),
             poses: Vec::new(),
+            weather: None,
         })
     }
 

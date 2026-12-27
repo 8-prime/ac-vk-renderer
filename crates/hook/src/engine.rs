@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use acvk_state::{
     BRAKE_LIGHTS, Camera, Car, HEADLIGHTS, Joint, Label, Look, MAX_CARS, Name, PRESENT, Pose,
-    Skeleton, State, Surface, TRACK_LIGHTS,
+    Skeleton, State, Surface, TRACK_LIGHTS, Weather,
 };
 use glam::{Mat4, Vec3};
 use windows::Win32::Graphics::Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D};
@@ -24,10 +24,10 @@ use windows::core::Interface;
 
 use crate::source::Source;
 use crate::vtable::Original;
-use crate::{daylight, game as files, log, overlay, swapchain, watcher};
+use crate::{daylight, game as files, log, overlay, swapchain, watcher, weather};
 use layout::{
     address, brake_lights, camera, car, class, font, game, graphics, material, mesh, node, object,
-    replays, screen, sim, sun, text,
+    replays, screen, sim, sky, sun, text,
 };
 
 mod layout;
@@ -48,6 +48,7 @@ static ENGINE: Mutex<Engine> = Mutex::new(Engine {
     begun: None,
     server_sun: 0.0,
     shown_sun: None,
+    weather: None,
 });
 
 struct Engine {
@@ -62,6 +63,7 @@ struct Engine {
     /// What the server has told, and what we have put there.
     server_sun: f32,
     shown_sun: Option<f32>,
+    weather: Option<Weather>,
 }
 
 /// The nodes of a car.
@@ -379,6 +381,11 @@ impl Engine {
                 graphics.get(graphics::SUN_HEADING),
             )
         });
+        let weather = graphics.map(|graphics| read_weather(sim, graphics));
+        if self.weather != weather {
+            log!("engine: {weather:?}");
+            self.weather = weather;
+        }
         let dark = towards != Vec3::ZERO && daylight::is_dark(towards);
         if self.dark.replace(dark).unwrap_or(false) != dark {
             // After that, each driver may switch them. Cars that others drive on a server are left as they are.
@@ -398,11 +405,23 @@ impl Engine {
             focused,
             sun: towards.into(),
             wetness: 0.0,
+            weather,
             lights: if dark { TRACK_LIGHTS } else { 0 },
             cars,
             poses,
         })
     }
+}
+
+fn read_weather(sim: Object, graphics: Object) -> Weather {
+    let sky = sim.object(sim::SKY);
+    weather::weather(weather::Game {
+        sun: Vec3::from(graphics.get::<[f32; 3]>(graphics::SUN)).max_element(),
+        fog: graphics.get(graphics::FOG),
+        clouds: sky.map_or(0, |sky| sky.get(sky::CLOUDS)),
+        cloud_size: sky.map_or([0.0; 2], |sky| sky.get(sky::CLOUD_SIZE)),
+        cloud_color: graphics.get(graphics::CLOUD_COLOR),
+    })
 }
 
 impl Engine {

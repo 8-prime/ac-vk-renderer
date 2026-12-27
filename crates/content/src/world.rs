@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acvk_renderer::ash::vk;
-use acvk_renderer::scene::{Camera, Lamp, Lamps, Lens, Lenses, Light, ModelData, Wind};
+use acvk_renderer::scene::{Camera, Lamp, Lamps, Lens, Lenses, Light, ModelData, Sky, Wind};
 use acvk_renderer::{Image, Instance, Model, Part, SceneRenderer, Show};
 use acvk_state::{BRAKE_LIGHTS, Car, HEADLIGHTS, Look, State};
 use glam::{Mat4, Vec3};
@@ -476,6 +476,10 @@ impl World {
                     Vec3::ZERO => Light::default().sun_direction,
                     sun => sun,
                 },
+                sky: state.weather.map_or(Sky::SUMMER, |weather| Sky::Real {
+                    haze: weather.haze,
+                    clouds: weather.clouds,
+                }),
                 ..Default::default()
             },
             lamps: Lamps {
