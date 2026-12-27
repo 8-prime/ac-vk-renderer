@@ -8,7 +8,7 @@ use std::time::Instant;
 use acvk_content::Result;
 use acvk_content::lamps::CarLamps;
 use acvk_content::models::Files;
-use acvk_content::world::{Track, lenses, reflection_places, shade_car};
+use acvk_content::world::{LENSES, Track, lenses, reflection_places, shade_car};
 use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec3};
 use acvk_renderer::scene::{Camera, Lamps, Light, Sky, Wind};
@@ -152,6 +152,7 @@ fn main() -> Result<()> {
         root: place,
         transforms: &transforms,
         fixed: false,
+        lenses: lenses(lit("car"), lit("brake")),
     }));
 
     let image = Image::new(
@@ -177,7 +178,7 @@ fn main() -> Result<()> {
     }
     renderer.set_lamps(Lamps {
         lamps,
-        lenses: lenses(lit("car"), lit("brake"), lit("track")),
+        lenses: LENSES,
     });
     let camera = Camera::look_at(eye, target, fov.to_radians());
     let mut commands = Commands::new(&device)?;

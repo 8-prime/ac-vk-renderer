@@ -5,40 +5,8 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use acvk_content::kn5::{Blend, Kind, Kn5};
+use common::Writer;
 use glam::{Mat4, Vec3};
-
-/// Writes KN5 data. Independent of the loader's own types.
-#[derive(Default)]
-struct Writer(Vec<u8>);
-
-impl Writer {
-    fn u32(&mut self, value: u32) -> &mut Self {
-        self.0.extend(value.to_le_bytes());
-        self
-    }
-    fn bytes(&mut self, bytes: &[u8]) -> &mut Self {
-        self.0.extend(bytes);
-        self
-    }
-    fn text(&mut self, text: &str) -> &mut Self {
-        self.u32(text.len() as u32).bytes(text.as_bytes())
-    }
-    fn floats(&mut self, floats: &[f32]) -> &mut Self {
-        for float in floats {
-            self.bytes(&float.to_le_bytes());
-        }
-        self
-    }
-    fn node(&mut self, class: u32, name: &str, children: u32) -> &mut Self {
-        self.u32(class).text(name).u32(children).bytes(&[1])
-    }
-    /// Translation by (1, 2, 3): the last row, as for row vectors.
-    fn matrix(&mut self) -> &mut Self {
-        self.floats(&[
-            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 1., 2., 3., 1.,
-        ])
-    }
-}
 
 /// One texture, one material, and a root with a mesh and a skinned mesh.
 fn sample(version: u32) -> Vec<u8> {
@@ -62,7 +30,7 @@ fn sample(version: u32) -> Vec<u8> {
         .floats(&[6., 7., 8., 9.]);
     w.u32(1).text("txDiffuse").u32(4).text("a.dds");
 
-    w.node(1, "root", 2).matrix();
+    w.node(1, "root", 2).matrix(Vec3::new(1., 2., 3.));
     for skinned in [false, true] {
         w.node(
             2 + u32::from(skinned),
@@ -71,7 +39,7 @@ fn sample(version: u32) -> Vec<u8> {
         );
         w.bytes(&[1, 1, 0]);
         if skinned {
-            w.u32(1).text("bone").matrix();
+            w.u32(1).text("bone").matrix(Vec3::new(1., 2., 3.));
         }
         w.u32(3);
         for i in 0..3 {
@@ -183,9 +151,9 @@ fn endless_nesting_is_an_error() {
     let mut w = Writer::default();
     w.bytes(b"sc6969").u32(5).u32(0).u32(0);
     for _ in 0..100_000 {
-        w.node(1, "", 1).matrix();
+        w.node(1, "", 1).matrix(Vec3::new(1., 2., 3.));
     }
-    w.node(1, "", 0).matrix();
+    w.node(1, "", 0).matrix(Vec3::new(1., 2., 3.));
     let error = Kn5::parse(&w.0).unwrap_err();
     assert!(error.message.contains("nested"), "{error}");
 }

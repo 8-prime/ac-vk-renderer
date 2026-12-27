@@ -4,7 +4,7 @@ use acvk_content::Result;
 use acvk_content::plants::{Pictures, Species, tree};
 use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
-use acvk_renderer::scene::{Camera, Light, Material, Mesh, ModelData, Node, Vertex, Wind};
+use acvk_renderer::scene::{Camera, Lenses, Light, Material, Mesh, ModelData, Node, Vertex, Wind};
 use acvk_renderer::{
     Commands, Device, DeviceOptions, Image, ImageDesc, Instance, Model, SceneRenderer,
 };
@@ -130,6 +130,7 @@ fn main() -> Result<()> {
             root: *root,
             transforms: &transforms,
             fixed: true,
+            lenses: Lenses::ALL,
         })
         .collect();
     let image = Image::new(

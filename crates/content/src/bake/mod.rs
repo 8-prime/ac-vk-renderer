@@ -46,7 +46,7 @@ fn parallel<T: Send>(
 ) -> Vec<T> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = crate::threads();
     let mut results: Vec<(usize, T)> = std::thread::scope(|scope| {
         let run = || {
             let mut results = Vec::new();
