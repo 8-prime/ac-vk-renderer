@@ -284,6 +284,8 @@ fn state(
         },
         wetness: conditions.wetness,
         lights: if conditions.night { TRACK_LIGHTS } else { 0 },
+        poses: Vec::new(),
+        weather: None,
     }
 }
 

@@ -73,7 +73,8 @@ Italian (`NAMES` in `materials.rs`), then the constants.
 
 - `txCube`, `fresnelEXP` and `isAdditive`: reflections follow from physics instead.
 - `sunSpecular`, `txVariation` of the grass.
-- Damage, dirt, tyre and brake disc blur, glow. The `RIM_BLUR_*` nodes are inactive in the files.
+- Damage, dirt, tyre and brake disc blur. The rims of fast wheels (`RIM_BLUR_*`) are shown where the game's nodes are read,
+  see [real-ac.md](real-ac.md), and so are parts that glow.
 - Skinning. The two skinned meshes, the gear lever's boot, stay in their bind pose.
 - Movement of flags.
 - `depthMode`: blended surfaces never write depth, others always do.

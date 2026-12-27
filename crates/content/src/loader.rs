@@ -167,6 +167,7 @@ impl Work {
         self.log(&mut log);
 
         let mut world = World::new(track);
+        world.use_fonts(plan.cars.with_file_name("fonts"));
         let mut garage = Garage::new(&renderer, &plan.cars);
         let state = loop {
             if self.stopped() {

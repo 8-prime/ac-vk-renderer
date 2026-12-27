@@ -7,7 +7,7 @@
 //! atmosphere has the strength [`SUN`].
 
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use glam::{Vec2, Vec3, Vec4};
 
@@ -36,6 +36,7 @@ const OZONE: Vec3 = Vec3::new(0.650e-3, 1.881e-3, 0.085e-3);
 const HAZE: Vec3 = Vec3::new(0.78, 1.0, 1.3);
 /// The part of the light that haze scatters. It swallows the rest.
 const HAZE_SCATTERS: f32 = 0.93;
+const FOG_SCATTERS: f32 = 0.998;
 /// How much haze scatters forwards, from 0 to 1.
 const FORWARDS: f32 = 0.76;
 /// Air and haze thin out by a factor of e over these heights, in kilometres.
@@ -76,6 +77,9 @@ pub(crate) struct SkyLight {
     pub is_moon: bool,
     /// How bright stars are.
     pub stars: f32,
+    /// The light of a cloud, and the part of the sky that they cover. `table` has their light as if they were
+    /// everywhere, but thinner.
+    pub clouds: Vec4,
     /// All light here has this factor, and all other light needs it too. It keeps the numbers of a night large enough
     /// for the 16 bits that images have.
     pub boost: f32,
@@ -182,11 +186,14 @@ impl Atmosphere {
     fn medium(&self, r: f32) -> Medium {
         let height = (r - GROUND).max(0.0);
         let air = AIR * (-height / AIR_HEIGHT).exp();
-        let haze = HAZE * self.haze * (-height / HAZE_HEIGHT).exp();
+        let fog = fog(self.haze);
+        let haze = self.haze * (-height / HAZE_HEIGHT).exp();
+        let haze = HAZE.lerp(Vec3::ONE, fog) * haze;
+        let scatters = HAZE_SCATTERS + (FOG_SCATTERS - HAZE_SCATTERS) * fog;
         let ozone = OZONE * (1.0 - (height - 25.0).abs() / 15.0).max(0.0);
         Medium {
             air,
-            haze: haze * HAZE_SCATTERS,
+            haze: haze * scatters,
             loss: air + haze + ozone,
         }
     }
@@ -278,7 +285,13 @@ fn table(size: [usize; 2], entry: impl Fn(f32, f32) -> Vec3) -> Vec<Vec3> {
 
 /// The loss of light per metre at the ground, for an amount of haze.
 pub(crate) fn haze_loss(haze: f32) -> Vec3 {
-    HAZE * haze + AIR / 1000.0
+    HAZE.lerp(Vec3::ONE, fog(haze * 1000.0)) * haze + AIR / 1000.0
+}
+
+/// How much of the haze is fog, from its loss per kilometre. The drops of fog are so large that all colours are the same
+/// to them, and they swallow almost nothing.
+fn fog(haze: f32) -> f32 {
+    ((haze - 0.3) / 0.7).clamp(0.0, 1.0)
 }
 
 /// The first 9 spherical harmonics, without their factors.
@@ -320,19 +333,18 @@ fn sum_up(parts: &[Vec3; 9], normal: Vec3) -> Vec3 {
 }
 
 impl SkyLight {
-    /// `haze` is the loss of light per metre at sea level.
-    pub fn clear(to_sun: Vec3, haze: f32) -> Self {
-        // It takes a moment, and almost all skies have the same haze.
-        static LAST: OnceLock<Atmosphere> = OnceLock::new();
+    /// `haze` is the loss of light per metre at sea level, and `clouds` the part of the sky that they cover.
+    pub fn new(to_sun: Vec3, haze: f32, clouds: f32) -> Self {
+        // It takes a moment, and the haze seldom changes.
+        static LAST: Mutex<Option<Arc<Atmosphere>>> = Mutex::new(None);
         let haze = haze.max(0.0) * 1000.0;
-        let fresh;
-        let known = LAST.get_or_init(|| Atmosphere::new(haze));
-        let atmosphere = if known.haze == haze {
-            known
-        } else {
-            fresh = Atmosphere::new(haze);
-            &fresh
-        };
+        let known = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let atmosphere = known.filter(|known| known.haze == haze);
+        let atmosphere = atmosphere.unwrap_or_else(|| {
+            let fresh = Arc::new(Atmosphere::new(haze));
+            *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(fresh.clone());
+            fresh
+        });
 
         let sunlight = SUN * atmosphere.shade(EYE, to_sun.y);
         // It is always full, and so on the opposite side.
@@ -366,6 +378,7 @@ impl SkyLight {
             is_moon,
             // They come out when the sun is well below the horizon.
             stars: boost * STARS * ((-0.1 - to_sun.y) / 0.12).clamp(0.0, 1.0),
+            clouds: Vec4::ZERO,
             table,
             ground: Vec3::ZERO,
             harmonics: [Vec3::ZERO; 9],
@@ -373,11 +386,36 @@ impl SkyLight {
         };
         // The ground first gets the light of the sky alone, then the lower half shines too.
         sky.above = sky.project();
+        if clouds > 0.0 {
+            sky.cover(clouds.min(1.0));
+            sky.above = sky.project();
+        }
         sky.harmonics = sky.above;
         let on_ground = sky.sun * to_light.y.max(0.0) + sky.irradiance(Vec3::Y) * PI;
         sky.ground = GROUND_COLOR * on_ground / PI;
         sky.harmonics = sky.project();
         sky
+    }
+
+    /// Puts clouds over a clear sky. Needs `above`, and leaves it as it was.
+    fn cover(&mut self, clouds: f32) {
+        /// Of the light that is over them, thin clouds in the sun send so much down, and thick ones that much.
+        const THIN: f32 = 0.75;
+        const THICK: f32 = 0.3;
+        // Single clouds are seldom in front of the sun. Their shadows are missing.
+        let t = ((clouds - 0.4) / 0.45).clamp(0.0, 1.0);
+        let thick = t * t * (3.0 - 2.0 * t);
+        // The sides of clouds get light from a low sun too.
+        let from_sun = self.sun * (0.3 + 0.7 * self.to_sun.y.max(0.0));
+        let over = from_sun + sum_up(&self.above, Vec3::Y) * PI;
+        let light = over / PI * (THIN + (THICK - THIN) * thick);
+        let grey = Vec3::splat(brightness(light));
+        let light = light.lerp(grey, 0.5 * thick);
+        for sky in &mut self.table {
+            *sky = sky.lerp(light, clouds);
+        }
+        self.sun *= 1.0 - 0.99 * thick;
+        self.clouds = light.extend(clouds);
     }
 
     /// The same light from everywhere, without haze. The sun has its colour from outside of the
@@ -388,6 +426,7 @@ impl SkyLight {
             sun: Vec3::splat(SUN.y),
             is_moon: false,
             stars: 0.0,
+            clouds: Vec4::ZERO,
             boost: 1.0,
             table: vec![light; SKY_SIZE[0] * SKY_SIZE[1]],
             ground: Vec3::ZERO,
@@ -506,7 +545,7 @@ mod tests {
     #[test]
     fn ambient_light_is_that_of_the_sky() {
         for degrees in [6.0, 30.0, 65.0] {
-            let sky = SkyLight::clear(sun(degrees), CLEAR);
+            let sky = SkyLight::new(sun(degrees), CLEAR, 0.0);
             let most = collected(&sky, Vec3::Y).max_element();
             for normal in [Vec3::Y, -Vec3::Y, Vec3::X, -Vec3::Z] {
                 let (found, right) = (sky.irradiance(normal), collected(&sky, normal));
@@ -518,7 +557,7 @@ mod tests {
 
     #[test]
     fn noon_and_evening_have_the_right_colours() {
-        let noon = SkyLight::clear(sun(50.0), CLEAR);
+        let noon = SkyLight::new(sun(50.0), CLEAR, 0.0);
         let up = noon.irradiance(Vec3::Y) * PI;
         let ground = noon.sun * noon.to_sun.y + up;
         eprintln!("noon: sun {} sky {up} ground {ground}", noon.sun);
@@ -537,7 +576,7 @@ mod tests {
         assert!(top.z > 2.5 * top.x, "{top}");
         assert!(horizon.z < 2.0 * horizon.x && horizon.y > 1.5 * top.y);
 
-        let evening = SkyLight::clear(sun(5.0), CLEAR);
+        let evening = SkyLight::new(sun(5.0), CLEAR, 0.0);
         let up = evening.irradiance(Vec3::Y) * PI;
         eprintln!("evening: sun {} sky {up}", evening.sun);
         assert!(evening.sun.x > 2.0 * evening.sun.z, "{}", evening.sun);
@@ -554,7 +593,7 @@ mod tests {
         let mut last = f32::MAX;
         // Until the moon is high, it only gets darker, and the camera makes up for a part of it.
         for degrees in [60.0, 20.0, 5.0, 0.0, -4.0, -8.0] {
-            let sky = SkyLight::clear(sun(degrees), CLEAR);
+            let sky = SkyLight::new(sun(degrees), CLEAR, 0.0);
             let ground = brightness(sky.sun) * sky.to_sun.y.max(0.0)
                 + brightness(sky.irradiance(Vec3::Y)) * PI;
             let ground = ground / sky.boost;
@@ -567,18 +606,18 @@ mod tests {
             assert!(sky.to_sun.y >= 0.0 || brightness(sky.sun) < 1e-2);
             last = ground;
         }
-        let night = SkyLight::clear(sun(-30.0), CLEAR);
+        let night = SkyLight::new(sun(-30.0), CLEAR, 0.0);
         assert!(night.is_moon && night.stars > 0.0 && night.to_sun.distance(-sun(-30.0)) < 1e-4);
-        assert!(!SkyLight::clear(sun(3.0), CLEAR).is_moon);
+        assert!(!SkyLight::new(sun(3.0), CLEAR, 0.0).is_moon);
         // Lamps make the camera less sensitive.
         assert!(night.exposure(0.01) < 0.2 * night.exposure(0.0));
     }
 
     #[test]
     fn nothing_is_negative_or_infinite() {
-        for haze in [0.0, 1e-5, CLEAR, 2e-3] {
+        for (haze, clouds) in [(0.0, 0.0), (1e-5, 0.3), (CLEAR, 1.0), (2e-3, 0.0)] {
             for degrees in [-20.0, -3.0, 0.0, 1.0, 90.0] {
-                let sky = SkyLight::clear(sun(degrees), haze);
+                let sky = SkyLight::new(sun(degrees), haze, clouds);
                 let all = [sky.sun, sky.ground, sky.irradiance(Vec3::Y)];
                 for light in sky.table.iter().chain(&all) {
                     assert!(light.is_finite() && light.min_element() >= 0.0, "{light}");
@@ -586,6 +625,23 @@ mod tests {
                 assert!(sky.exposure(0.0).is_finite());
             }
         }
+    }
+
+    #[test]
+    fn clouds_take_the_sun_and_make_the_sky_brighter() {
+        let [clear, some, all] = [0.0, 0.25, 1.0].map(|part| SkyLight::new(sun(45.0), CLEAR, part));
+        let ground = |sky: &SkyLight| {
+            brightness(sky.sun) * sky.to_sun.y + brightness(sky.irradiance(Vec3::Y)) * PI
+        };
+        assert_eq!(some.sun, clear.sun);
+        assert!(ground(&some) > ground(&clear));
+        assert!(all.sun.max_element() < 0.05 * clear.sun.max_element());
+        // Overcast days have a quarter to a third of the light, and it has almost no colour.
+        let part = ground(&all) / ground(&clear);
+        assert!((0.2..0.4).contains(&part), "{part}");
+        let top = all.light(Vec3::Y);
+        assert!(top.z < 1.25 * top.x, "{top}");
+        assert_eq!(all.clouds.w, 1.0);
     }
 
     #[test]

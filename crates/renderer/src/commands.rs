@@ -40,6 +40,16 @@ impl Commands {
     /// Records and submits. Waits first if the previous submission is still running. If `record`
     /// fails, nothing is submitted.
     pub fn submit(&mut self, record: impl FnOnce(vk::CommandBuffer) -> Result<()>) -> Result<()> {
+        self.submit_between(&[], &[], record)
+    }
+
+    /// Like `submit`. The GPU waits for the first semaphores before, and signals the others after.
+    pub fn submit_between(
+        &mut self,
+        wait: &[vk::SemaphoreSubmitInfo],
+        signal: &[vk::SemaphoreSubmitInfo],
+        record: impl FnOnce(vk::CommandBuffer) -> Result<()>,
+    ) -> Result<()> {
         self.wait()?;
         let raw = &self.device.raw;
         unsafe {
@@ -51,7 +61,10 @@ impl Commands {
             raw.end_command_buffer(self.buffer)?;
         }
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(self.buffer)];
-        let info = vk::SubmitInfo2::default().command_buffer_infos(&buffers);
+        let info = vk::SubmitInfo2::default()
+            .wait_semaphore_infos(wait)
+            .command_buffer_infos(&buffers)
+            .signal_semaphore_infos(signal);
         self.device.submit(&info, self.fence)?;
         self.pending = true;
         Ok(())

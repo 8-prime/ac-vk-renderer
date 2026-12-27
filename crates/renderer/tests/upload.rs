@@ -10,7 +10,7 @@ use acvk_renderer::glam::{Mat4, Vec2, Vec3};
 use acvk_renderer::scene::{
     Camera, Lamps, Lens, Lenses, Light, Material, Mesh, ModelData, Node, Sky, Texture, Vertex,
 };
-use acvk_renderer::{Instance, Model, Settings};
+use acvk_renderer::{Instance, Model, Part, Settings, Show};
 use common::{Offscreen, Picture};
 
 /// A square of 2 m that faces +z, as many triangles as asked for, all with the only texture.
@@ -47,6 +47,7 @@ fn square(color: [u8; 4], cells: u32) -> ModelData<'static> {
         }
     }
     data.meshes.push(Mesh {
+        hidden: false,
         node: 0,
         material: 0,
         first_index: 0,
@@ -76,6 +77,7 @@ fn at(model: &Model, x: f32) -> Instance<'_> {
         transforms: &[Mat4::IDENTITY],
         fixed: true,
         lenses: Lenses::NONE,
+        show: Default::default(),
     }
 }
 
@@ -198,6 +200,60 @@ fn lamps_are_on_for_each_instance() {
     let picture = offscreen.render(&camera, &even_light(), &[headlights, braking]);
     let [dark, bright] = [41, 79].map(|x| picture.brightness(x, 30));
     assert!(bright > dark + 60, "{dark} {bright}");
+    drop(model);
+    offscreen.finish();
+}
+
+/// A model has two squares. An instance says which of them it shows, and how much each shines.
+#[test]
+fn meshes_are_shown_and_shine_for_each_instance() {
+    let mut offscreen = offscreen();
+    let mut data = square([90, 90, 90, 255], 1);
+    data.nodes.push(Node {
+        name: "RIGHT".into(),
+        parent: Some(0),
+        transform: Mat4::from_translation(Vec3::X * 2.4),
+    });
+    let right = Mesh {
+        node: 1,
+        ..data.meshes[0].clone()
+    };
+    data.meshes.push(right);
+    let model = Model::new(&offscreen.renderer, &data).unwrap();
+    let transforms = model.transforms();
+    let camera = Camera::look_at(Vec3::Z * 6., Vec3::ZERO, 0.6);
+    let mut look = |show, moon: bool| {
+        let instance = Instance {
+            transforms: &transforms,
+            show,
+            ..at(&model, -1.2)
+        };
+        let light = match moon {
+            true => Light {
+                sun_direction: -Vec3::Y,
+                ..Default::default()
+            },
+            false => even_light(),
+        };
+        let picture = offscreen.render(&camera, &light, &[instance]);
+        [41, 79].map(|x| picture.brightness(x, 30))
+    };
+    let [left, right] = look(Show::Usual, false);
+    assert!(left.abs_diff(right) < 3, "{left} {right}");
+    let empty = look(Show::None, false);
+    let part = |shown, glow| Part {
+        shown,
+        glow: Vec3::splat(glow),
+        inside: false,
+    };
+    let parts = [part(false, 1.), part(true, 1.)];
+    for moon in [false, true] {
+        let dark = look(Show::Usual, moon)[1];
+        let [left, right] = look(Show::Each(&parts), moon);
+        assert!(right > dark + 40, "{moon}: {dark} {right}");
+        assert_eq!(look(Show::One(1, Vec3::ONE), moon), [left, right]);
+        assert!(moon || left == empty[0], "{left} {empty:?}");
+    }
     drop(model);
     offscreen.finish();
 }

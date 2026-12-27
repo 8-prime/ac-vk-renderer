@@ -30,6 +30,7 @@ fn rectangles(parts: &[(Material, Vec3, Vec3, Vec3)]) -> ModelData<'static> {
         data.indices.extend([0, 1, 2, 0, 2, 3]);
         data.materials.push(*material);
         data.meshes.push(Mesh {
+            hidden: false,
             node: 0,
             material: i,
             first_index: 6 * i as u32,
@@ -95,6 +96,7 @@ fn wet_roads_are_darker_and_mirror_what_stands_on_them() {
                 transforms: &[Mat4::IDENTITY],
                 fixed: true,
                 lenses: Lenses::ALL,
+                show: Default::default(),
             };
             let pictures = [0., 0.4, 1.].map(|wetness| {
                 offscreen.renderer.set_wetness(wetness);

@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acvk_renderer::scene::ModelData;
-use acvk_renderer::{Model, SceneRenderer, SharedTexture, Uploader};
-use acvk_state::{Car, Look, Name, Transform};
+use acvk_renderer::{Model, Part, SceneRenderer, SharedTexture, Uploader};
+use acvk_state::{Car, Look, Name, Pose, Transform};
 use glam::Mat4;
 
 use crate::kn5::Kn5;
 use crate::lamps::CarLamps;
 use crate::models::{CarData, Origin, TextureName, car_models, read, read_skin};
+use crate::pose::{Binding, Parts};
 use crate::world::{describe, shade_car};
 use crate::{Result, lod};
 
@@ -48,6 +49,7 @@ struct Level {
     transforms: Vec<Mat4>,
     /// Parents come before their children.
     wheels: Vec<WheelPart>,
+    parts: Parts,
 }
 
 struct WheelPart {
@@ -97,6 +99,25 @@ impl CarModel {
 
     pub(crate) fn model(&self, level: usize) -> &Model {
         &self.levels[level].model
+    }
+
+    /// The best model stands as the game's nodes do, and shows what they show. `binding` is that of the last time for the
+    /// same car, or `None`.
+    pub(crate) fn follow(
+        &self,
+        car: &Car,
+        pose: &Pose,
+        binding: &mut Option<Binding>,
+    ) -> (Vec<Mat4>, Vec<Part>) {
+        let level = &self.levels[0];
+        let known = binding.take();
+        let known = known.filter(|known| Arc::ptr_eq(&known.skeleton, &pose.skeleton));
+        let known = known.unwrap_or_else(|| level.parts.bind(&pose.skeleton, level.number));
+        let mut transforms = level.transforms.clone();
+        let body = Mat4::from_cols_array(&car.body);
+        let parts = level.parts.move_to(&known, pose, &body, &mut transforms);
+        *binding = Some(known);
+        (transforms, parts)
     }
 
     /// The transforms of a level's nodes, with the wheels where the state has them.
@@ -238,6 +259,7 @@ impl Garage {
                     transforms: model.transforms(),
                     model,
                     wheels: WheelPart::find(&data.model),
+                    parts: Parts::new(&data.model, std::mem::take(&mut data.meshes)),
                 })
             };
             match load() {

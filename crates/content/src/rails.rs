@@ -644,6 +644,7 @@ fn finish(model: &mut ModelData, shapes: Shapes) {
     });
     for ((part, ..), (vertices, indices)) in shapes.parts {
         model.meshes.push(scene::Mesh {
+            hidden: false,
             node,
             material: material + usize::from(part == Part::Painted),
             first_index: model.indices.len() as u32,

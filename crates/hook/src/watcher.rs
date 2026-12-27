@@ -5,7 +5,6 @@
 //! undo the place that the mesh has in the car's model. Most of a car's meshes agree on it, and those that do not
 //! hang on something that moves.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -13,6 +12,8 @@ use acvk_content::parts::{Joint, MeshSize, Parts, Place};
 use acvk_renderer::scene::Lens;
 use acvk_state::{BRAKE_LIGHTS, Camera, Car, HEADLIGHTS, Look, PRESENT, State};
 use glam::{Mat4, Vec3};
+
+use crate::quick::QuickMap;
 
 /// In 4-byte numbers. Enough for a camera, a transform or a light, and not for a skeleton.
 pub const BLOCK: usize = 64;
@@ -73,8 +74,8 @@ pub struct Hints {
 #[derive(Default)]
 pub struct Buffers {
     /// By address: the size, and how many of this size there were before.
-    places: HashMap<usize, (u32, usize)>,
-    counts: HashMap<u32, usize>,
+    places: QuickMap<usize, (u32, usize)>,
+    counts: QuickMap<u32, usize>,
 }
 
 impl Buffers {
@@ -103,8 +104,8 @@ struct Kind {
     /// Places in the session.
     cars: Vec<usize>,
     /// Meshes with one place, that no other kind has: from the mesh to the car, and back.
-    body: HashMap<MeshSize, (Mat4, Mat4)>,
-    draws: HashMap<MeshSize, Vec<Seen>>,
+    body: QuickMap<MeshSize, (Mat4, Mat4)>,
+    draws: QuickMap<MeshSize, Vec<Seen>>,
 }
 
 struct Seen {
@@ -139,7 +140,12 @@ struct Slot {
 pub struct Watcher {
     slots: Vec<Slot>,
     kinds: Vec<Kind>,
+    /// The kinds that have a mesh.
+    owners: QuickMap<MeshSize, Vec<usize>>,
+    /// With the light, and the number of draws.
     cameras: Vec<(Block, Option<Block>, u32)>,
+    /// The one of the last draw on the screen.
+    camera: Option<usize>,
 }
 
 /// Two meshes of one car agree about its place up to this, in metres and in the axes.
@@ -160,19 +166,21 @@ impl Watcher {
                 None => kinds.push(Kind {
                     parts: parts.clone(),
                     cars: vec![i],
-                    body: HashMap::new(),
-                    draws: HashMap::new(),
+                    body: QuickMap::default(),
+                    draws: QuickMap::default(),
                 }),
             }
         }
-        let mut owners = HashMap::<MeshSize, usize>::new();
-        for size in kinds.iter().flat_map(|kind| kind.parts.meshes.keys()) {
-            *owners.entry(*size).or_default() += 1;
+        let mut owners = QuickMap::<MeshSize, Vec<usize>>::default();
+        for (i, kind) in kinds.iter().enumerate() {
+            for size in kind.parts.meshes.keys() {
+                owners.entry(*size).or_default().push(i);
+            }
         }
         for kind in &mut kinds {
             let unique = kind.parts.meshes.iter().filter_map(|(size, places)| {
                 let [place] = &places[..] else { return None };
-                (owners[size] == 1 && place.joint.is_none())
+                (owners[size].len() == 1 && place.joint.is_none())
                     .then(|| (*size, (place.to_car, place.to_car.inverse())))
             });
             kind.body = unique.collect();
@@ -185,37 +193,56 @@ impl Watcher {
         Self {
             slots: cars.into_iter().map(slot).collect(),
             kinds,
+            owners,
             cameras: Vec::new(),
+            camera: None,
+        }
+    }
+
+    /// Whether a mesh may be a part of a car.
+    pub fn knows(&self, mesh: &MeshSize) -> bool {
+        self.owners.contains_key(mesh)
+    }
+
+    /// Stands for `draw` if the draw is on the screen, no car has its mesh, and the last draw on the screen had the
+    /// same camera.
+    pub fn draw_other(&mut self) {
+        if let Some(camera) = self.camera {
+            self.cameras[camera].2 += 1;
         }
     }
 
     pub fn draw(&mut self, draw: &Draw) {
         let constants = &draw.constants;
-        if draw.on_screen
-            && let Some(camera) = constants.camera
-            && is_perspective(&camera)
-        {
-            let known = self.cameras.iter_mut().find(|(block, ..)| *block == camera);
-            match known {
-                Some((_, _, count)) => *count += 1,
-                None => self.cameras.push((camera, constants.lighting, 1)),
-            }
+        if draw.on_screen {
+            let camera = constants.camera.filter(is_perspective);
+            self.camera = camera.map(|camera| {
+                let mut known = self.cameras.iter();
+                known
+                    .position(|(block, ..)| *block == camera)
+                    .unwrap_or_else(|| {
+                        self.cameras.push((camera, constants.lighting, 0));
+                        self.cameras.len() - 1
+                    })
+            });
+            self.draw_other();
         }
         let Some(object) = constants.object else {
             return;
         };
-        for kind in &mut self.kinds {
-            if !kind.parts.meshes.contains_key(&draw.mesh) {
-                continue;
-            }
-            let transform = matrix(&object.0[..16]);
-            // Things that stand still have no transform, and hidden ones have zeros.
-            if !is_rigid(&transform) || transform == Mat4::IDENTITY {
-                break;
-            }
+        let Some(owners) = self.owners.get(&draw.mesh) else {
+            return;
+        };
+        let transform = matrix(&object.0[..16]);
+        // Things that stand still have no transform, and hidden ones have zeros.
+        if !is_rigid(&transform) || transform == Mat4::IDENTITY {
+            return;
+        }
+        for owner in owners {
             let material = constants.material.filter(|_| draw.on_screen);
             let emission = material.map(|m| m.0[4].max(m.0[5]).max(m.0[6]));
-            kind.draws.entry(draw.mesh).or_default().push(Seen {
+            let draws = &mut self.kinds[*owner].draws;
+            draws.entry(draw.mesh).or_default().push(Seen {
                 transform,
                 buffer: draw.buffer,
                 emission,
@@ -226,6 +253,7 @@ impl Watcher {
 
     /// The state in the frame whose draws came since the last call. `None` if it had no scene.
     pub fn finish(&mut self, frame: u32, buffers: &Buffers, hints: &Hints) -> Option<State> {
+        self.camera = None;
         let cameras = std::mem::take(&mut self.cameras);
         let (camera, lighting, _) = cameras.into_iter().max_by_key(|(.., count)| *count)?;
         for slot in &mut self.slots {
@@ -267,6 +295,8 @@ impl Watcher {
             wetness: 0.0,
             lights: 0,
             cars: self.slots.iter().map(|slot| slot.car).collect(),
+            poses: Vec::new(),
+            weather: None,
         })
     }
 
@@ -290,7 +320,7 @@ fn is_perspective(camera: &Block) -> bool {
     numbers && camera.0[30] == -1.0 && camera.0[21] > 0.0
 }
 
-fn is_rigid(transform: &Mat4) -> bool {
+pub fn is_rigid(transform: &Mat4) -> bool {
     let axes = [transform.x_axis, transform.y_axis, transform.z_axis];
     let whole = axes.map(|axis| (axis.truncate().length_squared() - 1.0).abs() < 0.05);
     transform.is_finite() && whole == [true; 3]
@@ -302,14 +332,14 @@ fn agree(a: &Mat4, b: &Mat4) -> bool {
 
 /// Finds up to `most` cars of a kind.
 fn find(
-    body: &HashMap<MeshSize, (Mat4, Mat4)>,
-    draws: &mut HashMap<MeshSize, Vec<Seen>>,
+    body: &QuickMap<MeshSize, (Mat4, Mat4)>,
+    draws: &mut QuickMap<MeshSize, Vec<Seen>>,
     most: usize,
     buffers: &Buffers,
 ) -> Vec<Found> {
     let mut clusters: Vec<Cluster> = Vec::new();
     // Clusters by their place, as there may be many draws.
-    let mut cells = HashMap::<[i32; 3], Vec<usize>>::new();
+    let mut cells = QuickMap::<[i32; 3], Vec<usize>>::default();
     for (size, (to_car, from_car)) in body {
         let offset = to_car.w_axis.truncate().length();
         for (i, seen) in draws.get(size).into_iter().flatten().enumerate() {
@@ -375,8 +405,8 @@ fn find(
 
 /// Takes the draws of a car out of the search, also of its doors and wings that point elsewhere.
 fn claim(
-    body: &HashMap<MeshSize, (Mat4, Mat4)>,
-    draws: &mut HashMap<MeshSize, Vec<Seen>>,
+    body: &QuickMap<MeshSize, (Mat4, Mat4)>,
+    draws: &mut QuickMap<MeshSize, Vec<Seen>>,
     root: &Mat4,
 ) {
     for (size, (to_car, _)) in body {
@@ -429,7 +459,7 @@ fn assign(found: &mut [Found], cars: &[usize], slots: &[Slot], hints: &Hints) {
 
 impl Slot {
     /// Takes over what is drawn of a car that stands at `root`.
-    fn see(&mut self, root: &Mat4, parts: &Parts, draws: &HashMap<MeshSize, Vec<Seen>>) {
+    fn see(&mut self, root: &Mat4, parts: &Parts, draws: &QuickMap<MeshSize, Vec<Seen>>) {
         let to_car = root.inverse();
         let mut wheels = [None; 4];
         let mut hubs = [None; 4];
@@ -511,7 +541,7 @@ fn emission(to_car: &Mat4, place: &Place, draws: &[Seen]) -> f32 {
 }
 
 /// Splits the transform of a wheel into that of its hub and the angle by which it has rolled.
-fn roll(wheel: &Mat4, hub: Option<Mat4>) -> (Mat4, f32) {
+pub fn roll(wheel: &Mat4, hub: Option<Mat4>) -> (Mat4, f32) {
     let hub = hub.unwrap_or_else(|| {
         // The axle is right. Without the rolling, the wheel stands upright in the car.
         let axle = wheel.x_axis.truncate().normalize_or(Vec3::X);

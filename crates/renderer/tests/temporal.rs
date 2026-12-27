@@ -37,6 +37,7 @@ fn cards(color: f32, cards: &[(Vec2, Vec2)]) -> ModelData<'static> {
         data.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
     }
     data.meshes.push(Mesh {
+        hidden: false,
         node: 0,
         material: 0,
         first_index: 0,
@@ -56,6 +57,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         transforms: &[Mat4::IDENTITY],
         fixed: false,
         lenses: Lenses::ALL,
+        show: Default::default(),
     }
 }
 

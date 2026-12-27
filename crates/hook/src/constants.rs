@@ -1,7 +1,6 @@
 //! Keeps a copy of what the app writes into its small constant buffers, as the GPU's own could only be
 //! read back late and slowly. Also notes in which order the app makes its vertex buffers.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,11 +9,14 @@ use std::sync::{Mutex, PoisonError};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::core::{HRESULT, Interface, Result};
 
+use crate::quick::QuickMap;
 use crate::vtable::Original;
 use crate::watcher::{Block, Buffers, Constants};
 
 struct Buffer {
     content: Box<Block>,
+    /// Another one after each write.
+    version: u64,
     size: usize,
     /// Where D3D11 wants the content, while the app writes it.
     mapped: Option<usize>,
@@ -23,7 +25,7 @@ struct Buffer {
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// By the buffer's address. A later buffer with the same address overwrites the entry, as constants
 /// have to be written before they are of use.
-static BUFFERS: Mutex<Option<HashMap<usize, Buffer>>> = Mutex::new(None);
+static BUFFERS: Mutex<Option<QuickMap<usize, Buffer>>> = Mutex::new(None);
 static VERTEX_BUFFERS: Mutex<Option<Buffers>> = Mutex::new(None);
 
 type Map = unsafe extern "system" fn(
@@ -99,6 +101,14 @@ pub unsafe fn bound(context: &ID3D11DeviceContext) -> Constants {
     })
 }
 
+/// The camera for the next draw, as the address of its buffer and the number of writes to that.
+pub unsafe fn bound_camera(context: &ID3D11DeviceContext) -> Option<(usize, u64)> {
+    let mut buffer: [Option<ID3D11Buffer>; 1] = Default::default();
+    unsafe { context.VSGetConstantBuffers(0, Some(&mut buffer)) };
+    let address = buffer[0].as_ref()?.as_raw() as usize;
+    with(|buffers| Some((address, buffers.get(&address)?.version)))
+}
+
 pub fn with_vertex_buffers<R>(action: impl FnOnce(&mut Buffers) -> R) -> R {
     let mut buffers = VERTEX_BUFFERS
         .lock()
@@ -106,7 +116,7 @@ pub fn with_vertex_buffers<R>(action: impl FnOnce(&mut Buffers) -> R) -> R {
     action(buffers.get_or_insert_default())
 }
 
-fn with<R>(action: impl FnOnce(&mut HashMap<usize, Buffer>) -> R) -> R {
+fn with<R>(action: impl FnOnce(&mut QuickMap<usize, Buffer>) -> R) -> R {
     let mut buffers = BUFFERS.lock().unwrap_or_else(PoisonError::into_inner);
     action(buffers.get_or_insert_default())
 }
@@ -126,13 +136,15 @@ unsafe fn small(resource: *mut c_void) -> Option<usize> {
     (constants && size <= size_of::<Block>()).then_some(size)
 }
 
-fn entry(buffers: &mut HashMap<usize, Buffer>, resource: *mut c_void, size: usize) -> &mut Buffer {
+fn entry(buffers: &mut QuickMap<usize, Buffer>, resource: *mut c_void, size: usize) -> &mut Buffer {
     let buffer = buffers.entry(resource as usize).or_insert_with(|| Buffer {
         content: Box::new(Block::ZERO),
+        version: 0,
         size,
         mapped: None,
     });
     buffer.size = size;
+    buffer.version += 1;
     buffer
 }
 

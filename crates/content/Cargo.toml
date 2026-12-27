@@ -10,9 +10,7 @@ acvk-renderer = { path = "../renderer" }
 acvk-state = { path = "../state" }
 glam.workspace = true
 meshopt.workspace = true
+png.workspace = true
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-png.workspace = true

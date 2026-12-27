@@ -29,6 +29,8 @@ struct Game {
     loading: Receiver<Watcher>,
     watcher: Option<Watcher>,
     telemetry: Telemetry,
+    /// That of the last draw on the screen which the watcher has got, see `constants::bound_camera`.
+    camera: Option<(usize, u64)>,
     /// The frame that is done.
     finished: Option<u32>,
     latest: Option<State>,
@@ -84,6 +86,7 @@ pub fn start() {
         loading,
         watcher: None,
         telemetry: Telemetry::default(),
+        camera: None,
         finished: None,
         latest: None,
     });
@@ -97,13 +100,15 @@ pub fn is_active() -> bool {
 
 /// The cars of the session. Without any, there is never a state, and the game keeps its own picture.
 fn cars() -> Vec<Look> {
-    let read = || -> Option<Vec<Look>> {
-        let path = documents()?.join("Assetto Corsa\\cfg\\race.ini");
-        let race = std::fs::read(&path);
-        let race = race.map_err(|error| log!("game: {}: {error}", path.display()));
-        Some(session::cars(&String::from_utf8_lossy(&race.ok()?)))
-    };
-    read().unwrap_or_default()
+    race().map_or_else(Vec::new, |race| session::cars(&race))
+}
+
+/// The file that tells the game what to start.
+pub fn race() -> Option<String> {
+    let path = documents()?.join("Assetto Corsa\\cfg\\race.ini");
+    let race = std::fs::read(&path);
+    let race = race.map_err(|error| log!("game: {}: {error}", path.display()));
+    Some(String::from_utf8_lossy(&race.ok()?).into_owned())
 }
 
 fn documents() -> Option<PathBuf> {
@@ -160,9 +165,23 @@ pub unsafe fn on_draw(context: &ID3D11DeviceContext, indices: u32, on_screen: bo
         let Some((buffer, bytes)) = (unsafe { vertices(context) }) else {
             return;
         };
+        let mesh = MeshSize { indices, bytes };
+        // Most draws are those of the track, all with one camera.
+        if !watcher.knows(&mesh) {
+            if !on_screen {
+                return;
+            }
+            let camera = unsafe { constants::bound_camera(context) };
+            let last = std::mem::replace(&mut game.camera, camera);
+            if camera.is_some() && camera == last {
+                return watcher.draw_other();
+            }
+        } else if on_screen {
+            game.camera = unsafe { constants::bound_camera(context) };
+        }
         watcher.draw(&Draw {
             on_screen,
-            mesh: MeshSize { indices, bytes },
+            mesh,
             buffer,
             constants: unsafe { constants::bound(context) },
         });
@@ -188,6 +207,7 @@ pub fn finish(frame: u32) {
         let Some(watcher) = &mut game.watcher else {
             return;
         };
+        game.camera = None;
         let hints = game.telemetry.hints();
         let state = constants::with_vertex_buffers(|b| watcher.finish(frame, b, &hints));
         // The camera alone is not enough: there it is while the game still loads.

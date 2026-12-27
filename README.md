@@ -16,9 +16,8 @@ app, and in AC 1.16.4 with CSP 0.2.11 and without CSP (see `docs/real-ac.md`). T
 - AC's scene draws are dropped. Its UI draws and `Present` are kept.
 - The renderer uses its own Vulkan device. Its image reaches D3D11 through a shared texture
   (`VK_KHR_external_memory_win32`) and is copied to the backbuffer before AC draws its UI.
-  D3D11 must allocate the texture and Vulkan import it (D-012); this runs on lavapipe with CPU
-  waits. Source-checked: Proton 11's Wine and DXVK have code to replace those waits with a
-  shared fence or keyed mutex.
+  D3D11 must allocate the texture and Vulkan import it (D-012). The two GPU queues wait for each other with a
+  shared fence. On lavapipe, which has none, the CPU waits.
 - Fallback: DXVK's own device through `IDXGIVkInteropDevice`. This limits us to the Vulkan
   extensions and features that DXVK enabled. DXVK does not enable ray tracing.
 - Car, wheel and camera transforms come from the constant buffers of the game's own draws. If the
@@ -126,9 +125,10 @@ Environment variables for the hook DLL:
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
 | `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. Default: none of them. If AC loaded the DLL as `dinput8.dll`: `layers=ui` with CSP, and `ui-blend=required,depth=bound` without. |
-| `ACVK_SOURCE`      | `memory`: the state comes from shared memory. `draws`: from the game's own draws. Default: `draws` in AC without CSP, else `memory`. |
+| `ACVK_SOURCE`      | `memory`: the state comes from shared memory. `draws`: from the game's own draws. Default: `memory` with CSP and outside of AC. In AC without CSP, what the game itself has in its memory, or `draws` if it is not version 1.16.4. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw, with its mesh and constants. `@FILE` traces the next frame each time that this file appears, and deletes it. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_TIMES`  | `1`: logs the frames per second and the longest frame, every 5 seconds. |
+| `ACVK_HOOK_PICTURE` | A path: the next frame is written there as a BMP file whenever there is none. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 
 | Crate      | Purpose                                                              |

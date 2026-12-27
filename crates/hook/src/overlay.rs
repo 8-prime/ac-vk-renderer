@@ -12,6 +12,7 @@ use crate::log;
 use crate::scene::{self, Coming, Scene};
 use crate::share::{self, Format};
 use crate::slots::Slots;
+use crate::times::{self, Part};
 
 /// Off after an error, so that the app goes on without us.
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -102,8 +103,9 @@ pub fn advance(
 }
 
 /// Replaces the content of the backbuffer, without touching the state of the app's context.
-/// `frame` counts from zero.
-pub fn draw(context: &ID3D11DeviceContext, backbuffer: &ID3D11Texture2D, frame: u32) {
+/// `frame` counts from zero. Returns whether our picture is there.
+pub fn draw(context: &ID3D11DeviceContext, backbuffer: &ID3D11Texture2D, frame: u32) -> bool {
+    let mut drawn = false;
     if enabled() {
         with_overlay(frame, |overlay| {
             let format = format(backbuffer)?;
@@ -111,11 +113,36 @@ pub fn draw(context: &ID3D11DeviceContext, backbuffer: &ID3D11Texture2D, frame: 
             let size = (size.Width, size.Height);
             match overlay {
                 Some(overlay) if overlay.context == *context && overlay.format == format => {
-                    overlay.draw(backbuffer, size, frame)
+                    times::measure(Part::Work, || overlay.draw(backbuffer, size, frame))?;
+                    drawn = true;
+                    Ok(())
                 }
                 // `advance` sees to it after this frame.
                 _ => Ok(()),
             }
+        });
+    }
+    drawn
+}
+
+/// To be called when a frame has been presented.
+pub fn presented(frame: u32) {
+    if enabled() {
+        with_overlay(frame, |overlay| {
+            let target = overlay.as_mut().and_then(|overlay| overlay.target.as_mut());
+            if let Some(target) = target {
+                times::measure(Part::Wait, || target.slots.keep_up())?;
+            }
+            if times::wanted()
+                && let Some(Overlay {
+                    picture: Picture::Scene(scene),
+                    ..
+                }) = overlay
+                && let Some(passes) = scene.times()
+            {
+                times::add_passes(passes);
+            }
+            Ok(())
         });
     }
 }

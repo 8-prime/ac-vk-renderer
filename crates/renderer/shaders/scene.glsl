@@ -122,12 +122,22 @@ struct Object {
     uint mesh;
     // See the constants below.
     uint flags;
+    // The light that it gives off, for `unpacked`.
+    uint glow;
 };
+
+// Three numbers with 9 bits each and the exponent that they share.
+vec3 unpacked(uint glow) {
+    uvec3 parts = uvec3(glow, glow >> 9, glow >> 18) & 511;
+    return vec3(parts) * exp2(float(glow >> 27) - 24.0);
+}
 
 // It is not seen, but throws shadows.
 const uint HIDDEN = 1;
 // The first of one flag for each kind of lamp's glass: whether it shines.
 const uint LENS_ON = 2;
+// It is in the shade of a car, but somebody has to read it.
+const uint INSIDE = 64;
 
 // The vertex shaders pass a material on together with the flags for the lamps' glass, above so many bits.
 const uint MATERIAL_BITS = 27;
@@ -252,6 +262,8 @@ layout(buffer_reference, std430) readonly buffer Frame {
     vec4 ground;
     // The loss of light in haze per metre, and 1 / the height over which haze thins out.
     vec4 haze;
+    // The light of a cloud, and the part of the sky that they cover.
+    vec4 clouds;
     // Its velocity, and the time in w.
     vec4 wind;
     vec4 wind_before;

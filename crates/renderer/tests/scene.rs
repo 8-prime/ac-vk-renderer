@@ -55,6 +55,7 @@ fn mesh(data: &mut ModelData, node: usize, material: Material) {
         .last()
         .map_or(0, |m| m.first_index + m.index_count);
     data.meshes.push(Mesh {
+        hidden: false,
         node,
         material: data.materials.len(),
         first_index,
@@ -213,6 +214,7 @@ fn draws_all_features() {
         transforms: &transforms,
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     };
     let picture = offscreen.render(&camera(), &light(), &[instance]);
     let again = offscreen.render(&camera(), &light(), &[instance]);
@@ -243,6 +245,7 @@ fn light_shadow_and_transforms_are_right() {
         transforms,
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     };
     // The sun is at the left, at 45 degrees: the shadow of the cube falls to its right.
     let light = Light {
@@ -336,6 +339,7 @@ fn normal_maps_follow_the_texture() {
                     transforms: &model.transforms(),
                     fixed: true,
                     lenses: Lenses::ALL,
+                    show: Default::default(),
                 };
                 let picture = offscreen.render(&camera, &light, &[instance]);
                 let at = |angle: f32| {
@@ -405,6 +409,7 @@ fn constant_uv_shows_the_texture() {
         transforms: &model.transforms(),
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     };
     let camera = Camera::look_at(Vec3::Z * 3., Vec3::ZERO, 0.4);
     let picture = offscreen.render(&camera, &Light::default(), &[instance]);
@@ -461,6 +466,7 @@ fn edges_are_smooth() {
             transforms: &model.transforms(),
             fixed: true,
             lenses: Lenses::ALL,
+            show: Default::default(),
         };
         let picture = offscreen.render(&camera, &light, &[instance]);
         // The background is red, and both surfaces have less red and more green.
@@ -509,6 +515,7 @@ fn normals_are_those_of_the_world() {
         transforms: &model.transforms(),
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     };
     for normal in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
         let camera = Camera {

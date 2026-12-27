@@ -23,6 +23,7 @@ fn model(material: Material) -> ModelData<'static> {
 
 fn finish(data: &mut ModelData) {
     data.meshes.push(Mesh {
+        hidden: false,
         node: 0,
         material: 0,
         first_index: 0,
@@ -92,6 +93,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         transforms: HERE,
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     }
 }
 

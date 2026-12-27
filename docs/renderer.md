@@ -26,7 +26,7 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 
 - **Frame** (`renderer.rs`, `view.rs`): `SceneView` has everything for one picture of the scene, and draws it
   as linear light. The camera has one, and the captured cubes share a small one.
-- **Light** (`atmosphere.rs`, `light.glsl`): the place of the sun and the amount of haze give the colours of sun,
+- **Light** (`atmosphere.rs`, `light.glsl`): the place of the sun, the haze and the clouds give the colours of sun,
   sky, ambient light and haze, by one model of air. It runs on the CPU when the sun has moved by 0.1
   degrees, in a thread, as that takes tens of milliseconds. After a jump of the sun, the frame waits for it.
 - **Exposure** follows from the place of the sun and the lamps around the camera, not from the picture. So it needs no earlier frame.
@@ -144,7 +144,7 @@ light apart, which shows what part is wrong. Good to know:
 - A reflection is seen from the closest places, not from the surface, so near things are out of place in it.
 - In the shade of a car with a high sun, the road is still brighter than in a path tracer (6 % and 2 % of the lit road).
 - Under a high sun, grass seen against the light is up to 1.6 times too bright on the screen.
-- The sky has no clouds.
+- Clouds are a flat layer: they throw no moving shadows on the ground, but dim the sun for all of the track.
 - By day and at dusk, lamps throw no shadows. At night, only four do.
 - Lamps give no bounced light but a small constant part.
 - What the water mirrors is seen through glass in front of it as if the glass was not there.

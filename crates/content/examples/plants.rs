@@ -27,6 +27,7 @@ fn ground() -> ModelData<'static> {
         ],
         indices: vec![0, 1, 2, 0, 2, 3],
         meshes: vec![Mesh {
+            hidden: false,
             node: 0,
             material: 0,
             first_index: 0,
@@ -131,6 +132,7 @@ fn main() -> Result<()> {
             transforms: &transforms,
             fixed: true,
             lenses: Lenses::ALL,
+            show: Default::default(),
         })
         .collect();
     let image = Image::new(

@@ -13,8 +13,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, GUID, HRESULT, IUnknown, Interface, Result, w};
 
+use crate::times::{self, Part};
 use crate::vtable::{Original, outermost};
-use crate::{context, log};
+use crate::{context, log, overlay, picture};
 
 type Present = unsafe extern "system" fn(*mut c_void, u32, DXGI_PRESENT) -> HRESULT;
 type Present1 = unsafe extern "system" fn(
@@ -135,7 +136,9 @@ unsafe extern "system" fn present(
     outermost(
         || {
             unsafe { on_present("Present", this, interval, flags) };
-            original()
+            let result = times::measure(Part::Present, original);
+            after_present(flags);
+            result
         },
         original,
     )
@@ -151,7 +154,9 @@ unsafe extern "system" fn present1(
     outermost(
         || {
             unsafe { on_present("Present1", this, interval, flags) };
-            original()
+            let result = times::measure(Part::Present, original);
+            after_present(flags);
+            result
         },
         original,
     )
@@ -222,10 +227,19 @@ unsafe fn on_present(function: &str, this: *mut c_void, interval: u32, flags: DX
             log!("  no details: {error}");
         }
     }
-    if let Err(error) = unsafe { swapchain.GetBuffer(0) }
-        .and_then(|backbuffer| context::end_frame(&backbuffer, (number - 1) as u32))
-    {
+    let result = unsafe { swapchain.GetBuffer(0) }.and_then(|backbuffer| {
+        context::end_frame(&backbuffer, (number - 1) as u32)?;
+        picture::keep(&backbuffer, number);
+        Ok(())
+    });
+    if let Err(error) = result {
         log!("{function} {number}: {error}");
+    }
+}
+
+fn after_present(flags: DXGI_PRESENT) {
+    if !flags.contains(DXGI_PRESENT_TEST) {
+        overlay::presented((presents() - 1) as u32);
     }
 }
 

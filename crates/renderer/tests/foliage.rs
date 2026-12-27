@@ -31,6 +31,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         transforms: HERE,
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     }
 }
 
@@ -176,6 +177,7 @@ fn meadow() -> ModelData<'static> {
             data.vertices.push(vertex(place, normal));
         }
         data.meshes.push(Mesh {
+            hidden: false,
             node: 0,
             material: 0,
             first_index: data.indices.len() as u32,
@@ -326,6 +328,7 @@ fn wind_moves_the_tips() {
         }
     }
     data.meshes.push(Mesh {
+        hidden: false,
         node: 0,
         material: 0,
         first_index: 0,

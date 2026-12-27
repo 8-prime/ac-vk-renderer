@@ -54,6 +54,7 @@ fn model(material: Material) -> ModelData<'static> {
 
 fn mesh(data: &mut ModelData, (first_index, index_count): (u32, u32), lods: Vec<Lod>) {
     data.meshes.push(Mesh {
+        hidden: false,
         node: 0,
         material: 0,
         first_index,
@@ -103,6 +104,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
         transforms: HERE,
         fixed: true,
         lenses: Lenses::ALL,
+        show: Default::default(),
     }
 }
 

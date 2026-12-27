@@ -1085,7 +1085,7 @@ impl SceneView {
             land: sky.land().map(|part| part.extend(0.0)),
             ground: sky.ground.extend(0.0),
             haze: match light.sky {
-                Sky::Clear { haze } => haze_loss(haze).extend(1e-3 / HAZE_HEIGHT),
+                Sky::Real { haze, .. } => haze_loss(haze).extend(1e-3 / HAZE_HEIGHT),
                 Sky::Even(_) => Vec4::ZERO,
             },
             wind,
@@ -1101,6 +1101,7 @@ impl SceneView {
             glow: self.settings.glow,
             lamp_count: self.lamps.lamps.len() as u32,
             // Cubes are so coarse that they would turn stars into large spots.
+            clouds: sky.clouds,
             stars: if lighting.sun_disc { sky.stars } else { 0.0 },
             blockers: objects.blockers,
             buffers,

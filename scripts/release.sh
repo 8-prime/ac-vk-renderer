@@ -61,7 +61,7 @@ printf '%s\n%s\n' "$name" "$commit" >"$package/VERSION"
 # Muretto knows the DLL by the text "acvk-hook" in it, and may start the game without CSP if "needs_csp" is false.
 cp "target/$windows/release/acvk_hook.dll" "$game/acvk/"
 grep -q acvk-hook "$game/acvk/acvk_hook.dll" || { echo "acvk_hook.dll lacks its name" >&2; exit 1; }
-printf '{"interface": 1, "version": "%s", "commit": "%s", "needs_csp": false}\n' "$name" "$commit" >"$game/acvk/package.json"
+printf '{"interface": 1, "version": "%s", "commit": "%s", "needs_csp": false, "online": true, "night": true}\n' "$name" "$commit" >"$game/acvk/package.json"
 for file in manifest.ini AcvkState.lua; do
     cp "crates/hook/lua/AcvkState/$file" "$game/apps/lua/AcvkState/"
 done

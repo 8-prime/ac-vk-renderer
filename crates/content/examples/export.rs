@@ -484,7 +484,7 @@ fn main() -> Result<()> {
     }
 
     // Blender's axes are x, -z and y. Its pictures start at the lower left.
-    let sky = SkyLight::clear(sun, HAZE);
+    let sky = SkyLight::new(sun, HAZE, 0.0);
     let mut picture = Vec::with_capacity(SKY.0 * SKY.1 * 4);
     for y in 0..SKY.1 {
         let (up, level) =

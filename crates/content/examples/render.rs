@@ -57,8 +57,14 @@ fn main() -> Result<()> {
             "--heading" => heading = value.parse()?,
             "--sun" => light.sun_direction = vector(&value)?,
             "--haze" => {
-                light.sky = Sky::Clear {
-                    haze: value.parse()?,
+                if let Sky::Real { haze, .. } = &mut light.sky {
+                    *haze = value.parse()?;
+                }
+            }
+            // From 0 to 1.
+            "--clouds" => {
+                if let Sky::Real { clouds, .. } = &mut light.sky {
+                    *clouds = value.parse()?;
                 }
             }
             "--exposure" => light.exposure = value.parse()?,
@@ -159,6 +165,7 @@ fn main() -> Result<()> {
         transforms: &transforms,
         fixed: false,
         lenses: lenses(lit("car"), lit("brake")),
+        show: Default::default(),
     }));
 
     let image = Image::new(

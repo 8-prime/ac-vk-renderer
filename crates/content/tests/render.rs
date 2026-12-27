@@ -42,6 +42,7 @@ fn still<'a>(model: &'a Model, transforms: &'a [Mat4]) -> Instance<'a> {
         transforms,
         fixed: false,
         lenses: Lenses::ALL,
+        show: Default::default(),
     }
 }
 
@@ -191,6 +192,7 @@ fn car_on_track() {
         transforms: &transforms,
         fixed: false,
         lenses: Lenses::ALL,
+        show: Default::default(),
     };
     let empty = ground.instances(false);
     let full: Vec<_> = empty.iter().copied().chain([car]).collect();
@@ -305,6 +307,8 @@ fn the_state_places_car_and_camera() {
         sun: [0.; 3],
         wetness: 0.,
         lights: 0,
+        poses: Vec::new(),
+        weather: None,
     };
     let view = world.view(&state);
     let (camera, light) = (view.camera, view.light);
@@ -316,6 +320,7 @@ fn the_state_places_car_and_camera() {
             transforms,
             fixed: false,
             lenses: Lenses::ALL,
+            show: Default::default(),
         };
         let instances: Vec<_> = ground.instances(false).into_iter().chain([car]).collect();
         offscreen.render(&camera, &light, &instances)

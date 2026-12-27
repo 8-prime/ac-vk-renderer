@@ -71,6 +71,7 @@ pub(crate) struct Item {
     /// The pipeline that draws it, as in `frame::BUCKETS`.
     pub bucket: usize,
     pub bounds: Bounds,
+    pub hidden: bool,
 }
 
 /// A box around a mesh, in the space of its node.
@@ -172,6 +173,7 @@ impl Model {
                     Surface::Blend => BLEND,
                 },
                 bounds,
+                hidden: mesh.hidden,
             });
         }
         if !data.foliage.is_empty() {
@@ -203,6 +205,7 @@ impl Model {
                     node: foliage.node,
                     bucket: FOLIAGE,
                     bounds,
+                    hidden: false,
                 });
             }
         }
@@ -306,7 +309,9 @@ fn to_world(nodes: &[Node], root: &Mat4, transforms: impl Iterator<Item = Mat4>)
 fn body_box(nodes: &[Node], items: &[Item]) -> Option<(Vec3, Vec3)> {
     let to_model = to_world(nodes, &Mat4::IDENTITY, nodes.iter().map(|n| n.transform));
     let start = (Vec3::MAX, Vec3::MIN);
-    let solid = items.iter().filter(|item| item.bucket != BLEND);
+    let solid = items
+        .iter()
+        .filter(|item| item.bucket != BLEND && !item.hidden);
     let (low, high) = solid.fold(start, |(low, high), item| {
         let Bounds { center, half_size } = item.bounds.transformed(&to_model[item.node]);
         (low.min(center - half_size), high.max(center + half_size))

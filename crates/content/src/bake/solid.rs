@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-use acvk_renderer::scene::{FoliageKind, Material, ModelData, Surface};
+use acvk_renderer::scene::{FoliageKind, Material, Mesh, ModelData, Surface};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use super::bvh::{Hit, Tree, Triangle};
@@ -94,16 +94,16 @@ pub fn small_textures(model: &ModelData) -> Vec<Option<Arc<Small>>> {
 impl Builder {
     /// Adds a model at some places. Clear and blended things are left out, and grass.
     pub fn add(&mut self, model: &ModelData, roots: &[Mat4]) {
-        self.add_some(model, &small_textures(model), roots, |_| true);
+        self.add_some(model, &small_textures(model), roots, |mesh| !mesh.hidden);
     }
 
-    /// Only what belongs to some of the nodes. `small` is from `small_textures`.
+    /// Only some of the meshes. `small` is from `small_textures`.
     pub fn add_some(
         &mut self,
         model: &ModelData,
         small: &[Option<Arc<Small>>],
         roots: &[Mat4],
-        used: impl Fn(usize) -> bool,
+        used: impl Fn(&Mesh) -> bool,
     ) {
         let first_paint = self.paints.len() as u32;
         let paints = model.materials.iter().map(|m| Paint::new(m, small));
@@ -124,12 +124,11 @@ impl Builder {
         model: &ModelData,
         nodes: &[Mat4],
         first_paint: u32,
-        used: impl Fn(usize) -> bool,
+        used: impl Fn(&Mesh) -> bool,
     ) {
         for mesh in &model.meshes {
             let near = mesh.distances.0 <= DISTANCE && DISTANCE < mesh.distances.1;
-            if !near || !used(mesh.node) || model.materials[mesh.material].surface == Surface::Blend
-            {
+            if !near || !used(mesh) || model.materials[mesh.material].surface == Surface::Blend {
                 continue;
             }
             let lod = mesh.lods.iter().rev().find(|lod| lod.error <= ERROR);

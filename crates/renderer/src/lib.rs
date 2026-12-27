@@ -29,7 +29,7 @@ pub use ash;
 pub use commands::Commands;
 pub use culling::{Counts, Statistics};
 pub use device::{Adapter, Device, DeviceOptions};
-pub use frame::Instance;
+pub use frame::{Instance, Part, Show};
 pub use glam;
 pub use image::{Image, ImageDesc, Memory};
 pub use model::Model;

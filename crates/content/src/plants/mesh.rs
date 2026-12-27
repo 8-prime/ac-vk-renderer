@@ -134,6 +134,7 @@ fn bark(model: &mut ModelData, branches: &[Branch], shape: &Shape) {
     }
     let full = lods.remove(0);
     model.meshes.push(Mesh {
+        hidden: false,
         node: 0,
         material: 0,
         first_index: full.first_index,

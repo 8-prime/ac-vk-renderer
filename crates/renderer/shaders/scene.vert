@@ -20,6 +20,7 @@ layout(location = 5) out vec4 out_tint;
 // Where the point is in the picture, and where it was in the last frame. x, y and w of the clip space.
 layout(location = 6) out vec3 out_now;
 layout(location = 7) out vec3 out_before;
+layout(location = 8) flat out uvec2 out_glow;
 
 // The passes after the first one test for the same depth.
 invariant gl_Position;
@@ -37,6 +38,7 @@ void main() {
     out_normal = transform_vector(to_world, normal);
     out_tangent = transform_vector(to_world, tangent);
     out_uv = uv;
+    out_glow = uvec2(object.glow, object.flags);
     out_material = frame.meshes.at[object.mesh].material | object.flags / LENS_ON << MATERIAL_BITS;
     out_now = vec3(0.0, 0.0, 1.0);
     out_before = out_now;
