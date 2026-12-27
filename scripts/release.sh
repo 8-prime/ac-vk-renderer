@@ -53,6 +53,7 @@ for directory in "$package/assets" "$game/acvk/assets"; do
         cp "$assets/$file" "$directory/"
     done
 done
+scripts/check-relocations.py "$package"/*.{dll,exe}
 printf '%s\n%s\n' "$name" "$commit" >"$package/VERSION"
 
 # Muretto installs this one. Paths and package.json are an agreement with it: raise "interface" when they,

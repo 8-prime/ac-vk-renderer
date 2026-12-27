@@ -47,6 +47,10 @@ older Muretto could not start a newer package.
 If something fails, also a panic while the scene is loaded or drawn, the DLL writes the reason to its log and
 leaves the game its own picture.
 
+Do not link it with the mingw-w64 of Ubuntu 24.04 (binutils 2.41.90): it writes 32-bit base relocations for the
+offsets of thread-local variables, and the game crashes at our first hook, as with v0.1.0-pre.2.
+`scripts/check-relocations.py` finds them, and `scripts/release.sh` runs it.
+
 ## Track layouts
 
 A track with layouts has a `models_<layout>.ini` for each instead of `models.ini`. The game requires it. The other
