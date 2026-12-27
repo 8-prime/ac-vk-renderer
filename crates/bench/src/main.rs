@@ -13,7 +13,7 @@ use acvk_renderer::ash::vk;
 use acvk_renderer::{
     Commands, Device, DeviceOptions, Image, ImageDesc, Occlusion, SceneRenderer, Settings,
 };
-use acvk_state::{Camera, HEADLIGHTS, State, TRACK_LIGHTS, VERSION};
+use acvk_state::{Camera, Car, HEADLIGHTS, PRESENT, State, TRACK_LIGHTS};
 use glam::{Mat4, Vec3};
 
 const HELP: &str = "\
@@ -237,8 +237,6 @@ fn state(
         View::Cockpit => (Vec3::new(0.33, 1.12, -0.25), Vec3::new(0.3, 1., 2.), 60.),
     };
     State {
-        version: VERSION,
-        sequence: 0,
         frame: frame as u32,
         time: frame as f32 / 60.0,
         camera: Camera {
@@ -247,18 +245,18 @@ fn state(
             up: [0., 1., 0.],
             fov: fov.to_radians(),
         },
-        car: world.parked_car(body),
+        focused: Some(0),
+        cars: vec![Car {
+            flags: PRESENT | if conditions.night { HEADLIGHTS } else { 0 },
+            ..world.parked_car(body)
+        }],
         sun: if conditions.night {
             [0.3, -0.4, 0.5]
         } else {
             [0.0; 3]
         },
         wetness: conditions.wetness,
-        lights: if conditions.night {
-            HEADLIGHTS | TRACK_LIGHTS
-        } else {
-            0
-        },
+        lights: if conditions.night { TRACK_LIGHTS } else { 0 },
     }
 }
 

@@ -282,20 +282,26 @@ impl World {
             (body * hub).to_cols_array()
         });
         Car {
+            flags: acvk_state::PRESENT,
             body: body.to_cols_array(),
             wheels,
-            rolled: [0.0; 4],
+            ..Car::EMPTY
         }
     }
 
+    /// Without a car if the state has none.
     pub fn view(&mut self, state: &State) -> View<'_> {
         let matrix = |transform: &Transform| Mat4::from_cols_array(transform);
-        let body = matrix(&state.car.body);
+        let focused = state.focused.and_then(|focused| state.cars.get(focused));
+        let car = focused
+            .filter(|car| car.is_present())
+            .unwrap_or(&Car::EMPTY);
+        let body = matrix(&car.body);
         let from_world = body.inverse();
         for (i, wheel) in self.wheels.iter().enumerate() {
             // These nodes are children of the root, which does not move them.
-            let hub = from_world * matrix(&state.car.wheels[i]);
-            let rolling = hub * Mat4::from_rotation_x(state.car.rolled[i]);
+            let hub = from_world * matrix(&car.wheels[i]);
+            let rolling = hub * Mat4::from_rotation_x(car.rolled[i]);
             for node in &wheel.hub {
                 self.car_transforms[*node] = hub;
             }
@@ -303,20 +309,22 @@ impl World {
                 self.car_transforms[*node] = rolling;
             }
         }
-        let on = |light: u32| state.lights & light != 0;
+        let on = |light: u32| car.flags & light != 0;
         let (headlights, brakes) = (on(acvk_state::HEADLIGHTS), on(acvk_state::BRAKE_LIGHTS));
-        let track_lights = on(acvk_state::TRACK_LIGHTS);
+        let track_lights = state.lights & acvk_state::TRACK_LIGHTS != 0;
         let mut lamps = self.car_lamps.lamps(&body, headlights, brakes);
         if track_lights {
             lamps.extend_from_slice(self.track.lamps());
         }
         let mut instances = self.track.instances(track_lights);
-        instances.push(Instance {
-            model: &self.car,
-            root: body,
-            transforms: &self.car_transforms,
-            fixed: false,
-        });
+        if car.is_present() {
+            instances.push(Instance {
+                model: &self.car,
+                root: body,
+                transforms: &self.car_transforms,
+                fixed: false,
+            });
+        }
         let camera = &state.camera;
         View {
             camera: Camera {

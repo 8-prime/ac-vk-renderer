@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use acvk_state::{Look, Name};
+
 pub const USAGE: &str = "\
 usage: acvk-test-app [options]
   --frames N              exit after N frames (default: run until closed)
@@ -19,7 +21,39 @@ usage: acvk-test-app [options]
   --sun X,Y,Z             where the sun is, with --drive; below the horizon it is night
   --wet W                 how wet the track is, from 0 to 1, with --drive
   --lights LIST           lamps that are on, with --drive: any of car,brake,track
+  --car ID[/SKIN][@FIRST-LAST]
+                          a car, with --drive, and the frames in which it is there; may be
+                          repeated. The first one drives and has the camera, the others follow
+                          (default: abarth500/0_white_scorpion)
   --hold MS               keep the last frame on screen for MS before exiting";
+
+/// A car of `--drive`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarOption {
+    pub look: Look,
+    /// The frames in which it is there, inclusive.
+    pub frames: (u32, u32),
+}
+
+impl CarOption {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let (look, frames) = match text.split_once('@') {
+            Some((look, frames)) => (look, ranges(frames)?[0]),
+            None => (text, (0, u32::MAX)),
+        };
+        let (id, skin) = look.split_once('/').unwrap_or((look, ""));
+        let name = |text| Name::new(text).ok_or(format!("bad name: {text}"));
+        Ok(Self {
+            look: Look {
+                id: name(id)?,
+                skin: name(skin)?,
+            },
+            frames,
+        })
+    }
+}
+
+pub const DEFAULT_CAR: &str = "abarth500/0_white_scorpion";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
@@ -37,7 +71,10 @@ pub struct Options {
     /// As in `acvk_state::State`, like the next two.
     pub sun: [f32; 3],
     pub wetness: f32,
-    pub lights: u32,
+    pub track_lights: u32,
+    /// Flags of all cars.
+    pub car_lights: u32,
+    pub cars: Vec<CarOption>,
     pub hold_ms: u64,
 }
 
@@ -56,7 +93,9 @@ impl Options {
             drive: false,
             sun: [0.0; 3],
             wetness: 0.0,
-            lights: 0,
+            track_lights: 0,
+            car_lights: 0,
+            cars: Vec::new(),
             hold_ms: 0,
         };
         let mut args = args.into_iter();
@@ -89,17 +128,24 @@ impl Options {
                 "--wet" => options.wetness = decimal(&value()?)?,
                 "--lights" => {
                     for name in value()?.split(',') {
-                        options.lights |= match name {
-                            "car" => acvk_state::HEADLIGHTS,
-                            "brake" => acvk_state::BRAKE_LIGHTS,
-                            "track" => acvk_state::TRACK_LIGHTS,
+                        match name {
+                            "car" => options.car_lights |= acvk_state::HEADLIGHTS,
+                            "brake" => options.car_lights |= acvk_state::BRAKE_LIGHTS,
+                            "track" => options.track_lights |= acvk_state::TRACK_LIGHTS,
                             _ => return Err(format!("unknown lamps: {name}")),
-                        };
+                        }
                     }
                 }
+                "--car" => options.cars.push(CarOption::parse(&value()?)?),
                 "--hold" => options.hold_ms = number(&value()?)?.into(),
                 _ => return Err(format!("unknown option: {name}")),
             }
+        }
+        if options.cars.is_empty() {
+            options.cars.push(CarOption::parse(DEFAULT_CAR)?);
+        }
+        if options.cars.len() > acvk_state::MAX_CARS {
+            return Err("too many cars".into());
         }
         if options.frames == Some(0) {
             return Err("--frames must be at least 1".into());
@@ -194,7 +240,21 @@ mod tests {
     fn parses_the_conditions() {
         let options = parse("--drive --sun 0.1,-0.5,0.2 --wet 0.8 --lights car,track").unwrap();
         assert_eq!(options.sun, [0.1, -0.5, 0.2]);
-        assert_eq!((options.wetness, options.lights), (0.8, 5));
+        assert_eq!((options.wetness, options.track_lights), (0.8, 1));
+        assert_eq!(options.car_lights, acvk_state::HEADLIGHTS);
+    }
+
+    #[test]
+    fn parses_cars() {
+        let default = parse("--drive").unwrap().cars;
+        assert_eq!(default.len(), 1);
+        assert_eq!(default[0].look.id.as_str(), Some("abarth500"));
+        let cars = parse("--car a/b --car c@5-9").unwrap().cars;
+        assert_eq!(cars[0].look.skin.as_str(), Some("b"));
+        assert_eq!(cars[0].frames, (0, u32::MAX));
+        assert_eq!(cars[1].look.id.as_str(), Some("c"));
+        assert_eq!(cars[1].look.skin, Name::EMPTY);
+        assert_eq!(cars[1].frames, (5, 9));
     }
 
     #[test]
@@ -211,6 +271,7 @@ mod tests {
             "--sun 1,2",
             "--wet nan",
             "--lights moon",
+            "--car a@9-5",
         ] {
             assert!(parse(args).is_err(), "{args}");
         }

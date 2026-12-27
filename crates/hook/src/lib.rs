@@ -21,6 +21,8 @@ pub mod share;
 #[cfg(windows)]
 mod slots;
 #[cfg(windows)]
+mod source;
+#[cfg(windows)]
 mod swapchain;
 #[cfg(windows)]
 mod vtable;

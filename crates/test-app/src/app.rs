@@ -45,8 +45,8 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
             state.write(&acvk_state::State {
                 sun: options.sun,
                 wetness: options.wetness,
-                lights: options.lights,
-                ..drive::state(frame)
+                lights: options.track_lights,
+                ..drive::state_with(frame, &options.cars, options.car_lights)
             });
         }
         let scene = content::scene(frame, size);

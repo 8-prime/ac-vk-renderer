@@ -11,6 +11,8 @@ use windows::core::{Error, HSTRING, Result};
 
 use crate::{NAME, State, WORDS, load, store};
 
+const SIZE: usize = WORDS * 4;
+
 struct Mapping {
     handle: HANDLE,
     view: MEMORY_MAPPED_VIEW_ADDRESS,
@@ -23,7 +25,7 @@ impl Mapping {
     /// Takes over the handle.
     fn new(handle: HANDLE, access: FILE_MAP) -> Result<Self> {
         // Fails if the mapping is smaller than this.
-        let view = unsafe { MapViewOfFile(handle, access, 0, 0, size_of::<State>()) };
+        let view = unsafe { MapViewOfFile(handle, access, 0, 0, SIZE) };
         if view.Value.is_null() {
             let error = Error::from_thread();
             let _ = unsafe { CloseHandle(handle) };
@@ -58,7 +60,7 @@ impl Writer {
                 None,
                 PAGE_READWRITE,
                 0,
-                size_of::<State>() as u32,
+                SIZE as u32,
                 &HSTRING::from(NAME),
             )?
         };

@@ -2,15 +2,15 @@
 
 use std::env;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Once, OnceLock};
 use std::time::Instant;
 
 use acvk_content::world::World;
 use acvk_renderer::ash::vk;
 use acvk_renderer::{Device, Image, Result, SceneRenderer, Settings};
-use acvk_state::{Reader, State};
+use acvk_state::State;
 
-use crate::log;
+use crate::{log, source};
 
 struct Config {
     track: PathBuf,
@@ -21,13 +21,6 @@ struct Config {
 
 /// Set if the scene is what we show.
 static CONFIG: OnceLock<Config> = OnceLock::new();
-/// Set as soon as the app has written a state.
-static SOURCE: OnceLock<Mutex<Source>> = OnceLock::new();
-
-struct Source {
-    reader: Reader,
-    last: State,
-}
 
 /// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, `$ACVK_SKIN`,
 /// `$ACVK_REFLECTIONS` and `$ACVK_TEMPORAL`, which is 1 to blend each picture with the earlier ones.
@@ -68,22 +61,17 @@ pub fn configured() -> bool {
 
 /// False while we wait for the app's first transforms. Until then, its own scene stays.
 pub fn ready() -> bool {
-    if !configured() || SOURCE.get().is_some() {
+    static STARTED: Once = Once::new();
+    if !configured() || STARTED.is_completed() {
         return true;
     }
-    let Ok(reader) = Reader::open() else {
+    let Some(state) = source::current() else {
         return false;
     };
-    let Some(last) = reader.read() else {
-        return false;
-    };
-    let source = Mutex::new(Source { reader, last });
-    if SOURCE.set(source).is_ok() {
-        log!(
-            "scene: the app's transforms start at its frame {}",
-            last.frame
-        );
-    }
+    STARTED.call_once(|| {
+        let frame = state.frame;
+        log!("scene: the app's transforms start at its frame {frame}");
+    });
     true
 }
 
@@ -138,12 +126,6 @@ impl Scene {
     }
 }
 
-/// The app's latest valid state.
 fn current() -> Result<State> {
-    let source = SOURCE.get().ok_or("no transforms yet")?;
-    let mut source = source.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(state) = source.reader.read() {
-        source.last = state;
-    }
-    Ok(source.last)
+    source::current().ok_or_else(|| "no transforms yet".into())
 }

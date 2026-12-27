@@ -12,7 +12,7 @@ use windows::core::{BOOL, Interface, Result};
 
 use crate::filter::{Depth, Draw, Pass, Rules, Surface};
 use crate::vtable::{Original, outermost};
-use crate::{log, overlay, swapchain};
+use crate::{log, overlay, source, swapchain};
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -115,7 +115,7 @@ pub fn end_frame(backbuffer: &ID3D11Texture2D, frame: u32) -> Result<()> {
         if let Some(trace) = &mut state.trace
             && trace.from_state
             && trace.first.is_none()
-            && acvk_state::Reader::open().is_ok_and(|reader| reader.read().is_some())
+            && source::current().is_some()
         {
             trace.first = Some(frame + 1);
             log!(

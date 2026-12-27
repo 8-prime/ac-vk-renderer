@@ -279,8 +279,6 @@ fn the_state_places_car_and_camera() {
         body * transforms[node.unwrap()]
     };
     let mut state = State {
-        version: acvk_state::VERSION,
-        sequence: 0,
         frame: 0,
         time: 0.0,
         camera: acvk_state::Camera {
@@ -289,11 +287,13 @@ fn the_state_places_car_and_camera() {
             up: [0., 1., 0.],
             fov: 0.7,
         },
-        car: Car {
+        focused: Some(0),
+        cars: vec![Car {
+            flags: acvk_state::PRESENT,
             body: body.to_cols_array(),
             wheels: std::array::from_fn(|i| wheel(i).to_cols_array()),
-            rolled: [0.; 4],
-        },
+            ..Car::EMPTY
+        }],
         sun: [0.; 3],
         wetness: 0.,
         lights: 0,
@@ -319,7 +319,7 @@ fn the_state_places_car_and_camera() {
     );
 
     // A wheel that rolls forwards moves its top forwards: +y turns to +z, for the disc too.
-    state.car.rolled[1] = 0.6;
+    state.cars[0].rolled[1] = 0.6;
     let view = world.view(&state);
     let rolled = offscreen.render(&camera, &light, &view.instances);
     let turn = Mat4::from_rotation_x(0.6);
