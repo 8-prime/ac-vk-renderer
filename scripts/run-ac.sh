@@ -52,7 +52,7 @@ elif [ -z "$layout" ] && [ ${#layouts[@]} -gt 0 ] && [ ! -f "$game/content/track
     exit 1
 fi
 # By its path, as CSP gives the process another name.
-if pgrep -f '[\\/]acs\.exe$' >/dev/null; then
+if pgrep -f '[\\/]acs\.exe *$' >/dev/null; then
     echo "the game is already running" >&2
     exit 1
 fi
