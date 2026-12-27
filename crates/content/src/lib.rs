@@ -9,6 +9,7 @@ pub mod lamps;
 pub mod lod;
 mod materials;
 pub mod models;
+pub mod parts;
 pub mod plants;
 mod rails;
 pub mod world;
