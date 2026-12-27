@@ -1,6 +1,104 @@
 # ac-vk-renderer
 
-A custom Vulkan renderer for Assetto Corsa (AC).
+A new renderer for Assetto Corsa (AC), written in Rust and Vulkan. It draws the 3D scene in place of the game,
+in the running game, with the cars and tracks that are installed. Physics, force feedback, sound, AI, multiplayer
+and the game's own menus and apps stay as they are.
+
+It is a prerelease: it can be driven, and some things are [still missing](#what-is-still-missing).
+
+## Side by side
+
+Left is the game with the Custom Shaders Patch (CSP) 0.2.11 and its default weather, right is this renderer. Camera, time and
+date are the same in both, and nothing was retouched. Taken in the running game in December 2026 at 2560x1440, and scaled down.
+
+### Low sun: Nordschleife, Pflanzgarten, a winter afternoon
+
+| Assetto Corsa with CSP | This renderer |
+| --- | --- |
+| ![Graffiti on the road at Pflanzgarten in low sun, Assetto Corsa](docs/images/pflanzgarten-ac.jpg) | ![Graffiti on the road at Pflanzgarten in low sun, this renderer](docs/images/pflanzgarten-acvk.jpg) |
+
+The sun shines through the trees and lights the haze between them. The trees are models with leaves that let light
+through, in place of the game's flat pictures.
+
+### Forest: Nordschleife, a morning in June
+
+| Assetto Corsa with CSP | This renderer |
+| --- | --- |
+| ![Forest road on the Nordschleife, Assetto Corsa](docs/images/forest-ac.jpg) | ![Forest road on the Nordschleife, this renderer](docs/images/forest-acvk.jpg) |
+
+Light that is computed once per track tells how much of the sky each place sees, and what comes back from the ground. So it
+is dark under the trees. The slopes have bushes and grass.
+
+### Sunset: Monza, 15:45 in December
+
+| Assetto Corsa with CSP | This renderer |
+| --- | --- |
+| ![Road through the trees of Monza towards the sun, Assetto Corsa](docs/images/low-sun-ac.jpg) | ![Road through the trees of Monza towards the sun, this renderer](docs/images/low-sun-acvk.jpg) |
+
+### Noon: Porsche 911 GT3 R at Monza
+
+| Assetto Corsa with CSP | This renderer |
+| --- | --- |
+| ![Porsche 911 GT3 R at Monza, Assetto Corsa](docs/images/car-ac.jpg) | ![Porsche 911 GT3 R at Monza, this renderer](docs/images/car-acvk.jpg) |
+
+### Start of a race: Monza, a morning in June
+
+| Assetto Corsa with CSP | This renderer |
+| --- | --- |
+| ![Ten cars on the grid of Monza, Assetto Corsa](docs/images/grid-ac.jpg) | ![Ten cars on the grid of Monza, this renderer](docs/images/grid-acvk.jpg) |
+
+All cars of a race are shown, with their own models and skins. The people in the stands are missing in ours, and so are the clouds.
+
+### Night: Monza, half past midnight
+
+| Assetto Corsa with CSP | This renderer |
+| --- | --- |
+| ![Porsche with headlights at night, Assetto Corsa](docs/images/night-ac.jpg) | ![Porsche with headlights at night, this renderer](docs/images/night-acvk.jpg) |
+
+Stars, moonlight, and headlights that light road and grass.
+
+### Rain
+
+| Overcast | After the rain |
+| --- | --- |
+| ![Porsche on a wet track under clouds](docs/images/rain-day.jpg) | ![Porsche on a wet track in evening light](docs/images/rain-evening.jpg) |
+
+Both are ours, and rendered outside of the game: AC and this version of CSP have no rain to compare with, so nothing
+in the game makes the track wet yet. The renderer has wet roads and cars, puddles, and reflections in them.
+
+### Where the game is still ahead: the cockpit
+
+| Assetto Corsa with CSP | This renderer |
+| --- | --- |
+| ![Cockpit of the Porsche 911 GT3 R, Assetto Corsa](docs/images/cockpit-ac.jpg) | ![Cockpit of the Porsche 911 GT3 R, this renderer](docs/images/cockpit-acvk.jpg) |
+
+Ours is too dark inside, has no driver, and the mirror shows less. The display on the steering wheel is missing here because CSP is
+running. Without CSP, the text and numbers on displays are drawn.
+
+## What is still missing
+
+- The driver, in all cars.
+- With CSP: moving parts such as needles and displays, and clouds. Both work without CSP, which is how
+  [Muretto](https://github.com/8-prime/Muretto) starts the game.
+- The rubber on the road is fainter than in the game, and people in some stands are missing.
+- Headlights are too bright on the road right in front of the car, and the sky is too violet shortly after sunset.
+- Rain in the game, seasons, and phases of the moon.
+- Tyre smoke, sparks and skid marks were not looked at yet.
+
+It needs more from the graphics card than the game does. With a GeForce RTX 4070 SUPER at 2560x1440, the sessions for
+these pictures mostly ran at 50 to 110 frames per second, and those with the game's own picture at 200 to 370.
+
+The first start on a track takes longer, as its light is computed then: about 80 seconds for Monza, and a little over three minutes for
+the Nordschleife. The game goes on with its own picture meanwhile. The result is kept. On graphics cards with less memory, the light of
+long tracks ends closer to the road.
+
+## Try it
+
+[Muretto](https://github.com/8-prime/Muretto) installs it under Settings, Vulkan renderer, and switches between it and the game's own picture.
+The files are on the [releases page](https://github.com/8-prime/ac-vk-renderer/releases). It was tried on Linux with Proton
+and an NVIDIA card, see [docs/real-ac.md](docs/real-ac.md).
+
+# For developers
 
 ## Goal
 
