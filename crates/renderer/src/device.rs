@@ -284,7 +284,10 @@ fn create_device(
         // Newer compilers use it for `discard`. Every device with Vulkan 1.3 has it.
         .shader_demote_to_helper_invocation(true)
         .dynamic_rendering(true)
-        .synchronization2(true);
+        .synchronization2(true)
+        // What `discard` becomes in SPIR-V, depending on the version of glslc.
+        .shader_demote_to_helper_invocation(true)
+        .shader_terminate_invocation(true);
     let info = vk::DeviceCreateInfo::default()
         .enabled_features(&features)
         .queue_create_infos(&queues)

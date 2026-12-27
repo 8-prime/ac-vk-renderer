@@ -80,6 +80,14 @@ impl Default for Rules {
 }
 
 impl Rules {
+    /// For AC with CSP, whose frame is in `traces/ac-csp.txt`.
+    pub fn for_ac() -> Self {
+        Self {
+            layers_are_ui: true,
+            ..Self::default()
+        }
+    }
+
     pub fn classify(&self, draw: &Draw, backbuffer: (u32, u32)) -> Pass {
         let scene_sized = |surface| match surface {
             Surface::Backbuffer => true,
@@ -256,6 +264,7 @@ mod tests {
     #[test]
     fn recorded_frame_of_ac() {
         let trace = include_str!("../traces/ac-csp.txt");
+        assert_eq!("layers=ui".parse(), Ok(Rules::for_ac()));
         let to_screen = trace.lines().filter(|l| l.contains("target=backbuffer"));
         let passes: Vec<_> = to_screen
             .map(|l| classify_at("layers=ui", l, (2560, 1440)))

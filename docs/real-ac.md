@@ -20,7 +20,7 @@ the game's autopilot.
   It installs its hooks with the first call of that function. CSP hooks `D3D11CreateDeviceAndSwapChain`
   and crashes if we call it without asking for all results, so our own device and swapchain are
   created one after the other.
-- **Scene and UI.** The default rules and `layers=ui`: CSP blends UI layers of the size of the screen
+- **Scene and UI.** The default rules and `layers=ui`, which a DLL named `dinput8.dll` uses by itself: CSP blends UI layers of the size of the screen
   over the backbuffer. The recorded frame is `crates/hook/traces/ac-csp.txt`.
 - **Transforms.** The Lua app `AcvkState` writes them in `script.update`. `bodyTransform` and the
   wheels' `transform` are as `state.md` wants them, the field of view is in degrees, and
@@ -28,6 +28,33 @@ the game's autopilot.
 - **Real drivers.** The shared textures work on NVIDIA.
 - **Performance.** 55 to 73 frames per second with CPU waits. The game's own picture (`--watch`) has
   about 375 on the same drive.
+
+## The package for Muretto
+
+`scripts/release.sh` also makes `acvk-assettocorsa.zip`, which is laid out like the game's directory:
+
+    acvk/acvk_hook.dll
+    acvk/package.json    {"interface": 1, "version": "v0.1.0-pre.2", "commit": "..."}
+    acvk/assets/         the textures of scripts/setup-assets.sh
+    apps/lua/AcvkState/  writes the shared memory
+
+Muretto unpacks it there. If the user chooses this renderer, it copies the DLL to `dinput8.dll` beside `acs.exe`,
+with `dinput8=n,b` in `WINEDLLOVERRIDES` under Proton, and sets `ACVK_HOOK_SHOW=scene`, `ACVK_TRACK`,
+`ACVK_LAYOUT`, `ACVK_CAR`, `ACVK_SKIN`, `ACVK_ASSETS`, `ACVK_CACHE` and `ACVK_HOOK_LOG`. It tells our DLL from
+those of other mods by the text `acvk-hook` in it. `interface` is the number of this agreement: raise it if an
+older Muretto could not start a newer package.
+
+If something fails, also a panic while the scene is loaded or drawn, the DLL writes the reason to its log and
+leaves the game its own picture.
+
+## Track layouts
+
+A track with layouts has a `models_<layout>.ini` for each instead of `models.ini`. The game requires it. The other
+files of a layout, such as `ai/fast_lane.ai`, are in a directory with its name. A track with neither file is the
+one model named after it. In `ROTATION`, the first angle is the heading.
+
+The baked light of the longest tracks does not fit into its textures (Trento-Bondone, and the Nordschleife). They
+are drawn without it, as on an open field.
 
 ## Open, in the order in which they matter
 
@@ -44,7 +71,6 @@ the game's autopilot.
    and 17 the first time, when the light is baked. The game does not respond meanwhile.
    Move this to a thread, and keep AC's scene until it is done.
 7. **Which car and track.** They come from `ACVK_CAR`, `ACVK_SKIN` and `ACVK_TRACK`. AC knows them.
-   Tracks with layouts do not load: `models_<layout>.ini` is not read, only `models.ini`.
    There is one car: other cars, driver and crew animations and LODs B to D are not handled.
 8. **Backbuffer.** Only 8-bit formats with one sample. HDR or a CSP post-processing chain would
    need colour handling, see D-015.

@@ -14,6 +14,7 @@ use crate::{log, source};
 
 struct Config {
     track: PathBuf,
+    layout: Option<String>,
     car: PathBuf,
     skin: Option<String>,
     settings: Settings,
@@ -22,8 +23,8 @@ struct Config {
 /// Set if the scene is what we show.
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
-/// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, `$ACVK_SKIN`,
-/// `$ACVK_REFLECTIONS` and `$ACVK_TEMPORAL`, which is 1 to blend each picture with the earlier ones.
+/// Reads `$ACVK_TRACK` and `$ACVK_CAR`, directories of the AC install, `$ACVK_LAYOUT`,
+/// `$ACVK_SKIN`, `$ACVK_REFLECTIONS` and `$ACVK_TEMPORAL`, which is 1 to blend each picture with the earlier ones.
 pub fn configure() -> Result<()> {
     let directory = |name| {
         let path = PathBuf::from(env::var_os(name).ok_or(format!("{name} is not set"))?);
@@ -33,6 +34,7 @@ pub fn configure() -> Result<()> {
             Err(format!("{name}: no directory {}", path.display()))
         }
     };
+    let name = |name| env::var(name).ok().filter(|value| !value.is_empty());
     let mut settings = Settings::default();
     match env::var("ACVK_REFLECTIONS").as_deref() {
         Err(_) | Ok("") => {}
@@ -45,8 +47,9 @@ pub fn configure() -> Result<()> {
     let config = Config {
         settings,
         track: directory("ACVK_TRACK")?,
+        layout: name("ACVK_LAYOUT"),
         car: directory("ACVK_CAR")?,
-        skin: env::var("ACVK_SKIN").ok().filter(|skin| !skin.is_empty()),
+        skin: name("ACVK_SKIN"),
     };
     CONFIG
         .set(config)
@@ -90,6 +93,7 @@ impl Scene {
         let (world, lines) = World::load(
             &mut renderer,
             &config.track,
+            config.layout.as_deref(),
             &config.car,
             config.skin.as_deref(),
         )?;

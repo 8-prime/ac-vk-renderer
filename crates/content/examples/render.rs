@@ -28,6 +28,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let output = PathBuf::from(args.next().ok_or("no output file")?);
     let (mut car, mut track, mut skin) = (None, None, None);
+    let mut layout: Option<String> = None;
     let (mut eye, mut target, mut at) = (Vec3::new(3., 1.5, 4.), Vec3::Y * 0.6, Vec3::ZERO);
     let (mut fov, mut heading, mut size) = (45.0_f32, 0.0_f32, (1280, 720));
     let mut light = Light::default();
@@ -42,6 +43,8 @@ fn main() -> Result<()> {
             "--car" => car = Some(value),
             "--skin" => skin = Some(value),
             "--track" => track = Some(value),
+            // Of the track, if it has several.
+            "--layout" => layout = Some(value),
             "--eye" => eye = vector(&value)?,
             "--target" => target = vector(&value)?,
             "--fov" => fov = value.parse()?,
@@ -133,10 +136,13 @@ fn main() -> Result<()> {
         );
         Ok::<_, acvk_renderer::Error>((model, lamps))
     };
-    let places = track.as_deref().map(|t| reflection_places(Path::new(t)));
+    let layout = layout.as_deref();
+    let places = track
+        .as_deref()
+        .map(|t| reflection_places(Path::new(t), layout));
     let start = Instant::now();
     let track = track.map(|t| -> Result<Track> {
-        let (track, log) = Track::load(&mut renderer, Path::new(&t))?;
+        let (track, log) = Track::load(&mut renderer, Path::new(&t), layout)?;
         println!("{}\n{:?}", log.join("\n"), start.elapsed());
         Ok(track)
     });

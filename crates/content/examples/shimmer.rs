@@ -215,7 +215,7 @@ fn main() -> Result<()> {
     let all = std::iter::once(("right", right_settings, large));
     for (name, settings, size) in all.chain(variants.map(|(n, s)| (n, s, extent))) {
         let mut drawer = Drawer::new(&device, size, settings)?;
-        let (track, _) = Track::load(&mut drawer.renderer, Path::new(&track))?;
+        let (track, _) = Track::load(&mut drawer.renderer, Path::new(&track), None)?;
         let instances = track.instances(false);
         for (view, (view_name, eye, target, fov)) in VIEWS.into_iter().enumerate() {
             let mut pictures = Vec::new();

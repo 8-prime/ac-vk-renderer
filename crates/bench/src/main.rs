@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use acvk_bench::report::{Run, compare};
 use acvk_content::Result;
 use acvk_content::ai_line::AiLine;
-use acvk_content::world::{View as Scene, World};
+use acvk_content::world::{View as Scene, World, line_file};
 use acvk_renderer::ash::vk;
 use acvk_renderer::{
     Commands, Device, DeviceOptions, Image, ImageDesc, Occlusion, SceneRenderer, Settings,
@@ -24,6 +24,7 @@ time, when it bakes the light of the track. The runs that the target is about ta
 
 --ac DIRECTORY       where AC is installed. Default: Steam's usual place, or assets/ac
 --track NAME         default: magione
+--layout NAME        of the track, if it has several
 --car NAME           default: abarth500
 --size WIDTHxHEIGHT  default: 2560x1440
 --frames NUMBER      for each camera and setting. Default: 1200
@@ -69,6 +70,7 @@ impl Conditions {
 struct Options {
     ac: PathBuf,
     track: String,
+    layout: Option<String>,
     car: String,
     size: (u32, u32),
     frames: usize,
@@ -135,6 +137,7 @@ fn options() -> Result<Option<Options>> {
     let mut options = Options {
         ac: PathBuf::new(),
         track: "magione".into(),
+        layout: None,
         car: "abarth500".into(),
         size: (2560, 1440),
         frames: 1200,
@@ -161,6 +164,7 @@ fn options() -> Result<Option<Options>> {
         match &*name {
             "--ac" => options.ac = value.into(),
             "--track" => options.track = value,
+            "--layout" => options.layout = Some(value),
             "--car" => options.car = value,
             "--size" => {
                 let (width, height) = value.split_once('x').ok_or("--size WIDTHxHEIGHT")?;
@@ -409,7 +413,8 @@ fn main() -> Result<()> {
     let content = options.ac.join("content");
     let track = content.join("tracks").join(&options.track);
     let car = content.join("cars").join(&options.car);
-    let path = track.join("ai/fast_lane.ai");
+    let layout = options.layout.as_deref();
+    let path = line_file(&track, layout);
     let line = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let line = AiLine::parse(&line).map_err(|e| format!("{}: {e}", path.display()))?;
     let device = Device::new(&DeviceOptions {
@@ -433,8 +438,11 @@ fn main() -> Result<()> {
     }
     writeln!(
         report,
-        "{} on {}, {width}x{height}, {} frames per run",
-        options.car, options.track, options.frames
+        "{} on {} {}, {width}x{height}, {} frames per run",
+        options.car,
+        options.track,
+        layout.unwrap_or_default(),
+        options.frames
     )?;
     print!("{report}");
 
@@ -450,7 +458,7 @@ fn main() -> Result<()> {
         };
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
-        let (mut world, _) = World::load(&mut renderer, &track, &car, None)?;
+        let (mut world, _) = World::load(&mut renderer, &track, layout, &car, None)?;
         bench.capture(&mut renderer, &mut world, options.reflections)?;
         for frame in 0..options.pictures {
             let path = options.output.with_extension(format!("{frame:04}.png"));
@@ -469,7 +477,7 @@ fn main() -> Result<()> {
         let start = Instant::now();
         let mut renderer =
             SceneRenderer::with_settings(&bench.device, FORMAT, bench.extent, settings)?;
-        let (mut world, log) = World::load(&mut renderer, &track, &car, None)?;
+        let (mut world, log) = World::load(&mut renderer, &track, layout, &car, None)?;
         if totals.is_empty() {
             for line in log {
                 writeln!(report, "{line}")?;

@@ -76,10 +76,16 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # The installed Assetto Corsa with our picture under its UI. Needs CSP, Steam and Muretto.
     # With --watch before the car, the game keeps its own picture
     scripts/run-ac.sh abarth500 0_white_scorpion magione
+    # A track with layouts
+    scripts/run-ac.sh abarth500 0_white_scorpion ks_brands_hatch/indy
 
     # Render cars and tracks without Wine
     cargo run --release -p acvk-content --example render -- out/car.png \
         --car assets/ac/content/cars/abarth500 --skin 0_white_scorpion --eye -4,1.6,4.6
+
+    # A layout of a track, without a car
+    cargo run --release -p acvk-content --example render -- out/track.png \
+        --track assets/ac/content/tracks/ks_brands_hatch --layout indy --eye 0,60,0 --target 100,0,100
 
     # The views that are compared before and after changes
     scripts/views.sh out/views
@@ -91,6 +97,13 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     # The benchmark, for Windows and Linux. See docs/renderer.md
     scripts/build-bench.sh
 
+    # The zips of a release, in out/release
+    scripts/release.sh
+
+A pushed tag `v*` makes GitHub build these zips and publish them as a prerelease
+(`.github/workflows/release.yml`). `acvk-assettocorsa.zip` is the one that
+[Muretto](https://github.com/8-prime/Muretto) installs, see [docs/real-ac.md](docs/real-ac.md).
+
 `cargo test` and `test-wine.sh` cover the real car and track if the assets are there. Pictures of them are
 compared with `out/reference/`, which the first run fills: look at those. References of our own
 scenes are committed. `ACVK_BLESS=1` replaces references.
@@ -101,12 +114,13 @@ Environment variables for the hook DLL:
 | ------------------ | --------------------------------------------------------------- |
 | `ACVK_HOOK_SHOW`   | `scene`: replace the app's scene with a car on a track. `triangle`: with a test picture. Without it, the DLL only watches. |
 | `ACVK_TRACK`, `ACVK_CAR` | Directories of the track and car for `scene`.             |
+| `ACVK_LAYOUT`      | Name of the track's layout, for tracks that have a `models_<layout>.ini`. Empty or unset without one. |
 | `ACVK_SKIN`        | Name of a directory in the car's `skins/`. Optional.            |
 | `ACVK_ASSETS`      | Directory of the textures of `scripts/setup-assets.sh`, as a Windows path. Default: `assets` beside the program. |
 | `ACVK_REFLECTIONS` | `sky`: surfaces, also mirrors, reflect the sky alone, and not their surroundings. Optional. |
 | `ACVK_TEMPORAL`    | `1`: temporal anti-aliasing on top of 4x MSAA. Optional.         |
 | `ACVK_CACHE`       | Where baked light is kept. Default: `ac-vk` in the user's cache directory. |
-| `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. |
+| `ACVK_HOOK_FILTER` | Rules that tell scene and UI draws apart, e.g. `depth=bound,scene-size=50`. The settings are described at `Rules` in `crates/hook/src/filter.rs`. `off` puts our image over everything. Default: none of them, but `layers=ui` if the game loaded the DLL as `dinput8.dll`. |
 | `ACVK_HOOK_TRACE`  | Frames to trace, e.g. `100` or `0-2`, or `+300` to count from the first transforms: logs their draw, clear and render target calls, and what the rules make of each draw. Start here when an app's scene or UI is not recognised. |
 | `ACVK_HOOK_LOG`    | Path of the log file.                                           |
 

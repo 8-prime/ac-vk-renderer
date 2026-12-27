@@ -379,7 +379,7 @@ fn main() -> Result<()> {
     };
 
     if let Some(track) = &track {
-        let files = Files::track(Path::new(track))?;
+        let files = Files::track(Path::new(track), None)?;
         let pictures = Pictures::load();
         let data = files.track_with_plants(&pictures)?;
         let model = &data.model;
