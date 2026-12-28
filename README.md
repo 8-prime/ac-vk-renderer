@@ -204,7 +204,8 @@ the Vulkan validation layer, Xvfb and ImageMagick. No GPU, display or root is ne
     scripts/release.sh
 
 A pushed tag `v*` makes GitHub build these zips and publish them as a prerelease
-(`.github/workflows/release.yml`). `acvk-assettocorsa.zip` is the one that
+(`.github/workflows/release.yml`). The message of the tag, made with `git tag -a --cleanup=whitespace`, says there what is
+new. `acvk-assettocorsa.zip` is the one that
 [Muretto](https://github.com/8-prime/Muretto) installs, see [docs/real-ac.md](docs/real-ac.md).
 
 `cargo test` and `test-wine.sh` cover the real car and track if the assets are there. Pictures of them are

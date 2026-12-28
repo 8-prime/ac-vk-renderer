@@ -1,4 +1,5 @@
 # Builds the zips of a pushed tag v* and publishes them as a prerelease.
+# The message of the tag, if it has one, says at the top of the release what is new.
 name: Release
 
 on:
@@ -35,8 +36,19 @@ jobs:
       # The files belong to the user outside of the container.
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # From GitHub, as the checkout may have only the commit that the tag points to.
+      - name: Read the message of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object | select(.type == "tag").sha')"
+          : >"$RUNNER_TEMP/notes.md"
+          if [ -n "$tag" ]; then
+            gh api "repos/$GH_REPO/git/tags/$tag" --jq .message >"$RUNNER_TEMP/notes.md"
+          fi
       - name: Build
-        run: scripts/release.sh --name "$TAG"
+        run: scripts/release.sh --name "$TAG" --notes "$RUNNER_TEMP/notes.md"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
