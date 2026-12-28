@@ -98,8 +98,8 @@ impl CarLamps {
         let mut lamps = Vec::new();
         if headlights {
             let front = self.front.iter();
-            let color = Vec3::new(3.8, 3.5, 3.0);
-            lamps.extend(front.map(|place| lamp(place, 0.02, color, 130.0, Beam::Low)));
+            let color = Vec3::new(4.9, 4.7, 4.25);
+            lamps.extend(front.map(|place| lamp(place, 0.02, color, 160.0, Beam::Low)));
         }
         let behind = Beam::Cone {
             bright: 0.6,

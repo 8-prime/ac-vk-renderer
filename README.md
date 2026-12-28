@@ -81,7 +81,7 @@ Muretto does; this picture shows that. With CSP they are missing.
 - With CSP: moving parts such as needles and displays, and clouds. Both work without CSP, which is how
   [Muretto](https://github.com/8-prime/Muretto) starts the game.
 - The rubber on the road is fainter than in the game, and people in some stands are missing.
-- Headlights are too bright on the road right in front of the car, and the sky is too violet shortly after sunset.
+- The sky is too violet shortly after sunset.
 - Rain in the game, seasons, and phases of the moon.
 - Tyre smoke, sparks and skid marks were not looked at yet.
 

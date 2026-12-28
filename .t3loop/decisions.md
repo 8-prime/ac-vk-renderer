@@ -455,3 +455,12 @@ what is dark in the car that the camera is in, up to 5 times, and leaves patches
 eye has adapted to the dark already. Banners and stickers on windows are foil, which light falls through, and cover what is behind
 them where they are over 80 % opaque: in AC a sixth comes through, but there nothing is brighter than white.
 Consequences: This is taste, like the grade of D-046, and must be off in comparisons with a path tracer from inside a car.
+
+## D-050: Headlights do not change the exposure
+Date: 2026-12-28
+Status: accepted
+Context: The user found it jarring that turning on the headlights changes the brightness of the whole scene, and that night is not night.
+The sky was 8 times brighter without them.
+Decision: Only lamps that stand on the track count for the exposure. The camera makes up for less darkness than before, so that a night is
+about as dark without headlights as with them. Headlights are a bit stronger and reach further, but send less light down right before the bumper.
+Consequences: Without any lights, one sees little more than outlines at night, as in reality. `DARKEST` in `atmosphere.rs` is the number to change.

@@ -514,15 +514,17 @@ impl SkyLight {
 
     /// A factor for all light, as a camera would choose it: a grey card on the ground comes out a
     /// bit brighter than it is at noon, and somewhat darker when there is less light.
-    /// `lamps` is the light of lamps on the ground.
+    /// `lamps` is the light on the ground of lamps that stand there. Never that of cars: the picture must not change
+    /// where their light does not reach.
     pub fn exposure(&self, lamps: f32) -> f32 {
         /// Tracks are darker than a grey card on average, and a camera would make up for it.
         const BRIGHTER: f32 = 1.75;
         /// How much of a change of the light the camera makes up for.
         const ADAPTS: f32 = 0.75;
         let light = self.daylight();
-        /// It never gets darker than that for the camera.
-        const DARKEST: f32 = 5e-5;
+        /// It never gets darker than that for the camera. Moonlight is below it, so that a night stays dark, and is
+        /// about as dark with the car's own lamps as without them.
+        const DARKEST: f32 = 4.5e-4;
         // People do not mind some noise at night, and want to see where they drive.
         let night = 1.0 + 0.11 * self.boost.log2();
         night * BRIGHTER * PI / NOON / self.boost

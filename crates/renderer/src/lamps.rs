@@ -129,18 +129,18 @@ fn shadow_view(lamp: &Lamp, size: u32) -> View {
     }
 }
 
-/// How bright the lamps make things near a place, as a camera would measure it. Compares with the light of sun and sky
-/// on the ground. It changes slowly from place to place.
+/// How bright the track's lamps make things near a place, as a camera would measure it. Compares with the light of sun and
+/// sky on the ground. It changes slowly from place to place. Those of cars do not count: whoever turns them on wants to see
+/// more, and not to have everything else get darker.
 pub(crate) fn measured(lamps: &[Lamp], place: Vec3) -> f32 {
     /// Metres over which it does not matter much where the lamps are.
     const BLUR: f32 = 18.0;
     /// Only a part of what the camera sees is in their light.
     const PART: f32 = 0.14;
-    let sum = lamps.iter().map(|lamp| {
-        // Those of a car light a small part of the picture only.
-        let share = if lamp.fixed { 1.0 } else { 0.25 };
-        share * brightness(lamp.color) / (lamp.position.distance_squared(place) + BLUR * BLUR)
-    });
+    let sum = lamps
+        .iter()
+        .filter(|lamp| lamp.fixed)
+        .map(|lamp| brightness(lamp.color) / (lamp.position.distance_squared(place) + BLUR * BLUR));
     PART * sum.sum::<f32>()
 }
 

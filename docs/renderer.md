@@ -29,7 +29,9 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Light** (`atmosphere.rs`, `light.glsl`): the place of the sun, the haze and the clouds give the colours of sun,
   sky, ambient light and haze, by one model of air. It runs on the CPU when the sun has moved by 0.1
   degrees, in a thread, as that takes tens of milliseconds. After a jump of the sun, the frame waits for it.
-- **Exposure** follows from the place of the sun and the lamps around the camera, not from the picture. So it needs no earlier frame.
+- **Exposure** follows from the place of the sun and the track's lamps around the camera, not from the picture. So it needs no earlier
+  frame. A car's own lamps do not count: turning on the headlights changes nothing where they do not shine. There is a least light
+  that the camera makes up for (`DARKEST`), and moonlight is below it, so that a night stays dark.
   In a wood, the light volume says how much of sky and sun reaches the road around the camera, and the picture gets up to 1.8 stops
   brighter (`Shade` in `crates/content/src/world.rs`). Without a volume, the light is that of an open field, and it stays as it is.
 - **Tone** (`tone.glsl`): before the curve, `graded` brightens what is in the sun by 1.42 and what is in the shade by 1.2, and

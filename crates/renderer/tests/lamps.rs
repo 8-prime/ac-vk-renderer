@@ -204,6 +204,48 @@ fn things_throw_shadows_in_the_light_of_lamps() {
     offscreen.finish();
 }
 
+/// Turning on the headlights lights up the road, and leaves everything else as it was. Lamps of the track do make the picture
+/// darker, as eyes get used to them.
+#[test]
+fn headlights_do_not_change_the_exposure() {
+    let mut offscreen = Offscreen::new(200, 200);
+    let floor = rectangles(GREY, &[(Vec3::ZERO, Vec3::X * 60., -Vec3::Z * 60.)]);
+    let floor = Model::new(&offscreen.renderer, &floor).unwrap();
+    let camera = Camera::look_at(Vec3::new(0., 1.5, 30.), Vec3::new(0., 1.5, 0.), 0.8);
+    let lamp = Lamp {
+        direction: Vec3::new(0., -0.02, -1.),
+        color: Vec3::splat(5.),
+        reach: 160.,
+        beam: Beam::Low,
+        fixed: false,
+        ..above(Vec3::new(0., 0.8, 28.))
+    };
+    let mut render = |lamps| {
+        offscreen.renderer.set_lamps(Lamps {
+            lamps,
+            ..Default::default()
+        });
+        let picture = offscreen.render(&camera, &night(), &[still(&floor)]);
+        // The sky, and the ground ahead.
+        [40, 125].map(|y| picture.brightness(100, y))
+    };
+    let dark = render(Vec::new());
+    let headlights = render(vec![lamp]);
+    let mast = render(vec![Lamp {
+        fixed: true,
+        ..lamp
+    }]);
+    // Some of the light spreads around what is bright.
+    assert!(
+        dark[0].abs_diff(headlights[0]) <= 2,
+        "{dark:?} {headlights:?}"
+    );
+    assert!(headlights[1] > dark[1] + 40, "{dark:?} {headlights:?}");
+    assert!(mast[0] < dark[0], "{dark:?} {mast:?}");
+    drop(floor);
+    offscreen.finish();
+}
+
 /// The low beam of a car lights the road ahead, and not what is higher than the lamp.
 #[test]
 fn low_beams_end_above() {

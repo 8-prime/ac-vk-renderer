@@ -358,8 +358,10 @@ vec3 lamp_light(Lamp lamp, vec3 to_lamp, float far) {
         vec3 side = normalize(cross(axis, vec3(0.0, 1.0, 0.0)));
         vec3 above = cross(side, axis);
         vec2 angle = vec2(dot(-to_lamp, side), dot(-to_lamp, above)) / max(cosine, 1e-3);
-        float beam = 0.75 * exp(-angle.x * angle.x * 14.0) * exp(min(angle.y, 0.0) * 9.0)
-            + 0.25 * exp(-angle.x * angle.x * 2.5) * exp(min(angle.y, 0.0) * 3.5);
+        // Real ones send little of it steeply down, or the road before the bumper would outshine all else.
+        float down = min(angle.y, 0.0);
+        float beam = 0.7 * exp(-angle.x * angle.x * 12.0) / (1.0 + down * down * 1100.0)
+            + 0.3 * exp(-angle.x * angle.x * 2.0) / (1.0 + down * down * 200.0);
         strength *= cosine > 0.0 ? beam * (0.015 + 0.985 * smoothstep(0.012, -0.012, angle.y)) : 0.0;
     }
     return lamp.color.rgb * strength;
