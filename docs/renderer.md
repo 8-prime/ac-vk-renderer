@@ -35,7 +35,7 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   In a wood, the light volume says how much of sky and sun reaches the road around the camera, and the picture gets up to 1.8 stops
   brighter (`Shade` in `crates/content/src/world.rs`). Without a volume, the light is that of an open field, and it stays as it is.
 - **Tone** (`tone.glsl`): before the curve, `graded` brightens what is in the sun by 1.42 and what is in the shade by 1.2, and
-  makes colours 18 % stronger. That is taste, not physics: the light before it is what is compared with Blender.
+  makes colours 18 % stronger, but not those that are strong already. That is taste, not physics: the light before it is what is compared with Blender.
 - **Reflections** (`environment.rs`): cubes of 128 pixels at up to 63 places, about 40 m apart along AC's own
   line. A point blends the closest three. They show the track, not cars. One side is captured per
   frame, nearest first, so all of Magione takes 366 frames. Until then, surfaces reflect the sky.
@@ -100,8 +100,17 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
 - **Plants are cheaper to shade** than other things (`PLANT` in `surface.glsl`), as most of the scene pass's time went into
   their many small triangles: fewer looks into the shadow maps, and in place of the cubes, the light that arrives from that
   direction. They are too rough to tell. With cubes, leaves were greyish at night.
-- **Forests** (`Forest` in `crates/content/src/world.rs`): on tracks with more than 2500 trees, groups of them that are more than
-  270 m away are drawn from one seed for each tree, with fewer and larger leaves. The Nordschleife has 30,000 trees.
+- **Plants far away are pictures of themselves** (`impostor.glsl`, `Impostor` in `scene.rs`): when a track loads, each kind of tree
+  and bush is drawn on the CPU from 36 sides (`crates/content/src/plants/impostor.rs`), without light. Three textures have its colour
+  and how much it covers; normals, depth and how deep inside the crown a point is; and how much of the sun reaches each point from four
+  directions. The last one matters the most: two thirds of the leaves that one sees are in the shade of others. So
+  they are lit like all else, and throw shadows. They are kept in files beside the baked light, about 260 MB for the Nordschleife.
+- **From leaves to pictures**: it depends on the height of the plant in the picture. Below 330 pixels the picture appears, its dense
+  parts first, and below 270 the leaves vanish one by one. Both show the same tree, turned the same way. The numbers are in `foliage.glsl`.
+- **Forests** (`Forest` in `crates/content/src/world.rs`): all plants are always there as pictures. Models of trees are only drawn up to
+  235 m from the camera, which is where the last leaves vanish. The Nordschleife has 30,000 trees and 52,000 bushes.
+- **Colours of plants** (`natural` in `scene.glsl`): AC multiplies several green pictures, which leaves almost no blue. The weakest of red,
+  green and blue is at least 30 % of the strongest on ground and plants. Before, grass glowed like neon in headlights.
 - **How large the light volume may be** depends on the graphics card (`LightVolume::most_bricks`): the sides of its 3D textures,
   its largest buffer, and a sixteenth of its memory. All cards may have 132,651 bricks. The Nordschleife has 225,532, which
   takes textures of 305 texels and 260 MB, so a card with 4 GB is enough. If a track needs more than the card may have, the volume
@@ -124,7 +133,10 @@ occlusion, the detail of plants, mirrors, reflections on water, glow, temporal a
 ## Tests of plants
 
 `crates/renderer/tests/foliage.rs` checks that far plants cover the same area with fewer leaves, that small steps
-of the camera change little, and that wind moves the tips but not the feet.
+of the camera change little, that pictures take over without a sudden change, and that wind moves the tips but not the feet.
+`crates/content/src/plants/impostor.rs` checks the pictures themselves.
+`cargo run --release -p acvk-content --example stills` draws many views of a track in one go, with the exposure of the game. To compare
+pictures of plants with real leaves, make the numbers for the transition in `foliage.glsl` ten times smaller.
 `crates/content/src/models.rs` checks the trees and rails of Magione.
 
 ## Tests of light
@@ -161,6 +173,8 @@ light apart, which shows what part is wrong. Good to know:
 - A reflection is seen from the closest places, not from the surface, so near things are out of place in it.
 - In the shade of a car with a high sun, the road is still brighter than in a path tracer (6 % and 2 % of the lit road).
 - Under a high sun, grass seen against the light is up to 1.6 times too bright on the screen.
+- Far trees sway as a whole, and their leaves do not flutter.
+- From high above, as in a helicopter, crowns are only right up to 62 degrees.
 - Clouds are a flat layer: they throw no moving shadows on the ground, but dim the sun for all of the track.
 - By day and at dusk, lamps throw no shadows. At night, only four do.
 - Lamps give no bounced light but a small constant part.

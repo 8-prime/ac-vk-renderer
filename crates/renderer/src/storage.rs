@@ -51,7 +51,7 @@ pub(crate) struct GpuMesh {
     pub size: f32,
     pub pictures: Vec2,
     pub width: f32,
-    pub unused: f32,
+    pub stand_in: f32,
     pub lods: [GpuLod; MAX_LODS],
 }
 
@@ -307,12 +307,19 @@ pub(crate) enum Pattern {
     SimpleLeaf,
     Blade,
     SimpleBlade,
+    Quad,
 }
 
 impl Pattern {
     /// The most leaves or blades that one mesh may have.
     pub const ITEMS: u32 = 1 << 16;
-    const ALL: [Self; 4] = [Self::Leaf, Self::SimpleLeaf, Self::Blade, Self::SimpleBlade];
+    const ALL: [Self; 5] = [
+        Self::Leaf,
+        Self::SimpleLeaf,
+        Self::Blade,
+        Self::SimpleBlade,
+        Self::Quad,
+    ];
 
     /// The corners of each item, and the triangles between them.
     fn shape(self) -> (u32, &'static [u32]) {
@@ -321,6 +328,7 @@ impl Pattern {
             Self::SimpleLeaf => (6, &[0, 2, 5, 0, 5, 1]),
             Self::Blade => (7, &[0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6]),
             Self::SimpleBlade => (7, &[0, 1, 6]),
+            Self::Quad => (4, &[0, 1, 2, 2, 1, 3]),
         }
     }
 

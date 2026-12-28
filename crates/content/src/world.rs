@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use acvk_renderer::ash::vk;
 use acvk_renderer::scene::{Camera, Lamp, Lamps, Lens, Lenses, Light, ModelData, Sky, Wind};
@@ -19,7 +20,8 @@ use crate::labels::{Fonts, Letter};
 use crate::lamps;
 use crate::models::{Files, TrackData};
 use crate::plants::cards::PlacedTree;
-use crate::plants::{Pictures, Random, Species, forest, tree};
+use crate::plants::impostor::{Impostors, Place};
+use crate::plants::{Pictures, Random, Species, tree};
 use crate::pose::Binding;
 
 /// A track in GPU memory, with its trees.
@@ -28,8 +30,7 @@ pub struct Track {
     transforms: Vec<Mat4>,
     /// Models of trees, and where each of them stands.
     trees: Vec<(Model, Vec<Mat4>)>,
-    /// On tracks with many trees, those that are not close.
-    forest: Option<Forest>,
+    forest: Forest,
     /// Masts with lamps, and where they stand. They are only there while the lamps are on.
     masts: Vec<(Model, Vec<Mat4>)>,
     lamps: Vec<Lamp>,
@@ -128,62 +129,102 @@ fn steps(light: f32) -> f32 {
     (ADAPTS * (OPEN / light.max(0.01)).log2()).clamp(0.0, MOST)
 }
 
-/// On tracks with more trees than this, the models of trees are only used close to the camera.
-const MANY_TREES: usize = 2500;
-
-/// All trees of a track without their models, which are too much for thousands of them.
+/// All plants of a track as pictures, which are drawn where the plants are small. See `Impostor`.
 struct Forest {
-    model: Model,
-    /// Which groups are drawn like that.
-    parts: Vec<Part>,
+    /// None if the track has no plants.
+    pictures: Option<Model>,
     groups: Vec<Group>,
 }
 
 /// Trees that stand close to each other.
 struct Group {
-    middle: Vec3,
+    /// Around their roots.
+    corners: (Vec3, Vec3),
     /// In `Track::trees`: which model, and which of the places.
     members: Vec<(usize, usize)>,
+    /// Whether some of them may be closer than `Forest::NEAR`.
+    near: bool,
 }
 
 impl Forest {
-    /// Closer groups consist of models, in metres. The second number is for those that already do.
-    const NEAR: [f32; 2] = [260.0, 285.0];
+    /// Trees further away than this are only pictures, in metres. Matches `MODELS_END` in foliage.glsl.
+    const NEAR: f32 = 235.0;
+    /// The size of the squares in which `Group`s are, in metres.
+    const CELL: f32 = 32.0;
 
-    fn new(renderer: &SceneRenderer, trees: &[PlacedTree], pictures: &Pictures) -> Result<Self> {
-        let mut data = ModelData::default();
-        let groups = forest::add(&mut data, trees, pictures, &forest::DISTANT);
-        // Where each tree is among the models of `grow_trees`.
-        let mut places = vec![(0, 0); trees.len()];
-        for (model, (_, members)) in by_model(trees).into_iter().enumerate() {
-            for (place, (tree, _)) in members.into_iter().enumerate() {
-                places[tree] = (model, place);
+    /// `grown` is what `grow_trees` returns for the data.
+    fn new(
+        renderer: &SceneRenderer,
+        data: &TrackData,
+        grown: &[Grown],
+        pictures: &Pictures,
+        log: &mut Vec<String>,
+    ) -> Result<Self> {
+        let start = Instant::now();
+        let mut impostors = Impostors::default();
+        let mut cells = BTreeMap::<_, Group>::new();
+        let mut known = BTreeMap::new();
+        for (number, (tree, (kind, members))) in grown.iter().zip(by_model(&data.trees)).enumerate()
+        {
+            let plant = impostors.show_model(&tree.model, tree.height);
+            known.insert(kind, plant);
+            for (place, (i, turned)) in members.into_iter().enumerate() {
+                let tree = &data.trees[i];
+                impostors.place(stands(tree, turned, plant));
+                let cell = (tree.place / Self::CELL).floor().as_ivec3();
+                let group = cells.entry((cell.x, cell.z)).or_insert(Group {
+                    corners: (tree.place, tree.place),
+                    members: Vec::new(),
+                    near: false,
+                });
+                group.corners.0 = group.corners.0.min(tree.place);
+                group.corners.1 = group.corners.1.max(tree.place);
+                group.members.push((number, place));
             }
         }
-        let groups = groups.into_iter().map(|members| {
-            let sum: Vec3 = members.iter().map(|tree| trees[*tree].place).sum();
-            Group {
-                middle: sum / members.len() as f32,
-                members: members.into_iter().map(|tree| places[tree]).collect(),
+        for (kind, members) in by_model(&data.hills) {
+            let plant = *known.entry(kind).or_insert_with(|| {
+                let (tree, height) = tree(kind.0, kind.1, pictures);
+                impostors.show_model(&tree, height)
+            });
+            for (i, turned) in members {
+                impostors.place(stands(&data.hills[i], turned, plant));
             }
-        });
-        let groups: Vec<_> = groups.collect();
-        let part = Part {
-            shown: true,
-            ..Default::default()
-        };
+        }
+        impostors.add_low(&data.model);
+        let model = impostors.model();
+        let levels = model.textures.iter().flat_map(|texture| &texture.levels);
+        log.push(format!(
+            "track: {} plants far away as pictures of {}, {} MB, {} ms",
+            model.seeds.len(),
+            model.materials.len(),
+            levels.map(|level| level.len()).sum::<usize>() >> 20,
+            start.elapsed().as_millis()
+        ));
         Ok(Self {
-            model: Model::new(renderer, &data)?,
-            parts: vec![part; groups.len()],
-            groups,
+            pictures: match model.seeds.is_empty() {
+                true => None,
+                false => Some(Model::new(renderer, &model)?),
+            },
+            groups: cells.into_values().collect(),
         })
     }
 
     fn look_from(&mut self, eye: Vec3) {
-        for (group, part) in self.groups.iter().zip(&mut self.parts) {
-            let near = Self::NEAR[usize::from(!part.shown)];
-            part.shown = group.middle.distance_squared(eye) > near * near;
+        for group in &mut self.groups {
+            let closest = eye.clamp(group.corners.0, group.corners.1);
+            group.near = closest.distance_squared(eye) < Self::NEAR * Self::NEAR;
         }
+    }
+}
+
+/// As `grow_trees` places it.
+fn stands(tree: &PlacedTree, turned: f32, plant: usize) -> Place {
+    Place {
+        root: tree.place,
+        height: tree.height,
+        turned,
+        plant,
     }
 }
 
@@ -210,8 +251,16 @@ fn by_model(trees: &[PlacedTree]) -> BTreeMap<(Species, u32), Vec<(usize, f32)>>
     models
 }
 
-/// Models of the trees of a track that are more than a part of its own model, and where each of them stands.
-pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'static>, Vec<Mat4>)> {
+/// The model of a tree, and where trees like that stand.
+pub struct Grown {
+    pub model: ModelData<'static>,
+    /// Of the model, in metres.
+    height: f32,
+    pub roots: Vec<Mat4>,
+}
+
+/// The trees of a track that are more than a part of its own model.
+pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<Grown> {
     let places = by_model(&data.trees);
     let grown: Vec<_> = std::thread::scope(|scope| {
         let threads = places
@@ -234,8 +283,19 @@ pub fn grow_trees(data: &TrackData, pictures: &Pictures) -> Vec<(ModelData<'stat
             roots.collect::<Vec<_>>()
         });
     let roots: Vec<_> = roots.collect();
-    let grown = grown.into_iter().map(|(tree, _)| tree);
-    grown.zip(roots).collect()
+    let all = grown.into_iter().zip(roots);
+    let all = all.map(|((mut model, height), roots)| {
+        model.stand_in = height;
+        for foliage in &mut model.foliage {
+            foliage.stand_in = height;
+        }
+        Grown {
+            model,
+            height,
+            roots,
+        }
+    });
+    all.collect()
 }
 
 /// In metres.
@@ -250,13 +310,13 @@ fn light(
     directory: &Path,
     layout: Option<&str>,
     data: &TrackData,
-    grown: &[(ModelData, Vec<Mat4>)],
+    grown: &[Grown],
     line: &[Vec3],
     most: usize,
     progress: bake::Progress,
 ) -> (Option<LightVolume>, Vec<String>) {
     let mut models = vec![(&data.model, &[Mat4::IDENTITY][..])];
-    models.extend(grown.iter().map(|(tree, roots)| (tree, &**roots)));
+    models.extend(grown.iter().map(|tree| (&tree.model, &*tree.roots)));
     let name = directory.file_name().unwrap_or_default().to_string_lossy();
     // Each layout has its own light, as it has its own models.
     let name = match layout {
@@ -314,14 +374,11 @@ impl Track {
         // Without one, that of an earlier track must go.
         renderer.set_light_volume(volume.unwrap_or_default())?;
 
+        let forest = Forest::new(renderer, &data, &grown, &pictures, &mut log)?;
         let mut trees = Vec::new();
-        for (data, roots) in grown {
-            trees.push((Model::new(renderer, &data)?, roots));
+        for tree in grown {
+            trees.push((Model::new(renderer, &tree.model)?, tree.roots));
         }
-        let forest = match data.trees.len() > MANY_TREES {
-            true => Some(Forest::new(renderer, &data.trees, &pictures)?),
-            false => None,
-        };
         let mut lamps = lamps::garage_lamps(&data.pits, &data.model);
         let garages = lamps.len();
         let mut masts = Vec::new();
@@ -358,9 +415,7 @@ impl Track {
     /// Chooses which trees are drawn in detail. Must be called before the first `instances`, and whenever the camera
     /// has moved.
     pub fn look_from(&mut self, eye: Vec3) {
-        if let Some(forest) = &mut self.forest {
-            forest.look_from(eye);
-        }
+        self.forest.look_from(eye);
     }
 
     /// What to add to `Light::exposure` for a camera at a place.
@@ -392,22 +447,16 @@ impl Track {
         };
         let mut instances = vec![track];
         let masts = self.masts.iter().filter(|_| lamps);
-        let all_trees = self.trees.iter().filter(|_| self.forest.is_none());
-        for (model, roots) in all_trees.chain(masts) {
+        for (model, roots) in masts {
             instances.extend(roots.iter().map(|root| still(model, root)));
         }
-        if let Some(forest) = &self.forest {
-            instances.push(Instance {
-                show: Show::Each(&forest.parts),
-                ..still(&forest.model, &Mat4::IDENTITY)
-            });
-            let groups = forest.groups.iter().zip(&forest.parts);
-            for (group, _) in groups.filter(|(_, part)| !part.shown) {
-                instances.extend(group.members.iter().map(|(model, place)| {
-                    let (model, roots) = &self.trees[*model];
-                    still(model, &roots[*place])
-                }));
-            }
+        let pictures = self.forest.pictures.iter();
+        instances.extend(pictures.map(|model| still(model, &Mat4::IDENTITY)));
+        for group in self.forest.groups.iter().filter(|group| group.near) {
+            instances.extend(group.members.iter().map(|(model, place)| {
+                let (model, roots) = &self.trees[*model];
+                still(model, &roots[*place])
+            }));
         }
         instances
     }

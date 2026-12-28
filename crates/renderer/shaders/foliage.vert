@@ -90,7 +90,7 @@ vec3 ground_color(Material material, vec2 uv, vec3 place) {
         }
         color.rgb *= sum;
     }
-    return color.rgb * material.albedo;
+    return natural(color.rgb * material.albedo);
 }
 
 // Sets all outputs that do not depend on the last frame. Returns false if nothing is to be drawn.
@@ -185,7 +185,8 @@ bool make(out vec3 world) {
             float size = mesh.size * seed.height;
             float share = share_of_leaves(size * pixels_per_metre(distance(root, eye), view), float(mesh.items));
             float rank = (float(number) + 0.5) / float(mesh.items);
-            point = leaf_corner(mesh, leaf, corner, growth_of_leaf(rank, share), number, root.xz);
+            float left = leaves_left(mesh.stand_in * seed.height, distance(root, eye));
+            point = leaf_corner(mesh, leaf, corner, growth_of_leaf(rank, share, left), number, root.xz);
             float c = cos(seed.turned);
             float s = sin(seed.turned);
             mat3 turn = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
@@ -200,7 +201,8 @@ bool make(out vec3 world) {
             float size = mesh.size * scale_of(to_world);
             float share = share_of_leaves(size * pixels_per_metre(distance(center, eye), view), float(mesh.items));
             float rank = (float(item) + 0.5) / float(mesh.items);
-            point = leaf_corner(mesh, leaf, corner, growth_of_leaf(rank, share), item, root.xz);
+            float left = leaves_left(mesh.stand_in * scale_of(to_world), distance(root, eye));
+            point = leaf_corner(mesh, leaf, corner, growth_of_leaf(rank, share, left), item, root.xz);
             world = transform_point(to_world, point.position);
             out_normal = transform_vector(to_world, point.normal);
         }
@@ -209,16 +211,11 @@ bool make(out vec3 world) {
         // The side that is seen. The crown's own shape shows in the light as well.
         out_normal = normalize(out_normal);
         out_normal = dot(out_normal, eye - world) < 0.0 ? -out_normal : out_normal;
-        // More so for the large leaves that stand for many.
-        float crown = mix(0.7, 2.5, smoothstep(30.0, 200.0, distance(root, eye)));
         vec3 outside = normalize(world - center);
-        out_normal = normalize(out_normal + crown * outside);
+        out_normal = normalize(out_normal + crown_shape(distance(root, eye)) * outside);
         out_tangent = outside * 2.5;
         out_uv = point.uv;
-        uint tree = floatBitsToUint(root.x) ^ (floatBitsToUint(root.z) >> 3);
-        float warm = random(tree) - 0.5;
-        float bright = (0.85 + 0.3 * random(tree + 1u)) * (0.8 + 0.4 * random(item + 5u));
-        out_tint = vec4(mesh.tint * bright * (1.0 + warm * vec3(0.35, 0.0, -0.2)), 1.0 - point.shade);
+        out_tint = vec4(mesh.tint * color_of_plant(root) * (0.8 + 0.4 * random(item + 5u)), 1.0 - point.shade);
     }
     out_position = world;
     return true;

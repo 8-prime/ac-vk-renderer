@@ -8,6 +8,8 @@
 const float FEWEST = 32.0;
 // The part of the drawn leaves that are about to vanish.
 const float VANISHING = 0.15;
+// With this share, even the last leaf has its full size.
+const float ALL = 1.25;
 
 // The size of one metre in pixels, `far` metres from the eye. For shadows, not more than the map has, and
 // only half of it, as nobody sees the single leaves of a shadow.
@@ -39,8 +41,35 @@ float growth(float rank, float share) {
     return clamp((share - rank) / (VANISHING * share), 0.0, 1.0);
 }
 
-float growth_of_leaf(float rank, float share) {
-    return growth(rank, share) * inversesqrt(min(share / OUTER, 1.0));
+// `left` is `leaves_left`.
+float growth_of_leaf(float rank, float share, float left) {
+    return growth(rank, min(share, ALL) * left) * inversesqrt(min(share / OUTER, 1.0));
+}
+
+// Far away, whole plants are drawn as pictures of them. First the picture appears where the leaves are, then the leaves
+// vanish one by one. So nothing pops, as both show the same plant. It depends on the height of the plant in pixels, so
+// that the picture is never seen much larger than it is.
+const float PICTURE_STARTS = 330.0;
+const float PICTURE_IS_FULL = 270.0;
+const float LEAVES_END = 215.0;
+// The models of trees may not be there further away than this. Matches `Forest::NEAR` in world.rs.
+const float MODELS_END = 235.0;
+
+// `height` is `Mesh::stand_in` in the world.
+float plant_pixels(float height, float far) {
+    float pixels = height * frame.views[0].scale / max(far, 0.5);
+    pixels = min(pixels, LEAVES_END * MODELS_END / max(far, 0.5));
+    // From close by, a picture is wrong, however small it is.
+    return max(pixels, PICTURE_STARTS * 2.5 * height / max(far, 0.5));
+}
+
+// How much of the leaves is left.
+float leaves_left(float height, float far) {
+    return height <= 0.0 ? 1.0 : smoothstep(LEAVES_END, PICTURE_IS_FULL, plant_pixels(height, far));
+}
+
+float picture_shown(float height, float far) {
+    return 1.0 - smoothstep(PICTURE_IS_FULL, PICTURE_STARTS, plant_pixels(height, far));
 }
 
 float scale_of(Transform t) {
@@ -53,7 +82,11 @@ uint drawn_items(Mesh mesh, Transform to_world, uint view) {
     float size = mesh.size * scale_of(to_world);
     if (mesh.kind == LEAVES) {
         float share = share_of_leaves(size * pixels_per_metre(far, view), float(mesh.items));
-        return uint(ceil(min(share, 1.0) * float(mesh.items)));
+        float left = leaves_left(mesh.stand_in * scale_of(to_world), distance(transform_point(to_world, vec3(0.0)), frame.eye.xyz));
+        return uint(ceil(min(min(share, ALL) * left, 1.0) * float(mesh.items)));
+    }
+    if (mesh.kind == IMPOSTORS) {
+        return mesh.seeds;
     }
     // The closest seed that there may be.
     far = max(far - length(mesh.half_size), 0.0);
@@ -62,6 +95,7 @@ uint drawn_items(Mesh mesh, Transform to_world, uint view) {
         // The box around the trees is a bit higher than the highest one.
         size *= 2.0 * mesh.half_size.y;
         share = share_of_leaves(size * pixels_per_metre(far, view), float(mesh.items));
+        share = min(share, ALL) * leaves_left(mesh.stand_in * 2.0 * mesh.half_size.y, far);
     } else {
         if (far > frame.grass_reach) {
             return 0;
@@ -97,4 +131,16 @@ float random(uint seed) {
     seed = seed * 747796405u + 2891336453u;
     seed = ((seed >> ((seed >> 28) + 4u)) ^ seed) * 277803737u;
     return float((seed >> 22) ^ seed) / 4294967295.0;
+}
+
+// How much of the crown's own shape shows in the light of its leaves. More so for the large leaves that stand for many.
+float crown_shape(float far) {
+    return mix(0.7, 2.5, smoothstep(30.0, 200.0, far));
+}
+
+// No two plants have quite the same colour.
+vec3 color_of_plant(vec3 root) {
+    uint tree = floatBitsToUint(root.x) ^ (floatBitsToUint(root.z) >> 3);
+    float warm = random(tree) - 0.5;
+    return (0.85 + 0.3 * random(tree + 1u)) * (1.0 + warm * vec3(0.35, 0.0, -0.2));
 }

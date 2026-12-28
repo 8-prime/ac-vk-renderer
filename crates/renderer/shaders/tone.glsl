@@ -7,8 +7,9 @@ vec3 graded(vec3 x) {
     const float SUN = 1.42;
     const float COLOR = 1.18;
     float light = max(dot(x, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
-    // Bright light is almost white anyway, and would turn yellow.
-    float color = mix(COLOR, 1.0, smoothstep(0.4, 1.5, light));
+    // Bright light is almost white anyway, and would turn yellow. What has a strong colour already would turn to neon.
+    float strong = 1.0 - min(min(x.r, x.g), x.b) / max(max(max(x.r, x.g), x.b), 1e-5);
+    float color = mix(COLOR, 1.0, max(smoothstep(0.4, 1.5, light), smoothstep(0.55, 0.9, strong)));
     // From a light of 0.05 to one of 0.4.
     float part = smoothstep(-4.322, -1.322, log2(light));
     return max(mix(vec3(light), x, color), vec3(0.0)) * mix(SHADE, SUN, part);

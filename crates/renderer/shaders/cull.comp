@@ -142,9 +142,12 @@ void main() {
         Transform to_world = frame.transforms.at[object.transform];
         View view = frame.views[view_index];
         // Always the camera's distance, so that shadows belong to what is visible.
-        float distance = distance(transform_point(to_world, mesh.center), frame.eye.xyz);
+        float from_eye = distance(transform_point(to_world, mesh.center), frame.eye.xyz);
         Box box = project(view.matrix, to_world, mesh);
-        if (box.outside || distance < mesh.distances.x || distance >= mesh.distances.y
+        // A trunk without leaves, whose picture is drawn instead.
+        bool replaced = mesh.kind == TRIANGLES && leaves_left(mesh.stand_in * scale_of(to_world),
+            distance(transform_point(to_world, vec3(0.0)), frame.eye.xyz)) <= 0.0;
+        if (box.outside || replaced || from_eye < mesh.distances.x || from_eye >= mesh.distances.y
                 || (camera ? (object.flags & HIDDEN) != 0 : mesh.casts_shadows == 0 || view.perspective == 2)) {
             atomicAdd(outside, 1);
         } else {
@@ -157,7 +160,7 @@ void main() {
             if (behind) {
                 atomicAdd(hidden, 1);
             } else {
-                uint lod = select_lod(mesh, to_world, view, distance, camera);
+                uint lod = select_lod(mesh, to_world, view, from_eye, camera);
                 count = mesh.lods[lod].index_count / 3;
                 if (mesh.kind != TRIANGLES) {
                     uint all = mesh.items * mesh.seeds;

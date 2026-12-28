@@ -1,7 +1,7 @@
 //! Finds out on the CPU how light gets around a track and into a car, once. The results are kept in files.
 
 mod bvh;
-mod cache;
+pub(crate) mod cache;
 mod car;
 mod solid;
 pub(crate) mod texels;
@@ -17,21 +17,21 @@ const VERSION: u32 = 1;
 
 /// Tells inputs apart. After G. Fowler, L. Noll and K. Vo.
 #[derive(Clone, Copy)]
-pub struct Digest(u64);
+pub struct Digest(pub(crate) u64);
 
 impl Digest {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut digest = Self(0xcbf2_9ce4_8422_2325);
         digest.add(VERSION);
         digest
     }
 
-    fn add(&mut self, value: u32) {
+    pub(crate) fn add(&mut self, value: u32) {
         self.0 = (self.0 ^ u64::from(value)).wrapping_mul(0x0100_0000_01b3);
         self.0 ^= self.0 >> 32;
     }
 
-    fn add_vector(&mut self, value: Vec3) {
+    pub(crate) fn add_vector(&mut self, value: Vec3) {
         for part in value.to_array() {
             self.add(part.to_bits());
         }
@@ -43,7 +43,7 @@ pub type Progress<'a> = &'a (dyn Fn(f32) + Sync);
 
 /// Splits the numbers from 0 to `count` into parts, and calls `work` for each part. The results are in order and
 /// do not depend on the number of processors.
-fn parallel<T: Send>(
+pub(crate) fn parallel<T: Send>(
     count: usize,
     part: usize,
     work: impl Fn(std::ops::Range<usize>) -> T + Sync,

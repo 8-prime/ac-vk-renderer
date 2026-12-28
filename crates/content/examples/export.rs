@@ -453,14 +453,17 @@ fn main() -> Result<()> {
                         scene.place(forest[&seed.source], matrix, tint);
                     }
                 }
-                FoliageKind::Leaves(_) => return Err("leaves in a track".into()),
+                FoliageKind::Leaves(_) | FoliageKind::Impostors { .. } => {
+                    return Err("unexpected plants in a track".into());
+                }
             }
         }
         grass.materials.iter_mut().for_each(|m| *m += ground);
         let object = scene.add_shape("grass", &grass, true)?;
         scene.place(object, Mat4::IDENTITY, Vec3::ONE);
 
-        for (i, (tree, roots)) in grow_trees(&data, &pictures).iter().enumerate() {
+        for (i, grown) in grow_trees(&data, &pictures).iter().enumerate() {
+            let tree = &grown.model;
             let first = scene.add_materials(tree, &format!("tree-{i}"))?;
             let [mut shape, _] = meshes(tree, None, Mat4::IDENTITY, first);
             for foliage in &tree.foliage {
@@ -471,7 +474,7 @@ fn main() -> Result<()> {
                 add_leaves(&mut shape, foliage, leaves, first + foliage.material as u32);
             }
             let object = scene.add_shape(&format!("tree-{i}"), &shape, true)?;
-            for root in roots {
+            for root in &grown.roots {
                 scene.place(object, *root, tree_tint(root.w_axis.truncate()));
             }
         }

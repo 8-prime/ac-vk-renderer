@@ -227,12 +227,12 @@ impl ViewPipelines {
 }
 
 struct Pipelines {
-    /// Opaque, alpha test and foliage, as for the next two.
-    depth: [Owned<vk::Pipeline>; 3],
-    shadow: [Owned<vk::Pipeline>; 3],
-    solid: [Owned<vk::Pipeline>; 3],
+    /// Opaque, alpha test, foliage and impostors, as for the next two.
+    depth: [Owned<vk::Pipeline>; 4],
+    shadow: [Owned<vk::Pipeline>; 4],
+    solid: [Owned<vk::Pipeline>; 4],
     /// The same, but these also say where water is.
-    solid_wet: Option<[Owned<vk::Pipeline>; 3]>,
+    solid_wet: Option<[Owned<vk::Pipeline>; 4]>,
     /// Finds what rough and smooth water mirrors, and adds it.
     reflections: Option<[Owned<vk::Pipeline>; 3]>,
     glow: Option<GlowPipelines>,
@@ -1115,6 +1115,7 @@ impl SceneView {
             },
             shadowed_lamps,
             lenses,
+            unused_too: [0; 3],
             lod_error: self.settings.lod_error,
             leaf_size: self.settings.leaf_size,
             grass_reach: self.settings.grass_reach,
@@ -1700,6 +1701,24 @@ impl Pipelines {
             ..desc
         };
         let (depth_foliage, shadow_foliage) = (foliage(depth), foliage(shadow));
+        // Pictures of whole plants, which have holes.
+        let impostor = |fragment, desc| PipelineDesc {
+            vertex: spirv!("impostor.vert"),
+            fragment: Some(fragment),
+            bindings: &[],
+            attributes: &[],
+            cull_back: false,
+            ..desc
+        };
+        let depth_impostor = impostor(
+            if settings.temporal {
+                spirv!("depth_motion_impostor.frag")
+            } else {
+                spirv!("depth_impostor.frag")
+            },
+            depth_alpha_test,
+        );
+        let shadow_impostor = impostor(spirv!("shadow_impostor.frag"), shadow_alpha_test);
         let wet = |desc| PipelineDesc {
             fragment: Some(spirv!("scene_water.frag")),
             more_color: Some(WATER_FORMAT),
@@ -1711,6 +1730,12 @@ impl Pipelines {
         };
         let (opaque_wet, alpha_test_wet, foliage_wet) =
             (wet(opaque), wet(alpha_test), wet(foliage));
+        let plant = PipelineDesc {
+            constants: [true, multisampled, true, true],
+            ..alpha_test
+        };
+        let impostors = impostor(spirv!("scene_impostor.frag"), plant);
+        let impostors_wet = impostor(spirv!("scene_water_impostor.frag"), wet(plant));
         let add_reflections = PipelineDesc {
             layout,
             vertex: spirv!("output.vert"),
@@ -1727,22 +1752,26 @@ impl Pipelines {
                 pipeline(&depth)?,
                 pipeline(&depth_alpha_test)?,
                 pipeline(&depth_foliage)?,
+                pipeline(&depth_impostor)?,
             ],
             shadow: [
                 pipeline(&shadow)?,
                 pipeline(&shadow_alpha_test)?,
                 pipeline(&shadow_foliage)?,
+                pipeline(&shadow_impostor)?,
             ],
             solid: [
                 pipeline(&opaque)?,
                 pipeline(&alpha_test)?,
                 pipeline(&foliage)?,
+                pipeline(&impostors)?,
             ],
             solid_wet: if settings.screen_reflections {
                 Some([
                     pipeline(&opaque_wet)?,
                     pipeline(&alpha_test_wet)?,
                     pipeline(&foliage_wet)?,
+                    pipeline(&impostors_wet)?,
                 ])
             } else {
                 None

@@ -7,8 +7,8 @@ const uint MAX_LODS = 8;
 const uint MAX_CASCADES = 4;
 // Objects are culled in blocks of this size.
 const uint BLOCK = 64;
-// Opaque, alpha test, foliage, blend.
-const uint BUCKETS = 4;
+// Opaque, alpha test, foliage, impostors, blend.
+const uint BUCKETS = 5;
 const uint NO_MESH = ~0u;
 const uint MAX_PROBES = 63;
 const uint PROBE_GRID = 32;
@@ -43,7 +43,8 @@ struct Mesh {
     float size;
     vec2 pictures;
     float width;
-    float unused;
+    // Not 0 if impostors take over far away, see `Foliage` in scene.rs.
+    float stand_in;
     Lod lods[MAX_LODS];
 };
 
@@ -51,6 +52,7 @@ const uint TRIANGLES = 0;
 const uint LEAVES = 1;
 const uint TREES = 2;
 const uint GRASS = 3;
+const uint IMPOSTORS = 4;
 
 struct Leaf {
     vec3 position;
@@ -300,9 +302,9 @@ layout(buffer_reference, std430) readonly buffer Frame {
     uint first_block[BUCKETS + 1];
     // 0 if there is no pyramid of an earlier frame.
     uint has_pyramid;
+    uint cascades;
     // Of the picture, in pixels.
     uvec2 size;
-    uint cascades;
     uint has_occlusion;
     // In pixels, as the next one. No leaf is drawn smaller than that.
     float leaf_size;
@@ -328,6 +330,8 @@ layout(buffer_reference, std430) readonly buffer Frame {
     uint shadowed_lamps;
     // How much each kind of lamp's glass shines, and then the factor for things that always shine.
     float lenses[8];
+    // So that the next ones start where they must.
+    uint unused_too[3];
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // How much of the sky they see, and how bright the things around them are.
@@ -338,6 +342,21 @@ layout(buffer_reference, std430) readonly buffer Frame {
     // The corner of the grid, 1 / the size of a cell, and whether there are any probes.
     vec4 probe_grid;
 };
+
+// The colour of the ground and of plants without what no real plant has. AC multiplies several green pictures, so that
+// almost no blue is left, and in the light of lamps such grass glows like neon. Real leaves and grass reflect about a
+// third as much blue as green. The brightness stays the same.
+vec3 natural(vec3 color) {
+    const float LEAST = 0.3;
+    float high = max(max(color.r, color.g), color.b);
+    float low = min(min(color.r, color.g), color.b);
+    if (low >= LEAST * high) {
+        return color;
+    }
+    float light = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    // Towards grey, just so far that the weakest part is no less than that.
+    return mix(color, vec3(light), (LEAST * high - low) / max(light - low + LEAST * (high - light), 1e-6));
+}
 
 // Some shaders have their own.
 #ifndef OWN_CONSTANTS

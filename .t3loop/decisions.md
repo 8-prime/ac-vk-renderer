@@ -464,3 +464,21 @@ The sky was 8 times brighter without them.
 Decision: Only lamps that stand on the track count for the exposure. The camera makes up for less darkness than before, so that a night is
 about as dark without headlights as with them. Headlights are a bit stronger and reach further, but send less light down right before the bumper.
 Consequences: Without any lights, one sees little more than outlines at night, as in reality. `DARKEST` in `atmosphere.rs` is the number to change.
+
+## D-051: Far plants are pictures that are lit
+Date: 2026-12-28
+Status: accepted
+Context: The user finds the draw distance of plants jarring, and wants to get closer to the Chlorophyll Engine. Far trees had few leaves of 5 pixels
+each, which looked like paper, turned into another tree at 270 m, and had no shadows. That engine draws far forests as aggregates made of voxels.
+Decision: Pictures of each plant from 36 sides, with normals, depth and how much sun reaches each point. They are lit by the same
+shader as everything else. Real voxels would need far more memory or another way to draw, and we stay with what all cards can do (D-017).
+Consequences: GPU times are 1 to 19 % lower than before on the Nordschleife and up to 17 % lower on Magione, whose wet night in the chase view stays the
+same (means of three alternating runs). The first load of the Nordschleife takes about 10 seconds more, later ones less than one.
+They are in a model of their own, so the baked light of tracks stays valid. Grass now reaches 250 m, which cost nothing that could be measured.
+
+## D-052: Plants have natural colours
+Date: 2026-12-28
+Status: accepted
+Context: Grass in headlights was a toxic green. Its strongest channel was 57 times its weakest one, and in the user's reference video it is 5 to 8.
+Decision: `natural` in `scene.glsl` limits that for ground and plants, and the grade does not make strong colours stronger. The brightness stays the same.
+Consequences: Also by day, grass is a bit less green. The general look of D-046 stays.

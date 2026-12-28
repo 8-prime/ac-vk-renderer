@@ -22,16 +22,30 @@ layout(set = 1, binding = 9) uniform texture2DArray shadow_depth;
 // The pictures of the car's mirrors.
 layout(set = 3, binding = 6) uniform sampler2D mirror_pictures[MAX_MIRRORS];
 
+layout(location = 4) flat in uint material_and_lenses;
+#ifdef IMPOSTOR
+#include "impostor.glsl"
+#include "foliage.glsl"
+layout(location = 0) in vec3 position_on_picture;
+layout(location = 5) in vec4 tint_of_plant;
+// The pictures say what the vertices do for other things.
+vec3 position;
+vec3 vertex_normal;
+vec3 vertex_tangent;
+vec4 tint;
+const vec2 uv = vec2(0.0);
+const uvec2 glow_and_flags = uvec2(0);
+#else
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 vertex_normal;
 layout(location = 2) in vec2 uv;
 // For leaves, a way out of the crown.
 layout(location = 3) in vec3 vertex_tangent;
-layout(location = 4) flat in uint material_and_lenses;
 // A factor for the colour, and how much of the surroundings a plant leaves open.
 layout(location = 5) in vec4 tint;
 // See `Object`: its glow and its flags.
 layout(location = 8) flat in uvec2 glow_and_flags;
+#endif
 
 // The exposure at noon, see `SkyLight::exposure`.
 const float NOON_EXPOSURE = 1.666;
@@ -610,7 +624,22 @@ void main() {
             return;
         }
     }
+#ifdef IMPOSTOR
+    Seen seen = look_at_pictures(material, true);
+    if (seen.alpha <= (MULTISAMPLED ? 0.0 : 0.4999)) {
+        discard;
+    }
+    vec4 color = vec4(seen.color, 1.0);
+    // Its maps are not what these usually are.
+    material.flags &= ~(NORMAL_MAP | SHINE_MAP);
+    position = position_on_picture + towards * seen.depth;
+    vec3 out_of_crown = normalize(position - middle);
+    vertex_normal = seen.normal + crown_shape(distance(middle, frame.eye.xyz)) * out_of_crown;
+    vertex_tangent = out_of_crown * 2.5;
+    tint = vec4(tint_of_plant.rgb, 1.0 - seen.shade);
+#else
     vec4 color = sample_map(material.maps[0], uv);
+#endif
     // Whatever the depth pre-pass did not draw at all. The depth test does the rest.
     if (ALPHA_TEST && coverage(color.a, material.alpha_ref, MULTISAMPLED) <= 0.0) {
         discard;
@@ -690,6 +719,9 @@ void main() {
     float metallic = material.metallic * (1.0 - smoothstep(0.45, 0.75, strong));
     color.rgb = clamp(color.rgb * material.albedo * mix(1.0, material.metal_gain, metallic), 0.0, 1.0);
     color.rgb = clamp(color.rgb * tint.rgb, 0.0, 1.0);
+    if ((material.flags & (FOLIAGE | LAYERS)) != 0) {
+        color.rgb = natural(color.rgb);
+    }
     s.color = color.rgb * (1.0 - metallic);
     s.reflectance = mix(vec3(material.reflectance * mix(0.4, 1.0, reflects)), color.rgb, metallic);
 
@@ -710,6 +742,9 @@ void main() {
     float lit = !shows_shadow ? 1.0 : facing > 0.0 || s.translucency > 0.0 || s.leaves
         // A plant's crossed pictures would shade each other as whole planes.
         ? sunlight(position + to_sun * material.leaves, surface_normal, abs(facing)) : 0.0;
+#ifdef IMPOSTOR
+    lit *= seen.sun;
+#endif
     float occlusion = 1.0;
     if (HAS_OCCLUSION && frame.has_occlusion != 0) {
         vec2 near = texelFetch(occlusion_map, ivec2(gl_FragCoord.xy), 0).rg;
@@ -723,6 +758,13 @@ void main() {
     }
     // Both know the same corners of solid things.
     occlusion = (material.flags & FOLIAGE) != 0 ? occlusion * tint.a : min(occlusion, tint.a);
+#ifdef IMPOSTOR
+    // The dark gaps between leaves, which the pass for occlusion finds if they are there.
+    occlusion *= mix(0.55, 1.05, seen.sky);
+    // Far from the road, nothing was baked, but it is dark between the trees of a forest, the more so the lower.
+    float low = clamp(0.5 - 0.6 * (position.y - middle.y) / mixed.z, 0.0, 1.0);
+    occlusion *= 1.0 - 0.75 * mixed.w * low * smoothstep(0.3, 0.5, arriving.open.x);
+#endif
     // Also for blended surfaces, as marks on the road are in the shade of a car like the road itself.
     occlusion = min(occlusion, past_blockers(position, surface_normal));
     // Few lamps throw shadows. What the others must not reach is inside of things, or below a roof.

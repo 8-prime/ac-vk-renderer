@@ -2,10 +2,11 @@
 
 mod common;
 
+use acvk_renderer::ash::vk;
 use acvk_renderer::glam::{Mat4, Vec2, Vec3};
 use acvk_renderer::scene::{
-    Camera, Foliage, FoliageKind, Leaf, Lenses, Light, Material, Mesh, ModelData, Node, Seed,
-    Surface, Sway, Vertex, Wind,
+    Camera, Foliage, FoliageKind, Impostor, Leaf, Lenses, Light, Material, Mesh, ModelData, Node,
+    Seed, Surface, Sway, Texture, Vertex, Wind,
 };
 use acvk_renderer::{Instance, Model, Settings};
 use common::{Offscreen, Picture};
@@ -83,6 +84,7 @@ fn leaves_of(kind: FoliageKind) -> Foliage {
         pictures: (1, 1),
         tint: Vec3::new(0.2, 0.5, 0.1),
         cast_shadows: true,
+        stand_in: 0.0,
     }
 }
 
@@ -154,6 +156,111 @@ fn leaves_do_not_pop() {
     assert!(most < 1.6 * middle, "{changes:?}");
     drop(bush);
     offscreen.finish();
+}
+
+/// The ball of leaves, 2 m high, and pictures of a ball that is a bit darker.
+fn bush_with_pictures() -> [ModelData<'static>; 2] {
+    let mut leaves = bush();
+    leaves.foliage[0].stand_in = 2.0;
+
+    const SIDE: u32 = 32 * Impostor::GRID;
+    let texel = |x: u32, y: u32| {
+        let part = |x: u32| {
+            let at = ((x % 32) as f32 + 0.5) / 32.0;
+            (at - Impostor::MARGIN) / (1.0 - 2.0 * Impostor::MARGIN) * 2.0 - 1.0
+        };
+        let at = Vec2::new(part(x), -part(y));
+        let high = (1.0 - at.length_squared()).max(0.0).sqrt();
+        (at, high)
+    };
+    let texture = |color, bytes: &dyn Fn(Vec2, f32) -> [f32; 4]| {
+        let level = |level: u32| {
+            let side = SIDE >> level;
+            let all = (0..side * side).flat_map(|i| {
+                let (at, high) = texel((i % side) << level, (i / side) << level);
+                bytes(at, high).map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8)
+            });
+            all.collect::<Vec<u8>>().into()
+        };
+        Texture {
+            format: vk::Format::R8G8B8A8_UNORM,
+            color,
+            width: SIDE,
+            height: SIDE,
+            levels: (0..3).map(level).collect(),
+        }
+    };
+    let mut pictures = model(Material {
+        surface: Surface::AlphaTest,
+        diffuse_map: Some(0),
+        normal_map: Some(1),
+        shine_map: Some(2),
+        color: 1.0,
+        ..GREEN
+    });
+    pictures.textures = vec![
+        texture(true, &|_, high| {
+            [0.3, 0.5, 0.2, f32::from(u8::from(high > 0.0))]
+        }),
+        texture(false, &|at, high| {
+            // Its size is a square, so the depth is a part of the diagonal.
+            let depth = high / 2.0_f32.sqrt();
+            [at.x * 0.5 + 0.5, at.y * 0.5 + 0.5, 0.3, depth * 0.5 + 0.5]
+        }),
+        texture(false, &|_, _| [0.6; 4]),
+    ];
+    pictures.seeds = vec![Seed {
+        position: -Vec3::Y,
+        height: 2.0,
+        normal: Vec3::new(1.0, 0.0, 0.0),
+        turned: 1.0,
+        uv: Vec2::splat(0.5),
+        source: 0,
+        unused: 0,
+    }];
+    pictures.foliage = vec![Foliage {
+        stand_in: 0.0,
+        ..leaves_of(FoliageKind::Impostors { seeds: 0..1 })
+    }];
+    [leaves, pictures]
+}
+
+/// Far away, a picture takes the place of the leaves, where they were and without a sudden change.
+#[test]
+fn pictures_take_over_from_leaves() {
+    for wetness in [0.0, 1.0] {
+        let mut offscreen = Offscreen::new(300, 300);
+        let [leaves, pictures] =
+            bush_with_pictures().map(|data| Model::new(&offscreen.renderer, &data).unwrap());
+        offscreen.renderer.set_wetness(wetness);
+        let light = Light::default();
+        let instances = [at(&leaves, Vec3::ZERO), at(&pictures, Vec3::ZERO)];
+        let mut last = None::<f32>;
+        // The bush gets smaller by 3 % each time.
+        for i in 0..60 {
+            let distance = 4.0 * 1.03_f32.powi(i);
+            let camera = Camera::look_at(Vec3::Z * distance, Vec3::ZERO, 0.8);
+            let empty = offscreen.render(&camera, &light, &[]);
+            let picture = offscreen.render(&camera, &light, &instances);
+            let triangles = offscreen.renderer.statistics().unwrap().camera.triangles;
+            // How large it looks, with the shares of its edge.
+            let now = cover(&picture, &empty, distance, 0.8);
+            assert!((0.7..1.35).contains(&now), "{now} from {distance} m");
+            if let Some(last) = last {
+                assert!((now - last).abs() < 0.12, "{last} {now}, {distance} m");
+            }
+            last = Some(now);
+            if i == 59 {
+                assert_eq!(triangles, 2, "only the picture");
+            }
+            if i == 0 {
+                let alone = offscreen.render(&camera, &light, &instances[..1]);
+                assert_eq!(picture.difference(&alone), 0.0, "no picture close by");
+            }
+        }
+        drop((leaves, pictures));
+        offscreen.finish();
+    }
 }
 
 /// Whole trees and grass on a ground, with a wall in front of some of them.

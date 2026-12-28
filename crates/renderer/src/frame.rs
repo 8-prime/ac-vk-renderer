@@ -10,10 +10,11 @@ use crate::scene::Lenses;
 
 /// Objects are culled in blocks of this size. Matches `BLOCK` in scene.glsl.
 pub(crate) const BLOCK: usize = 64;
-/// Opaque, alpha test, foliage, blend. Matches `BUCKETS` in scene.glsl.
-pub(crate) const BUCKETS: usize = 4;
+/// Opaque, alpha test, foliage, impostors, blend. Matches `BUCKETS` in scene.glsl.
+pub(crate) const BUCKETS: usize = 5;
 pub(crate) const FOLIAGE: usize = 2;
-pub(crate) const BLEND: usize = 3;
+pub(crate) const IMPOSTOR: usize = 3;
+pub(crate) const BLEND: usize = 4;
 /// Matches `MAX_CASCADES` in scene.glsl.
 pub(crate) const MAX_CASCADES: usize = 4;
 /// Matches `MAX_BLOCKERS` in scene.glsl.
@@ -135,8 +136,8 @@ pub(crate) struct FrameData {
     pub buffers: Addresses,
     pub first_block: [u32; BUCKETS + 1],
     pub has_pyramid: u32,
-    pub size: [u32; 2],
     pub cascades: u32,
+    pub size: [u32; 2],
     pub has_occlusion: u32,
     pub leaf_size: f32,
     pub lod_error: f32,
@@ -153,6 +154,8 @@ pub(crate) struct FrameData {
     pub glow: f32,
     pub shadowed_lamps: u32,
     pub lenses: [f32; 8],
+    /// So that the next ones start where they must.
+    pub unused_too: [u32; 3],
     pub probes: ProbeTable,
 }
 
@@ -191,7 +194,9 @@ pub(crate) struct Addresses {
     pub unused: vk::DeviceAddress,
 }
 
-// A size without padding, which also proves that there is none between the members.
+// A size without padding, which also proves that there is none between the members. `size` must be at a multiple of 8 bytes,
+// as the shaders' uvec2 is.
+const _: () = assert!(std::mem::offset_of!(FrameData, size) % 8 == 0);
 const _: () = assert!(
     size_of::<FrameData>()
         == size_of::<[View; 1 + MAX_CASCADES]>()
@@ -200,7 +205,7 @@ const _: () = assert!(
             + size_of::<[GpuMirror; MAX_MIRRORS]>()
             + size_of::<[Blocker; MAX_BLOCKERS]>()
             + 14 * 8
-            + (BUCKETS + 1 + 27) * 4
+            + (BUCKETS + 1 + 30) * 4
             + size_of::<ProbeTable>()
 );
 unsafe impl Plain for FrameData {}

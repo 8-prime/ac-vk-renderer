@@ -294,6 +294,7 @@ pub(crate) fn add(model: &mut ModelData, cards: &[Card]) {
                 tint: Vec3::ONE,
                 // As with AC's pictures of grass.
                 cast_shadows: false,
+                stand_in: 0.0,
             });
             model.seeds.extend_from_slice(seeds);
         }

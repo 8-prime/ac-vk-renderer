@@ -85,6 +85,7 @@ pub(super) fn leaf_foliage(species: Species) -> Foliage {
         pictures: if species.is_conifer() { (1, 1) } else { LEAVES },
         tint: shape.tint.into(),
         cast_shadows: true,
+        stand_in: 0.0,
     }
 }
 

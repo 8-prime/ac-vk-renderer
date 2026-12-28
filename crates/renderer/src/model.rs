@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
 
-use crate::frame::{BLEND, FOLIAGE};
+use crate::frame::{BLEND, FOLIAGE, IMPOSTOR};
 use crate::mirrors::{Glass, glasses};
 use crate::scene::{Foliage, FoliageKind, Material, ModelData, Node, Projection, Seed, Surface};
 use crate::storage::{
@@ -30,6 +30,7 @@ const LENS: u32 = 512;
 const LEAVES: u32 = 1;
 const TREES: u32 = 2;
 const GRASS: u32 = 3;
+const IMPOSTORS: u32 = 4;
 
 /// Its geometry may be that of other models, too, and so may its textures.
 pub struct Model {
@@ -161,6 +162,7 @@ impl Model {
                 distances: Vec2::from(mesh.distances),
                 lod_count: lods.len() as u32,
                 casts_shadows: (mesh.cast_shadows && surface != Surface::Blend).into(),
+                stand_in: data.stand_in,
                 ..Default::default()
             };
             gpu.lods[..lods.len()].copy_from_slice(&lods);
@@ -188,7 +190,9 @@ impl Model {
                 let (range, by) = match &foliage.kind {
                     FoliageKind::Leaves(_) => continue,
                     FoliageKind::Trees { seeds, .. } => (seeds, parts.leaves.start),
-                    FoliageKind::Grass { seeds, .. } => (seeds, first_material),
+                    FoliageKind::Grass { seeds, .. } | FoliageKind::Impostors { seeds } => {
+                        (seeds, first_material)
+                    }
                 };
                 let range = range.start as usize..range.end as usize;
                 for (to, from) in seeds[range.clone()].iter_mut().zip(&data.seeds[range]) {
@@ -203,7 +207,10 @@ impl Model {
                 geometry.meshes.push(mesh);
                 geometry.items.push(Item {
                     node: foliage.node,
-                    bucket: FOLIAGE,
+                    bucket: match foliage.kind {
+                        FoliageKind::Impostors { .. } => IMPOSTOR,
+                        _ => FOLIAGE,
+                    },
                     bounds,
                     hidden: false,
                 });
@@ -220,7 +227,11 @@ impl Model {
         if data.materials.len() != count || data.nodes.len() != geometry.nodes.len() {
             return Err("this is another model".into());
         }
-        if geometry.items.iter().any(|item| item.bucket == FOLIAGE) {
+        if geometry
+            .items
+            .iter()
+            .any(|item| matches!(item.bucket, FOLIAGE | IMPOSTOR))
+        {
             return Err("plants can not be painted".into());
         }
         check_materials(data, textures.len())?;
@@ -356,9 +367,16 @@ fn gpu_foliage(
             seeds.len() as u32,
             *blades,
         ),
+        FoliageKind::Impostors { seeds } => (
+            IMPOSTORS,
+            parts.seeds.start + seeds.start,
+            seeds.len() as u32,
+            1,
+        ),
     };
     let patterns = match foliage.kind {
         FoliageKind::Grass { .. } => [Pattern::Blade, Pattern::SimpleBlade],
+        FoliageKind::Impostors { .. } => [Pattern::Quad; 2],
         _ => [Pattern::Leaf, Pattern::SimpleLeaf],
     };
     let mut mesh = GpuMesh {
@@ -376,6 +394,7 @@ fn gpu_foliage(
         size: foliage.size,
         pictures: Vec2::new(foliage.pictures.0 as f32, foliage.pictures.1 as f32),
         width: foliage.width,
+        stand_in: foliage.stand_in,
         ..Default::default()
     };
     for (lod, pattern) in mesh.lods.iter_mut().zip(patterns) {
@@ -496,6 +515,19 @@ fn check_foliage(data: &ModelData) -> Result<()> {
                     && data.seeds[seeds.start as usize..seeds.end as usize]
                         .iter()
                         .all(|seed| (seed.source as usize) < data.materials.len())
+            }
+            FoliageKind::Impostors { seeds } => {
+                within(seeds, data.seeds.len())
+                    && data.seeds[seeds.start as usize..seeds.end as usize]
+                        .iter()
+                        .all(|seed| {
+                            let material = data.materials.get(seed.source as usize);
+                            material.is_some_and(|m| {
+                                m.diffuse_map.is_some()
+                                    && m.normal_map.is_some()
+                                    && m.shine_map.is_some()
+                            })
+                        })
             }
         };
         if !valid

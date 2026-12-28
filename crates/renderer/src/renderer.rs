@@ -80,7 +80,7 @@ impl Default for Settings {
             lamp_shadows: true,
             lod_error: 0.5,
             leaf_size: 5.0,
-            grass_reach: 100.0,
+            grass_reach: 250.0,
             occlusion_culling: true,
             occlusion: Occlusion::Fast,
             temporal: false,

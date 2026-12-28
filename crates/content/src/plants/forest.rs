@@ -1,15 +1,15 @@
-//! Many plants that are drawn without a model of their own: trees so far away that only their crowns matter, and the
-//! undergrowth.
+//! Many plants that are drawn without a model of their own: trees on the hills around a track, and the undergrowth.
 
 use std::collections::BTreeMap;
 
-use acvk_renderer::scene::{Foliage, FoliageKind, Leaf, ModelData, Seed, Sway};
+use acvk_renderer::scene::{Foliage, FoliageKind, Leaf, ModelData, Seed};
 use glam::Vec3;
 
 use super::assets::{Pictures, needles};
 use super::cards::PlacedTree;
 use super::grass::root;
 use super::grow::grow;
+use super::impostor::LOW_STAND_IN;
 use super::mesh::{leaf_foliage, leaf_material};
 use super::{Random, Species};
 
@@ -21,8 +21,9 @@ pub(crate) struct Style {
     leaves: usize,
     /// How many different ones there are of each species.
     variants: u32,
-    trunks: bool,
     cast_shadows: bool,
+    /// See `Foliage`.
+    stand_in: f32,
     /// Of the light from around, which plants close to the ground get less of. Up to 255.
     shade: u8,
 }
@@ -32,17 +33,8 @@ pub(crate) const HILLS: Style = Style {
     cell: 80.0,
     leaves: 600,
     variants: 1,
-    trunks: false,
     cast_shadows: false,
-    shade: 0,
-};
-/// In place of the models of trees that are not close to the camera.
-pub(crate) const DISTANT: Style = Style {
-    cell: 40.0,
-    leaves: 600,
-    variants: 3,
-    trunks: true,
-    cast_shadows: false,
+    stand_in: 1.0,
     shade: 0,
 };
 /// Bushes and the like, also beside the road.
@@ -50,8 +42,8 @@ const LOW: Style = Style {
     cell: 24.0,
     leaves: 0,
     variants: 4,
-    trunks: false,
     cast_shadows: true,
+    stand_in: LOW_STAND_IN,
     shade: 95,
 };
 /// The height up to which plants have so many leaves, so that these are about as large on all of them.
@@ -70,8 +62,6 @@ pub(crate) fn add_low(model: &mut ModelData, plants: &[PlacedTree], pictures: &P
 
 /// The area of all leaves is so much larger than that of the crown as seen from one side.
 const COVER: f32 = 3.0;
-/// A trunk consists of so many long leaves.
-const TRUNK: usize = 24;
 
 /// A plant of 1 m height with few, large leaves, and their length.
 fn sparse(species: Species, seed: u32, style: &Style) -> (Vec<Leaf>, f32) {
@@ -82,8 +72,7 @@ fn sparse(species: Species, seed: u32, style: &Style) -> (Vec<Leaf>, f32) {
     shades.sort_unstable();
     let limit = shades[shades.len() * 6 / 10];
     leaves.retain(|leaf| leaf.sway.shade <= limit);
-    let trunk = if style.trunks { TRUNK } else { 0 };
-    let count = style.leaves - trunk;
+    let count = style.leaves;
     // Small plants may have too few of them. More grow beside them.
     let mut random = Random::new(seed);
     let grown = leaves.len();
@@ -108,39 +97,13 @@ fn sparse(species: Species, seed: u32, style: &Style) -> (Vec<Leaf>, f32) {
         let low = f32::from(style.shade) * (1.3 - 0.8 * leaf.position.y.clamp(0.0, 1.0));
         leaf.sway.shade = leaf.sway.shade.saturating_add(low as u8);
     }
-    if style.trunks {
-        // They come first, as the last ones are left out far away. In random order too, so that a part of them still
-        // reaches the crown.
-        let top = shape.crown[0].0.max(0.1) + 0.12;
-        let trunk = (0..TRUNK).map(|i| {
-            let at = (i * 7 % TRUNK) as f32 / TRUNK as f32;
-            Leaf {
-                position: Vec3::Y * at * top,
-                picture: i as u32 % 6,
-                along: Vec3::Y * top * 0.16,
-                sway: Sway {
-                    // As dark as bark.
-                    shade: 215,
-                    ..Default::default()
-                },
-                up: Vec3::new((i as f32 * 2.4).cos(), 0.0, (i as f32 * 2.4).sin()),
-                fold: 0.3,
-            }
-        });
-        leaves.splice(0..0, trunk);
-    }
     (leaves, size)
 }
 
-/// Adds plants to a model in the world's space. Returns which of them each new entry of its foliage has.
-pub(crate) fn add(
-    model: &mut ModelData,
-    trees: &[PlacedTree],
-    pictures: &Pictures,
-    style: &Style,
-) -> Vec<Vec<usize>> {
+/// Adds plants to a model in the world's space.
+pub(crate) fn add(model: &mut ModelData, trees: &[PlacedTree], pictures: &Pictures, style: &Style) {
     if trees.is_empty() {
-        return Vec::new();
+        return;
     }
     let node = root(model);
     let mut cells: BTreeMap<(Species, i32, i32), Vec<usize>> = BTreeMap::new();
@@ -151,7 +114,6 @@ pub(crate) fn add(
     }
     let mut known = BTreeMap::new();
     let mut random = Random::new(1);
-    let mut groups = Vec::new();
     for ((species, ..), members) in &cells {
         let (source, count, size, material) = *known.entry(*species).or_insert_with(|| {
             let source = model.leaves.len() as u32;
@@ -209,10 +171,9 @@ pub(crate) fn add(
                 size,
                 width: foliage.width.max(0.6),
                 cast_shadows: style.cast_shadows,
+                stand_in: style.stand_in,
                 ..foliage
             });
-            groups.push(members.to_vec());
         }
     }
-    groups
 }

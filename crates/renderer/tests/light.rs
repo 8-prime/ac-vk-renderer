@@ -97,7 +97,7 @@ fn at(model: &Model, place: Vec3) -> Instance<'_> {
     }
 }
 
-/// How much `graded` in tone.glsl brightens a light, and how much stronger it makes its colour.
+/// How much `graded` in tone.glsl brightens a light, and how much stronger it makes its colour, if that is not strong already.
 fn grade(light: f32) -> (f32, f32) {
     let smoothstep = |low: f32, high: f32, x: f32| {
         let t = ((x - low) / (high - low)).clamp(0., 1.);

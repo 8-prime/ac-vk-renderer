@@ -85,6 +85,9 @@ pub struct Foliage {
     /// Multiplies the colour of the texture.
     pub tint: Vec3,
     pub cast_shadows: bool,
+    /// Not 0 if there are `Impostors` that take over when the plant gets small in the picture. The height of the plant of
+    /// `Leaves`, or a factor for that of each of the `Trees`. Twice as much if the impostor has half the texels.
+    pub stand_in: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +100,49 @@ pub enum FoliageKind {
     Trees { seeds: Range<u32>, leaves: u32 },
     /// Grass blades around these places.
     Grass { seeds: Range<u32>, blades: u32 },
+    /// Whole plants at these places, as pictures of them that were taken from all sides, see `Impostor`. `Seed::source` is
+    /// a material, which has the pictures as its diffuse and normal map, `Seed::uv` is `Impostor::size`, and
+    /// `Seed::normal` is `stand_in`, how much other plants close around take of the light from the sides, and nothing.
+    Impostors { seeds: Range<u32> },
+}
+
+/// How the pictures of a plant are arranged in the textures of `FoliageKind::Impostors`. Each is as seen from infinitely
+/// far away. impostor.glsl has the same numbers.
+///
+/// The first texture has the colour, and how much the plant covers. The second has the normal in the picture's own axes
+/// (x to the right, y up), in blue how much the plant itself hides from the light, and in alpha how far each point is in front of
+/// the plant's middle: 0 to 1 for -1 to 1 times the length of `size`. The third, a `shine_map`, has the part of the sunlight
+/// that the plant itself lets through to each point, if the sun is straight above, and 20° above the horizon to +z, and a
+/// third and two thirds of a turn from there.
+pub struct Impostor;
+
+impl Impostor {
+    /// Pictures side by side, and one below the other.
+    pub const GRID: u32 = 6;
+    /// Pictures around the plant. The first one is taken from +z, the next ones from further towards +x.
+    pub const AROUND: u32 = 12;
+    /// How high the camera is for each turn, in degrees.
+    pub const RISES: [f32; 3] = [4.0, 32.0, 62.0];
+    /// The part of a picture at each edge that is left empty.
+    pub const MARGIN: f32 = 1.0 / 32.0;
+    /// Mip levels, so that no texel has parts of two pictures.
+    pub const LEVELS: u32 = 6;
+
+    /// From the middle of the plant to the camera, to the right and up in the picture.
+    pub fn axes(picture: u32) -> [Vec3; 3] {
+        let around = (picture % Self::AROUND) as f32 / Self::AROUND as f32 * std::f32::consts::TAU;
+        let rise = Self::RISES[(picture / Self::AROUND) as usize].to_radians();
+        let (sin, cos) = around.sin_cos();
+        let to_eye = Vec3::new(sin * rise.cos(), rise.sin(), cos * rise.cos());
+        let right = Vec3::new(cos, 0.0, -sin);
+        [to_eye, right, to_eye.cross(right)]
+    }
+
+    /// Half of what a picture shows, without the margin. `size` is the plant's radius, and half of its height.
+    pub fn extent(picture: u32, size: Vec2) -> Vec2 {
+        let rise = Self::RISES[(picture / Self::AROUND) as usize].to_radians();
+        Vec2::new(size.x, size.y * rise.cos() + size.x * rise.sin())
+    }
 }
 
 impl FoliageKind {
@@ -106,6 +152,7 @@ impl FoliageKind {
             Self::Leaves(leaves) => leaves.len(),
             Self::Trees { seeds, leaves } => seeds.len() * *leaves as usize,
             Self::Grass { seeds, blades } => seeds.len() * *blades as usize,
+            Self::Impostors { seeds } => seeds.len(),
         }
     }
 }
@@ -133,6 +180,8 @@ pub struct ModelData<'a> {
     pub foliage: Vec<Foliage>,
     pub leaves: Vec<Leaf>,
     pub seeds: Vec<Seed>,
+    /// `Foliage::stand_in` for the meshes, as for a tree's trunk and branches.
+    pub stand_in: f32,
 }
 
 impl ModelData<'_> {

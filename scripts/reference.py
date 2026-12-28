@@ -378,7 +378,8 @@ def smoothstep(low, high, x):
 
 def graded(x):
     light = np.maximum(x @ np.array([0.2126, 0.7152, 0.0722]), 1e-5)[..., None]
-    color = 1.18 - 0.18 * smoothstep(0.4, 1.5, light)
+    strong = 1 - x.min(-1) / np.maximum(x.max(-1), 1e-5)
+    color = 1.18 - 0.18 * np.maximum(smoothstep(0.4, 1.5, light), smoothstep(0.55, 0.9, strong)[..., None])
     part = smoothstep(-4.322, -1.322, np.log2(light))
     return np.maximum(light + (x - light) * color, 0) * (1.2 + (1.42 - 1.2) * part)
 

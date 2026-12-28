@@ -37,6 +37,8 @@ pub struct TrackData<'a> {
     /// With grass and distant forests.
     pub model: ModelData<'a>,
     pub(crate) trees: Vec<PlacedTree>,
+    /// Trees of the distant forests.
+    pub(crate) hills: Vec<PlacedTree>,
     /// Where cars stand in the pits.
     pub(crate) pits: Vec<Vec3>,
     pub(crate) masts: Vec<MastRule>,
@@ -121,7 +123,7 @@ impl Files {
         rails::add(&mut model, &cards.rails);
         lod::add(&mut model);
         grass::add(&mut model, &cards.grass);
-        let mut trees = Vec::new();
+        let (mut trees, mut hills) = (Vec::new(), Vec::new());
         for (rule, cards) in self.trees.iter().zip(&cards.trees) {
             if cards.is_empty() {
                 continue;
@@ -134,6 +136,7 @@ impl Files {
             ));
             if rule.far {
                 forest::add(&mut model, &found, pictures, &forest::HILLS);
+                hills.extend(found);
             } else {
                 trees.extend(found);
             }
@@ -148,6 +151,7 @@ impl Files {
         Ok(TrackData {
             model,
             trees,
+            hills,
             pits,
             masts: self.masts.clone(),
             remarks,

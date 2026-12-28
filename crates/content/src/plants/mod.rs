@@ -5,6 +5,7 @@ pub(crate) mod cards;
 pub(crate) mod forest;
 pub(crate) mod grass;
 mod grow;
+pub(crate) mod impostor;
 mod mesh;
 mod species;
 
