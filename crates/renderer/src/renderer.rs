@@ -32,6 +32,8 @@ pub struct Settings {
     pub lod_error: f32,
     /// Leaves are not drawn smaller than so many pixels. Far away, fewer and larger ones take their place.
     pub leaf_size: f32,
+    /// Trees and bushes that are smaller than so many pixels are drawn as pictures of them.
+    pub plant_size: f32,
     /// How far from the camera there are blades of grass, in metres.
     pub grass_reach: f32,
     /// Leave out what is hidden behind other things. Only tests turn this off.
@@ -75,11 +77,12 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             samples: 4,
-            shadow_size: 4096,
-            shadow_reach: f32::INFINITY,
+            shadow_size: 2048,
+            shadow_reach: 2000.0,
             lamp_shadows: true,
             lod_error: 0.5,
             leaf_size: 5.0,
+            plant_size: 900.0,
             grass_reach: 250.0,
             occlusion_culling: true,
             occlusion: Occlusion::Fast,

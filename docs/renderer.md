@@ -104,9 +104,12 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   and bush is drawn on the CPU from 36 sides (`crates/content/src/plants/impostor.rs`), without light. Three textures have its colour
   and how much it covers; normals, depth and how deep inside the crown a point is; and how much of the sun reaches each point from four
   directions. The last one matters the most: two thirds of the leaves that one sees are in the shade of others. So
-  they are lit like all else, and throw shadows. They are kept in files beside the baked light, about 260 MB for the Nordschleife.
-- **From leaves to pictures**: it depends on the height of the plant in the picture. Below 330 pixels the picture appears, its dense
-  parts first, and below 270 the leaves vanish one by one. Both show the same tree, turned the same way. The numbers are in `foliage.glsl`.
+  they are lit like all else, and throw shadows. They are kept in files beside the baked light, about 560 MB for the Nordschleife.
+  Trees have 512 texels to each side. Each texel has the normal of one leaf: the mean of many would face the eye, like none of them.
+- **From leaves to pictures**: it depends on the height of the plant in the picture. Below `Settings::plant_size` (900 pixels) the
+  picture appears, its dense parts first, and below 740 the leaves vanish one by one. Both show the same tree, turned the same way.
+  Mirrors and reflections change over much closer. A picture hides a part of its own plant from the sun, so in the shadow maps it has
+  the plant's depth, not that of a flat card. Shadows end 2 km away, as maps that reach further are too coarse for near trees.
 - **Rear lamps** are always red (`RED` in `scene.glsl`), with the brightness of the picture on their glass. On many cars it is white, as the
   game's own lamp has the colour.
 - **Forests** (`Forest` in `crates/content/src/world.rs`): all plants are always there as pictures. Models of trees are only drawn up to
@@ -138,7 +141,7 @@ occlusion, the detail of plants, mirrors, reflections on water, glow, temporal a
 of the camera change little, that pictures take over without a sudden change, and that wind moves the tips but not the feet.
 `crates/content/src/plants/impostor.rs` checks the pictures themselves.
 `cargo run --release -p acvk-content --example stills` draws many views of a track in one go, with the exposure of the game. To compare
-pictures of plants with real leaves, make the numbers for the transition in `foliage.glsl` ten times smaller.
+pictures of plants with real leaves, give it a small and a large `--plant-size`.
 `crates/content/src/models.rs` checks the trees and rails of Magione.
 
 ## Tests of light

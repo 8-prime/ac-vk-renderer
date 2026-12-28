@@ -149,9 +149,14 @@ float filtered_shadow(uint number, vec3 at, vec3 n, float turn) {
     return lit / float(samples);
 }
 
+#ifdef IMPOSTOR
+// `Seen::sun`.
+float sun_on_plant = 1.0;
+#endif
+
 // 1 in the sun, 0 in the shadow.
 float sunlight(vec3 place, vec3 n, float facing) {
-    // Where a map fades into the next one, as a part of its half size.
+    // Where a map fades into the next one, or into no shadow, as a part of its half size.
     const float FADE = 0.1;
     // The largest place that the filter can handle.
     float limit = 1.0 - 4.0 / textureSize(shadow_map, 0).x;
@@ -168,14 +173,21 @@ float sunlight(vec3 place, vec3 n, float facing) {
         if (border >= limit || at.z < 0.0 || at.z > 1.0) {
             continue;
         }
-        float share = i + 1 < frame.cascades ? min((limit - border) / FADE, 1.0) : 1.0;
-        lit += weight * share * filtered_shadow(i, at, n, turn);
+        float share = min((limit - border) / FADE, 1.0);
+        float in_sun = filtered_shadow(i, at, n, turn);
+#ifdef IMPOSTOR
+        in_sun *= shades_itself(cascade.texel, mixed.z) ? mix(1.0, sun_on_plant, 0.5) : sun_on_plant;
+#endif
+        lit += weight * share * in_sun;
         weight *= 1.0 - share;
         if (weight <= 0.0) {
             break;
         }
     }
     // What is in no map is in the sun.
+#ifdef IMPOSTOR
+    weight *= sun_on_plant;
+#endif
     return lit + weight;
 }
 
@@ -605,6 +617,7 @@ vec3 adapted_to_cabin(vec3 light, float open, Arriving arriving) {
     return (1.0 + (MOST - 1.0) * part) * mix(vec3(1.0), balance, 0.7 * part);
 }
 
+
 void main() {
     Material material = frame.materials.at[material_and_lenses & MATERIAL_MASK];
     if (PLANT) {
@@ -626,6 +639,8 @@ void main() {
     }
 #ifdef IMPOSTOR
     Seen seen = look_at_pictures(material, true);
+    // Fits what the leaves themselves get.
+    sun_on_plant = max(seen.sun - 0.1, 0.0);
     if (seen.alpha <= (MULTISAMPLED ? 0.0 : 0.4999)) {
         discard;
     }
@@ -634,7 +649,7 @@ void main() {
     material.flags &= ~(NORMAL_MAP | SHINE_MAP);
     position = position_on_picture + towards * seen.depth;
     vec3 out_of_crown = normalize(position - middle);
-    vertex_normal = seen.normal + crown_shape(distance(middle, frame.eye.xyz)) * out_of_crown;
+    vertex_normal = seen.normal + CROWN_SHAPE * out_of_crown;
     vertex_tangent = out_of_crown * 2.5;
     tint = vec4(tint_of_plant.rgb, 1.0 - seen.shade);
 #else
@@ -701,7 +716,10 @@ void main() {
     }
     // AC scales the exponent of its highlight with the gloss.
     s.roughness = min(material.roughness / sqrt(sqrt(max(gloss, 0.01))), 1.0);
+#ifndef IMPOSTOR
+    // In pictures of plants, each texel is another leaf, but none of them is bent.
     s.roughness = widened(s.roughness, s.n);
+#endif
     s.coat = coat;
     s.coat_roughness = widened(material.coat_roughness, s.coat_normal);
     s.coat_reflectance = 0.04;
@@ -742,9 +760,6 @@ void main() {
     float lit = !shows_shadow ? 1.0 : facing > 0.0 || s.translucency > 0.0 || s.leaves
         // A plant's crossed pictures would shade each other as whole planes.
         ? sunlight(position + to_sun * material.leaves, surface_normal, abs(facing)) : 0.0;
-#ifdef IMPOSTOR
-    lit *= seen.sun;
-#endif
     float occlusion = 1.0;
     if (HAS_OCCLUSION && frame.has_occlusion != 0) {
         vec2 near = texelFetch(occlusion_map, ivec2(gl_FragCoord.xy), 0).rg;

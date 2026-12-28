@@ -212,7 +212,7 @@ bool make(out vec3 world) {
         out_normal = normalize(out_normal);
         out_normal = dot(out_normal, eye - world) < 0.0 ? -out_normal : out_normal;
         vec3 outside = normalize(world - center);
-        out_normal = normalize(out_normal + crown_shape(distance(root, eye)) * outside);
+        out_normal = normalize(out_normal + CROWN_SHAPE * outside);
         out_tangent = outside * 2.5;
         out_uv = point.uv;
         out_tint = vec4(mesh.tint * color_of_plant(root) * (0.8 + 0.4 * random(item + 5u)), 1.0 - point.shade);

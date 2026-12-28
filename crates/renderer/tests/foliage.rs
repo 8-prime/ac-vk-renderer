@@ -229,7 +229,12 @@ fn bush_with_pictures() -> [ModelData<'static>; 2] {
 #[test]
 fn pictures_take_over_from_leaves() {
     for wetness in [0.0, 1.0] {
-        let mut offscreen = Offscreen::new(300, 300);
+        // Small enough that the bush has all of its leaves at first.
+        let settings = Settings {
+            plant_size: 330.0,
+            ..Settings::default()
+        };
+        let mut offscreen = Offscreen::with_settings(300, 300, settings);
         let [leaves, pictures] =
             bush_with_pictures().map(|data| Model::new(&offscreen.renderer, &data).unwrap());
         offscreen.renderer.set_wetness(wetness);

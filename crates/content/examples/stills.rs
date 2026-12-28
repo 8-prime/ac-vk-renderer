@@ -54,6 +54,8 @@ fn main() -> Result<()> {
             }
             "--probes" => probes = value.parse()?,
             "--leaf-size" => settings.leaf_size = value.parse()?,
+            "--shadow-size" => settings.shadow_size = value.parse()?,
+            "--plant-size" => settings.plant_size = value.parse()?,
             "--grass-reach" => settings.grass_reach = value.parse()?,
             "--samples" => settings.samples = value.parse()?,
             "--temporal" => settings.temporal = value.parse()?,

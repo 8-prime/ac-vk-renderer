@@ -85,6 +85,7 @@ pub(crate) const SMALL_VIEW: Settings = Settings {
     lamp_shadows: false,
     lod_error: 1.0,
     leaf_size: 3.0,
+    plant_size: 1500.0,
     grass_reach: 40.0,
     occlusion_culling: false,
     occlusion: Occlusion::Off,

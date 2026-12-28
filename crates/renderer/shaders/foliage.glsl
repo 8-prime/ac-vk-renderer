@@ -48,19 +48,20 @@ float growth_of_leaf(float rank, float share, float left) {
 
 // Far away, whole plants are drawn as pictures of them. First the picture appears where the leaves are, then the leaves
 // vanish one by one. So nothing pops, as both show the same plant. It depends on the height of the plant in pixels, so
-// that the picture is never seen much larger than it is.
-const float PICTURE_STARTS = 330.0;
-const float PICTURE_IS_FULL = 270.0;
-const float LEAVES_END = 215.0;
+// that the picture is never seen much larger than it is. `Frame::plant_size` is where it starts, and these are parts of that.
+const float PICTURE_IS_FULL = 0.82;
+const float LEAVES_END = 0.65;
+// From close by, a picture is wrong, however small it is: from less than the plant's height times this, divided by
+// `Frame::plant_size`.
+const float CLOSE = 1000.0;
 // The models of trees may not be there further away than this. Matches `Forest::NEAR` in world.rs.
 const float MODELS_END = 235.0;
 
-// `height` is `Mesh::stand_in` in the world.
+// The height of the plant in pixels, and 1 where its picture starts to appear. `height` is `Mesh::stand_in` in the world.
 float plant_pixels(float height, float far) {
-    float pixels = height * frame.views[0].scale / max(far, 0.5);
+    float pixels = height * frame.views[0].scale / (max(far, 0.5) * frame.plant_size);
     pixels = min(pixels, LEAVES_END * MODELS_END / max(far, 0.5));
-    // From close by, a picture is wrong, however small it is.
-    return max(pixels, PICTURE_STARTS * 2.5 * height / max(far, 0.5));
+    return max(pixels, CLOSE / frame.plant_size * height / max(far, 0.5));
 }
 
 // How much of the leaves is left.
@@ -69,7 +70,7 @@ float leaves_left(float height, float far) {
 }
 
 float picture_shown(float height, float far) {
-    return 1.0 - smoothstep(PICTURE_IS_FULL, PICTURE_STARTS, plant_pixels(height, far));
+    return 1.0 - smoothstep(PICTURE_IS_FULL, 1.0, plant_pixels(height, far));
 }
 
 float scale_of(Transform t) {
@@ -133,10 +134,8 @@ float random(uint seed) {
     return float((seed >> 22) ^ seed) / 4294967295.0;
 }
 
-// How much of the crown's own shape shows in the light of its leaves. More so for the large leaves that stand for many.
-float crown_shape(float far) {
-    return mix(0.7, 2.5, smoothstep(30.0, 200.0, far));
-}
+// How much of the crown's own shape shows in the light of its leaves.
+const float CROWN_SHAPE = 0.7;
 
 // No two plants have quite the same colour.
 vec3 color_of_plant(vec3 root) {

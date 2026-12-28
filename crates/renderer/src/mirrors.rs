@@ -206,7 +206,8 @@ impl Mirrors {
         height: 320,
     };
     pub const SETTINGS: Settings = Settings {
-        leaf_size: 4.0,
+        leaf_size: 6.0,
+        plant_size: 4000.0,
         ..SMALL_VIEW
     };
 

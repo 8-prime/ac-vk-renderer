@@ -46,16 +46,32 @@ const LOW: Style = Style {
     stand_in: LOW_STAND_IN,
     shade: 95,
 };
-/// The height up to which plants have so many leaves, so that these are about as large on all of them.
-const LOW_LEAVES: [(f32, usize); 4] = [(0.7, 900), (1.3, 2200), (2.3, 5000), (f32::MAX, 12000)];
+/// The height up to which plants have so many leaves, so that these are about as large on all of them, and the size of the
+/// squares in which they are culled. All plants of a square get as many leaves as the closest one needs, so those with many
+/// must not share it with others.
+const LOW_LEAVES: [(f32, usize, f32); 4] = [
+    (0.7, 900, 16.0),
+    (1.3, 2200, 10.0),
+    (2.3, 5000, 6.0),
+    (f32::MAX, 12000, 3.0),
+];
 
 /// Adds the undergrowth to a model in the world's space.
 pub(crate) fn add_low(model: &mut ModelData, plants: &[PlacedTree], pictures: &Pictures) {
     let mut from = 0.0;
-    for (to, leaves) in LOW_LEAVES {
+    for (to, leaves, cell) in LOW_LEAVES {
         let some = plants.iter().filter(|p| p.height > from && p.height <= to);
         let some: Vec<_> = some.copied().collect();
-        add(model, &some, pictures, &Style { leaves, ..LOW });
+        add(
+            model,
+            &some,
+            pictures,
+            &Style {
+                cell,
+                leaves,
+                ..LOW
+            },
+        );
         from = to;
     }
 }

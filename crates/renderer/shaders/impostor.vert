@@ -41,6 +41,7 @@ void main() {
     mixed = vec4(0.0);
     towards = vec3(0.0, 0.0, 1.0);
     sun_from = vec4(0.0);
+    nearness = vec3[](vec3(0.0), vec3(0.0));
     float shown = picture_shown(seed.normal.x * seed.height, distance(root, frame.eye.xyz));
     // Lamps are too close for a picture.
     if (shown <= 0.0 || view != 0 && frame.views[view].perspective != 0) {
@@ -74,6 +75,7 @@ void main() {
         vec3 start = from_middle - to_eye * (dot(from_middle, way) / along);
         vec2 place = vec2(dot(start, x), -dot(start, y)) / extent * 0.5 + 0.5;
         vec2 slope = vec2(dot(to_eye, x), -dot(to_eye, y)) / (along * extent) * 0.5 * radius;
+        nearness[i] = vec3(dot(to_eye, x) * extent.x, -dot(to_eye, y) * extent.y, along * radius) / radius;
         if (i == 0) {
             places.xy = place;
             slopes.xy = slope;
@@ -107,5 +109,5 @@ void main() {
         out_now = (frame.motion_matrices[0] * vec4(world, 1.0)).xyw;
         out_before = (frame.motion_matrices[1] * vec4(swayed(still, root.xz, high * 0.7, 0.5), 1.0)).xyw;
     }
-    gl_Position = frame.views[view].matrix * vec4(world, 1.0);
+    gl_Position = frame.views[view].matrix * vec4(world + (view == 0 ? vec3(0.0) : to_eye * radius * IN_FRONT), 1.0);
 }

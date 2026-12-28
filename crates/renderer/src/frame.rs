@@ -155,7 +155,8 @@ pub(crate) struct FrameData {
     pub shadowed_lamps: u32,
     pub lenses: [f32; 8],
     /// So that the next ones start where they must.
-    pub unused_too: [u32; 3],
+    pub plant_size: f32,
+    pub unused_too: [u32; 2],
     pub probes: ProbeTable,
 }
 

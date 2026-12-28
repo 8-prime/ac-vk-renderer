@@ -335,7 +335,9 @@ layout(buffer_reference, std430) readonly buffer Frame {
     // How much each kind of lamp's glass shines, and then the factor for things that always shine.
     float lenses[8];
     // So that the next ones start where they must.
-    uint unused_too[3];
+    // Plants smaller than so many pixels are drawn as pictures of them.
+    float plant_size;
+    uint unused_too[2];
     // The places where reflections were captured. Without those that are not ready.
     vec4 probes[MAX_PROBES];
     // How much of the sky they see, and how bright the things around them are.

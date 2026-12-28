@@ -482,3 +482,14 @@ Status: accepted
 Context: Grass in headlights was a toxic green. Its strongest channel was 57 times its weakest one, and in the user's reference video it is 5 to 8.
 Decision: `natural` in `scene.glsl` limits that for ground and plants, and the grade does not make strong colours stronger. The brightness stays the same.
 Consequences: Also by day, grass is a bit less green. The general look of D-046 stays.
+
+## D-053: Pictures of plants look like their models, and come closer
+Date: 2026-12-28
+Status: accepted
+Context: The user still saw trees change on the Nordschleife with D-051, and wants higher frame rates. The pictures were up to 1.7 times too
+bright, blurred and shaped like balls, and a third of the GPU's time went into the leaves of trees that are not that close.
+Decision: Pictures of trees have twice the texels to each side, the normals of single leaves, and a depth of their own in the shadow maps, where they
+fade in. They now take over at 900 pixels instead of 330 (`Settings::plant_size`). Shadow maps have 2048 texels to each side instead of
+4096, which one cannot tell apart, and end 2 km away. Mirrors and reflections use pictures of plants from almost everywhere.
+Consequences: On the Nordschleife by day, GPU times are 22 % lower in the chase view and 25 % in the cockpit, and slow frames (the 95th percentile) 29 % and
+34 %. On Magione it is about 11 % by day. The pictures take 560 MB on the Nordschleife instead of 260, and about 20 seconds when it is loaded for the first time.

@@ -19,10 +19,10 @@ const PICTURES: usize = (Impostor::GRID * Impostor::GRID) as usize;
 const LEVELS: usize = Impostor::LEVELS as usize;
 
 /// Texels to each side of a picture of a tree, and of a plant of the undergrowth.
-const TREE: usize = 256;
+const TREE: usize = 512;
 const LOW: usize = 128;
 /// `Foliage::stand_in` for plants whose pictures have `LOW` texels, for each metre of their height.
-pub(crate) const LOW_STAND_IN: f32 = (TREE / LOW) as f32;
+pub(crate) const LOW_STAND_IN: f32 = 2.0;
 /// Plants are culled in squares of this size, in metres.
 const CELL: f32 = 60.0;
 
@@ -61,7 +61,8 @@ impl Impostors {
         self.data.textures.extend([color, shape, open]);
         self.data.materials.push(material);
         self.sizes.push(size);
-        self.stand_ins.push((TREE / texels) as f32);
+        self.stand_ins
+            .push(if texels == LOW { LOW_STAND_IN } else { 1.0 });
         self.sizes.len() - 1
     }
 
@@ -514,7 +515,7 @@ fn take(plant: &Plant, sun: &Sun, size: Vec2, picture: u32, texels: usize) -> Ta
     for y in 0..texels {
         for x in 0..texels {
             let (mut color, mut count, mut suns) = (Vec3::ZERO, 0.0, 0.0);
-            let (mut shape, mut open) = (Vec4::ZERO, Vec4::ZERO);
+            let (mut shape, mut open, mut facing) = (Vec4::ZERO, Vec4::ZERO, Vec3::Z);
             for i in 0..FINER * FINER {
                 let (x, y) = (x * FINER + i % FINER, y * FINER + i / FINER);
                 let (depth, number) = look.nearest[y * look.points + x];
@@ -525,12 +526,11 @@ fn take(plant: &Plant, sun: &Sun, size: Vec2, picture: u32, texels: usize) -> Ta
                 let back = triangle.leaf && normal.dot(to_eye) < 0.0;
                 let normal = if back { -normal } else { normal };
                 color += triangle.color;
-                shape += Vec4::new(
-                    normal.dot(right) * 0.5 + 0.5,
-                    normal.dot(up) * 0.5 + 0.5,
-                    triangle.shade,
-                    depth / size.length() * 0.5 + 0.5,
-                );
+                shape += Vec4::new(0.0, 0.0, triangle.shade, depth / size.length() * 0.5 + 0.5);
+                // The mean of leaves that face all ways would face the eye, like none of them.
+                if count == 0.0 {
+                    facing = normal;
+                }
                 count += 1.0;
                 // Takes the longest. Two of the four points are enough.
                 if suns < 2.0 {
@@ -544,7 +544,9 @@ fn take(plant: &Plant, sun: &Sun, size: Vec2, picture: u32, texels: usize) -> Ta
             let part = 1.0 / f32::max(count, 1.0);
             let covered = count / (FINER * FINER) as f32;
             taken.color.push((color * part).extend(covered));
-            taken.shape.push(shape * part);
+            let flat = Vec2::new(facing.dot(right), facing.dot(up)) * 0.5 + 0.5;
+            let shape = shape * part;
+            taken.shape.push(flat.extend(shape.z).extend(shape.w));
             taken.open.push(open / f32::max(suns, 1.0));
         }
     }
@@ -565,7 +567,17 @@ fn halved(taken: &Taken, texels: usize) -> Taken {
             sum / all.max(1e-6)
         };
         let color = mix(&taken.color).truncate().extend(all / 4.0);
-        (color, (mix(&taken.shape), mix(&taken.open)))
+        // As in `take`, one of them.
+        let from = i.wrapping_mul(0x9e37_79b1) >> 16;
+        let mut some = (0..4).map(|t| four(i)[(from + t) % 4]);
+        let one = some.find(|t| taken.color[*t].w > 0.4);
+        let one = one.unwrap_or(four(i)[0]);
+        let flat = taken.shape[one].truncate().truncate();
+        let shape = mix(&taken.shape);
+        (
+            color,
+            (flat.extend(shape.z).extend(shape.w), mix(&taken.open)),
+        )
     };
     let (color, (shape, open)) = (0..half * half).map(mean).unzip();
     Taken { color, shape, open }
@@ -592,11 +604,38 @@ fn filled(mut taken: Taken, texels: usize) -> Taken {
         taken.shape[i] = next.map_or(shape, |j| taken.shape[j]);
         taken.open[i] = next.map_or(open, |j| taken.open[j]);
     }
+    smooth_depth(&mut taken.shape, &parts, texels);
     taken
 }
 
+/// The depth of pictures of this size says how far whole branches are in front of the plant's middle. impostor.glsl moves all
+/// that one sees by it, so it must not jump: where there is little, what is around it counts more.
+fn smooth_depth(shape: &mut [Vec4], parts: &[f32], texels: usize) {
+    /// Matches `CLUMPS` in impostor.glsl.
+    const CLUMPS: usize = 16;
+    /// In texels.
+    const AROUND: f32 = 1.0;
+    if texels != CLUMPS {
+        return;
+    }
+    let place = |i: usize| Vec2::new((i % texels) as f32, (i / texels) as f32);
+    let depths: Vec<f32> = shape.iter().map(|shape| shape.w).collect();
+    for (i, shape) in shape.iter_mut().enumerate() {
+        let (mut sum, mut all) = (0.0, 0.0);
+        for (j, (depth, part)) in depths.iter().zip(parts).enumerate() {
+            let far = place(i).distance(place(j)) / AROUND;
+            let weight = part * (-0.5 * far * far).exp().max(1e-9);
+            sum += depth * weight;
+            all += weight;
+        }
+        if all > 0.0 {
+            shape.w = sum / all;
+        }
+    }
+}
+
 /// Changes when the pictures of the same plant do.
-const VERSION: u32 = 3;
+const VERSION: u32 = 8;
 
 /// The pictures of a plant, with `texels` to each side of a picture, a power of two. Keeps them in a file, as they depend on
 /// nothing but the plant, which many tracks have.
@@ -609,15 +648,18 @@ fn pictures_of(plant: &Plant, texels: usize) -> Pictures {
         digest.add_vector(triangle.color);
         digest.add(triangle.shade.to_bits());
     }
+    // So that other pictures of the same plant take the place of the old file, which had 256 texels for trees.
+    let mut name = Digest(digest.0);
+    name.add(texels.min(256) as u32);
+    let name = format!("plant-{:016x}", name.0);
     digest.add(texels as u32);
-    // So that other pictures of the same plant take the place of the old file.
-    let name = format!("plant-{:016x}", digest.0);
     digest.add(VERSION);
     let size = plant.size();
     let side = texels * Impostor::GRID as usize;
     let length = |level: usize| (side >> level) * (side >> level);
     let known = cache::load(&name, &digest);
-    let known = known.filter(|all| all.len() == 3 * (0..LEVELS).map(length).sum::<usize>());
+    let known =
+        known.filter(|all| all.len() == 3 * (0..LEVELS).map(length).sum::<usize>() - length(0));
     let all = known.unwrap_or_else(|| {
         let all = take_all(plant, size, texels);
         // It only takes longer the next time.
@@ -625,12 +667,12 @@ fn pictures_of(plant: &Plant, texels: usize) -> Pictures {
         all
     });
     let mut rest = &all[..];
-    let mut texture = |color| Texture {
+    let mut texture = |color, finest: usize| Texture {
         format: Format::BC3_UNORM_BLOCK,
         color,
-        width: side as u32,
-        height: side as u32,
-        levels: (0..LEVELS)
+        width: (side >> finest) as u32,
+        height: (side >> finest) as u32,
+        levels: (finest..LEVELS)
             .map(|level| {
                 rest.split_off(..length(level))
                     .unwrap_or_default()
@@ -640,9 +682,10 @@ fn pictures_of(plant: &Plant, texels: usize) -> Pictures {
             .collect(),
     };
     Pictures {
-        color: texture(true),
-        shape: texture(false),
-        open: texture(false),
+        color: texture(true, 0),
+        shape: texture(false, 0),
+        // Changes little from leaf to leaf.
+        open: texture(false, 1),
         size,
     }
 }
@@ -678,7 +721,8 @@ fn take_all(plant: &Plant, size: Vec2, texels: usize) -> Vec<u8> {
         all
     });
     let mut data = Vec::new();
-    for (texture, level) in (0..3).flat_map(|t| (0..LEVELS).map(move |level| (t, level))) {
+    let finest = |texture| usize::from(texture == 2);
+    for (texture, level) in (0..3).flat_map(|t| (finest(t)..LEVELS).map(move |level| (t, level))) {
         // Rows of blocks of the pictures that are side by side.
         let row = (texels >> level) / 4 * 16;
         for pictures in taken.chunks(Impostor::GRID as usize) {
