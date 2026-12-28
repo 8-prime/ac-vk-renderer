@@ -120,6 +120,10 @@ const uint MIRROR = 256;
 // The first of one flag for each kind of lamp's glass.
 const uint LENS = 512;
 const uint LENSES = 5;
+// One bit for each kind of lens that is always red: `TailLight` and `BrakeLight`.
+const uint RED_LENSES = 6;
+// Almost pure, or else it turns pink where it is very bright.
+const vec3 RED = vec3(1.0, 0.005, 0.002);
 
 // A mesh of a model in the world.
 struct Object {

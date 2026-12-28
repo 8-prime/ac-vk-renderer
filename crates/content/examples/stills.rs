@@ -19,7 +19,7 @@ use acvk_content::cars::look;
 use acvk_content::world::{World, line_file};
 use acvk_renderer::ash::vk;
 use acvk_renderer::{Commands, Device, DeviceOptions, Image, ImageDesc, SceneRenderer, Settings};
-use acvk_state::{Camera, Car, HEADLIGHTS, PRESENT, State, TRACK_LIGHTS, Weather};
+use acvk_state::{BRAKE_LIGHTS, Camera, Car, HEADLIGHTS, PRESENT, State, TRACK_LIGHTS, Weather};
 use glam::{Mat4, Quat, Vec3};
 
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -145,7 +145,9 @@ fn main() -> Result<()> {
                 },
                 focused: Some(0),
                 cars: vec![Car {
-                    flags: PRESENT | if on("car") { HEADLIGHTS } else { 0 },
+                    flags: PRESENT
+                        | if on("car") { HEADLIGHTS } else { 0 }
+                        | if on("brake") { BRAKE_LIGHTS } else { 0 },
                     body: body.to_cols_array(),
                     look,
                     ..Car::EMPTY

@@ -199,7 +199,10 @@ fn lamps_are_on_for_each_instance() {
     let camera = Camera::look_at(Vec3::Z * 6., Vec3::ZERO, 0.6);
     let picture = offscreen.render(&camera, &even_light(), &[headlights, braking]);
     let [dark, bright] = [41, 79].map(|x| picture.brightness(x, 30));
-    assert!(bright > dark + 60, "{dark} {bright}");
+    assert!(bright > dark + 25, "{dark} {bright}");
+    // Although the lens itself is grey.
+    let [red, green, blue] = picture.pixel(79, 30);
+    assert!(red > green.max(blue) + 60, "{red} {green} {blue}");
     drop(model);
     offscreen.finish();
 }

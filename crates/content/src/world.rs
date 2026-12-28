@@ -473,7 +473,7 @@ pub(crate) fn describe(what: &str, data: &ModelData) -> String {
 }
 
 /// How much each kind of lamp's glass shines when it is on, in the order of `Lens`. A white wall in the sun has 1.
-pub const LENSES: [f32; 5] = [2.5, 0.12, 0.7, 4.0, 2e-3];
+pub const LENSES: [f32; 5] = [2.5, 0.12, 1.4, 4.0, 2e-3];
 
 /// What of a car shines.
 pub fn lenses(headlights: bool, brakes: bool) -> Lenses {

@@ -107,6 +107,8 @@ The code is in `crates/renderer`. The plan for the milestones to come is in
   they are lit like all else, and throw shadows. They are kept in files beside the baked light, about 260 MB for the Nordschleife.
 - **From leaves to pictures**: it depends on the height of the plant in the picture. Below 330 pixels the picture appears, its dense
   parts first, and below 270 the leaves vanish one by one. Both show the same tree, turned the same way. The numbers are in `foliage.glsl`.
+- **Rear lamps** are always red (`RED` in `scene.glsl`), with the brightness of the picture on their glass. On many cars it is white, as the
+  game's own lamp has the colour.
 - **Forests** (`Forest` in `crates/content/src/world.rs`): all plants are always there as pictures. Models of trees are only drawn up to
   235 m from the camera, which is where the last leaves vanish. The Nordschleife has 30,000 trees and 52,000 bushes.
 - **Colours of plants** (`natural` in `scene.glsl`): AC multiplies several green pictures, which leaves almost no blue. The weakest of red,

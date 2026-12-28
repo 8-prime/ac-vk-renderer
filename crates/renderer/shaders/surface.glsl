@@ -771,12 +771,15 @@ void main() {
     float outdoors = smoothstep(0.05, 0.4, part_of_sky(arriving.open, vec3(0.0, 1.0, 0.0)));
     outdoors *= (material.flags & FOLIAGE) != 0 ? 1.0 : clamp(tint.a * 1.6 - 0.1, 0.0, 1.0);
     Shine light = shine(s, to_sun, frame.sun.rgb * lit, occlusion, outdoors, arriving);
-    float shines = material.emissive * frame.lenses[LENSES];
+    vec3 shines = color.rgb * (material.emissive * frame.lenses[LENSES]
+        + unpacked(glow_and_flags.x) * (NOON_EXPOSURE / frame.exposure));
     for (uint i = 0; i < LENSES; i++) {
         bool shining = (material.flags & (LENS << i)) != 0 && (material_and_lenses >> MATERIAL_BITS + i & 1) != 0;
-        shines += shining ? frame.lenses[i] : 0.0;
+        // The pictures of many cars show white bulbs or a clear glass here, and the red is in the game's lamp.
+        vec3 lamp = (RED_LENSES >> i & 1) != 0 ? RED * max(max(color.r, color.g), color.b) : color.rgb;
+        shines += shining ? lamp * frame.lenses[i] : vec3(0.0);
     }
-    light.matt += color.rgb * (shines + unpacked(glow_and_flags.x) * (NOON_EXPOSURE / frame.exposure));
+    light.matt += shines;
 
     // Blended surfaces add their light to what is behind them. Glass always mirrors fully.
     float alpha = OPAQUE ? 1.0 : color.a;
